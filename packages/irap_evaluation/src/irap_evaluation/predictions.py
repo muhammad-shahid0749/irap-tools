@@ -10,7 +10,8 @@ import typing as T
 
 import numpy as np
 
-from irap_data.metadata import IGNORE_LABEL_INDEX, check_in_split_offsets, validate_irap_codes
+from irap_data.context_window import ContextWindow
+from irap_data.metadata import IGNORE_LABEL_INDEX, validate_irap_codes
 
 #: 'probs': predicted class distributions. 'hard': predicted classes without probabilities, e.g.
 #: parsed from generated text, for which the probabilistic metrics are not computed.
@@ -181,14 +182,20 @@ class PredictionHeader:
         dataset: The iRAP release, a key of `irap_data.DATASET_PRESETS` ('bh', 'vietnam').
         split: The split the segments come from, e.g. 'val'.
         model: See `ModelInfo`.
-        context_offsets: The distinct positions of the segments whose images the model reads,
+        context_offsets: The distinct positions of the segments whose images the model needs,
             relative to the predicted segment in its road sequence, e.g. (0, -1, -4), where -1
             is the previous segment in driving order. With the dataset and split, they define the
-            model's own evaluation set. None if unknown.
+            model's own evaluation set, which requires the images of their whole span, e.g. also
+            -3 and -2 (see `irap_data.ContextWindow.required`). The optional offsets of the
+            model's context window (`irap_data.ContextWindow`), whose images it reads only if
+            they exist, are not among them, so a model that accepts missing context frames has
+            e.g. (0,). None if unknown.
         in_split_offsets: The context offsets whose segments the model uses only if they are in
-            the split of the predicted segment, e.g. those whose base-model outputs a sequential
+            the split of the predicted segment or its unlabeled split (see
+            `irap_data.get_split_group`), e.g. those whose base-model outputs a sequential
             model reads, since the outputs on training segments are optimistic (see
-            `irap_data.select_split_segments`). Empty for none, and if `context_offsets` is None.
+            `irap_data.select_split_segments`). The evaluation set keeps their whole span in the
+            split. Empty for none, and if `context_offsets` is None.
 
     Raises:
         PredictionFormatError: If `context_offsets` or `in_split_offsets` has duplicates, or an
@@ -204,12 +211,13 @@ class PredictionHeader:
     def __post_init__(self):
         context_offsets = None if self.context_offsets is None else tuple(self.context_offsets)
         in_split_offsets = tuple(self.in_split_offsets)
-        for name, offsets in [("context offsets", context_offsets or ()),
-                              ("in-split offsets", in_split_offsets)]:
-            if len(set(offsets)) != len(offsets):
-                raise PredictionFormatError(f"The {name} {offsets} have duplicates.")
+        if len(set(in_split_offsets)) != len(in_split_offsets):
+            raise PredictionFormatError(
+                f"The in-split offsets {in_split_offsets} have duplicates.")
         try:
-            check_in_split_offsets(context_offsets or (), in_split_offsets)
+            # Raises if the context offsets have duplicates or an in-split offset is not a
+            # context offset.
+            ContextWindow.required(context_offsets or (), in_split_offsets=in_split_offsets)
         except ValueError as e:
             raise PredictionFormatError(str(e)) from None
         object.__setattr__(self, "context_offsets", context_offsets)

@@ -11,6 +11,7 @@ import typing as T
 
 import numpy as np
 
+from irap_data.context_window import ContextWindow
 from irap_data.metadata import (
     IGNORE_LABEL_INDEX,
     ClassVocabulary,
@@ -49,8 +50,9 @@ class EvaluationSet:
             `FULL_SET_NAME` (`get_full_set`) or `MODEL_COMPATIBLE_SET_NAME`
             (`get_model_compatible_set`).
         context_offsets: The context offsets that selected the segments, also of a subset
-            (see `select_evaluation_subset`).
-        in_split_offsets: The context offsets whose segments are in the split (see
+            (see `select_evaluation_subset`). Their span is required (see
+            `irap_data.ContextWindow.required`).
+        in_split_offsets: The context offsets in the span whose segments are in the split (see
             `irap_data.select_split_segments`).
         vocabulary: The attributes and classes of the dataset.
         segment_ids: (N,) the evaluated segments.
@@ -116,26 +118,35 @@ class EvaluationSet:
 
 
 def get_evaluation_set(metadata: IRAPMetadata, dataset: str, split: str,
-                       context_offsets: T.Sequence[int], name: str, *,
-                       in_split_offsets: T.Sequence[int]) -> EvaluationSet:
-    """The evaluation set that `context_offsets` and `in_split_offsets` select in a split.
+                       context_window: ContextWindow, name: str) -> EvaluationSet:
+    """Selects the segments of a split whose `context_window` is complete, with their labels.
 
-    It has the segments with a complete context window for `context_offsets` whose segments at
-    `in_split_offsets` are in the split, selected with `irap_data.select_preset_split_segments`.
-    The offsets of a model give its model-compatible set (`get_model_compatible_set`), and (0,)
-    selects every segment of the split that has an image and labels (`get_full_set`).
+    The segments are selected with `irap_data.select_preset_split_segments`. The window of a
+    model gives its model-compatible set (`get_model_compatible_set`), the reference window of
+    the release the reference set (`get_reference_set`), and the window of offset 0 alone every
+    segment of the split that has an image and labels (`get_full_set`).
 
     Args:
+        context_window: A window without optional offsets, e.g. made by
+            `irap_data.ContextWindow.required`. Its offsets and in-split offsets become
+            `EvaluationSet.context_offsets` and `in_split_offsets`.
         name: See `EvaluationSet.name`.
+
+    Raises:
+        ValueError: If `context_window` has optional offsets. They select no segments, but would
+            be among `EvaluationSet.context_offsets`.
     """
-    selection = select_preset_split_segments(metadata, dataset, split, context_offsets,
-                                             in_split_offsets)
+    if context_window.has_optional_offsets:
+        raise ValueError(f"{context_window} has optional offsets, but the window of an"
+                         f" evaluation set has only required ones.")
+    selection = select_preset_split_segments(metadata, dataset, split, context_window)
     vocabulary = metadata.vocabulary
     labels = compute_label_matrix(selection.segment_id_to_labels, selection.segment_ids,
                                   len(vocabulary.attribute_names))
     return EvaluationSet(
         dataset=dataset, split=split, name=name,
-        context_offsets=tuple(context_offsets), in_split_offsets=tuple(in_split_offsets),
+        context_offsets=context_window.offsets,
+        in_split_offsets=context_window.in_split_offsets,
         vocabulary=vocabulary,
         segment_ids=selection.segment_ids,
         class_indices={a: labels[:, i] for i, a in enumerate(vocabulary.attribute_names)},
@@ -146,13 +157,12 @@ def get_evaluation_set(metadata: IRAPMetadata, dataset: str, split: str,
 def get_reference_set(metadata: IRAPMetadata, dataset: str, split: str) -> EvaluationSet:
     """The reference set of a split, named `REFERENCE_SET_NAME`, the same for every model.
 
-    It is the evaluation set of the reference offsets of the release
-    (`irap_data.DatasetPreset.reference_context_offsets` and `reference_in_split_offsets`).
+    It is the evaluation set of the reference window of the release
+    (`irap_data.DatasetPreset.reference_context_window`).
     """
-    preset = get_dataset_preset(dataset)
-    return get_evaluation_set(metadata, dataset, split, preset.reference_context_offsets,
-                              REFERENCE_SET_NAME,
-                              in_split_offsets=preset.reference_in_split_offsets)
+    return get_evaluation_set(metadata, dataset, split,
+                              get_dataset_preset(dataset).reference_context_window,
+                              REFERENCE_SET_NAME)
 
 
 def get_full_set(metadata: IRAPMetadata, dataset: str, split: str) -> EvaluationSet:
@@ -161,7 +171,8 @@ def get_full_set(metadata: IRAPMetadata, dataset: str, split: str) -> Evaluation
 
     It contains every other evaluation set of the split.
     """
-    return get_evaluation_set(metadata, dataset, split, (0,), FULL_SET_NAME, in_split_offsets=())
+    return get_evaluation_set(metadata, dataset, split, ContextWindow.required((0,)),
+                              FULL_SET_NAME)
 
 
 def get_shared_evaluation_sets(metadata: IRAPMetadata, dataset: str,
@@ -177,9 +188,21 @@ def get_model_compatible_set(metadata: IRAPMetadata, dataset: str, split: str,
                              context_offsets: T.Sequence[int],
                              in_split_offsets: T.Sequence[int]) -> EvaluationSet:
     """The model-compatible set of a split for a model's context offsets and in-split offsets
-    (see `PredictionHeader`), named `MODEL_COMPATIBLE_SET_NAME`."""
-    return get_evaluation_set(metadata, dataset, split, context_offsets,
-                              MODEL_COMPATIBLE_SET_NAME, in_split_offsets=in_split_offsets)
+    (see `PredictionHeader`), named `MODEL_COMPATIBLE_SET_NAME`.
+
+    The window is `irap_data.ContextWindow.required` of the header fields, which requires the
+    span of the context offsets and keeps the span of the in-split offsets in the split group.
+    So `EvaluationSet.in_split_offsets` lists the context offsets in that span, in the order of
+    `context_offsets`, e.g. (0, -1, -4) for the in-split offsets (-4, 0).
+
+    Raises:
+        ValueError: If the context offsets have duplicates or an in-split offset is not a
+            context offset.
+    """
+    return get_evaluation_set(
+        metadata, dataset, split,
+        ContextWindow.required(context_offsets, in_split_offsets=in_split_offsets),
+        MODEL_COMPATIBLE_SET_NAME)
 
 
 def select_evaluation_subset(evaluation_set: EvaluationSet, is_selected: np.ndarray,

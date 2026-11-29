@@ -55,8 +55,8 @@ Pandas cannot write key-value metadata. Pandas, Polars, and DuckDB drop it when 
 | `format_version` | `int` | `1`. |
 | `dataset` | `str` | Dataset identifier: `"bh"` or `"vietnam"`. |
 | `split` | `str` | Segment split, e.g. `"val"`. |
-| `context_offsets` | `list[int] \| None` | Relative positions of sequence segments read by the model, e.g. `[0, -1, -4]`. Absent or `null` if unknown. Optional. |
-| `in_split_offsets` | `list[int]` | The context offsets whose segments must be in the split of the predicted segment, e.g. for a sequential model that reads base-model outputs. Absent or `[]` for none. Optional, since irap_evaluation 0.3.0. |
+| `context_offsets` | `list[int] \| None` | Relative positions of the sequence segments whose images the model needs, e.g. `[0, -1, -4]`. The evaluation set requires the images of their whole span, e.g. also of −3 and −2. A model that accepts missing context frames, e.g. with padding, needs only the image of the predicted segment, `[0]`. Absent or `null` if unknown. Optional. |
+| `in_split_offsets` | `list[int]` | The context offsets whose segments must be in the split of the predicted segment or its unlabeled split, e.g. for a sequential model that reads base-model outputs. The evaluation set keeps their whole span in the split. Absent or `[]` for none. Optional, since irap_evaluation 0.3.0. |
 | `model` | `dict` | Information about the model instance (see [Model field](#model-field)). |
 | `attribute_to_irap_codes` | `dict[str, list[int]]` | Attribute column name → iRAP codes defining class order for `probs` lists and `hard` class indices. |
 

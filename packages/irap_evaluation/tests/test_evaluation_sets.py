@@ -3,7 +3,8 @@ import dataclasses as dc
 import numpy as np
 import pytest
 
-from irap_data.metadata import IGNORE_LABEL_INDEX
+from irap_data.context_window import ContextWindow
+from irap_data.metadata import DATASET_PRESETS, IGNORE_LABEL_INDEX
 from irap_evaluation.evaluation import evaluate_predictions
 from irap_evaluation.evaluation_sets import (
     SHARED_EVALUATION_SET_NAMES,
@@ -53,12 +54,24 @@ def test_model_compatible_set_keeps_in_split_offsets_in_the_split(metadata):
         get_model_compatible_set(metadata, "vietnam", SPLIT, (0, -1), (1,))
 
 
+def test_the_reference_set_has_the_reference_window_of_the_release(metadata, reference_set):
+    window = DATASET_PRESETS["vietnam"].reference_context_window
+    assert (reference_set.context_offsets, reference_set.in_split_offsets) == (
+        window.offsets, window.in_split_offsets)
+
+
+def test_an_evaluation_set_has_no_optional_offsets(metadata):
+    with pytest.raises(ValueError, match="has optional offsets"):
+        get_evaluation_set(metadata, "vietnam", SPLIT,
+                           ContextWindow.optional_except_zero((0, -1)), "optional")
+
+
 def test_evaluation_set_fingerprint(metadata, reference_set):
     fingerprint = reference_set.fingerprint
-    assert get_evaluation_set(metadata, "vietnam", SPLIT, reference_set.context_offsets,
-                              reference_set.name,
-                              in_split_offsets=reference_set.in_split_offsets
-                              ).fingerprint == fingerprint
+    window = ContextWindow.required(reference_set.context_offsets,
+                                    in_split_offsets=reference_set.in_split_offsets)
+    assert get_evaluation_set(metadata, "vietnam", SPLIT, window,
+                              reference_set.name).fingerprint == fingerprint
     attr = next(iter(reference_set.class_indices))
     labels = reference_set.class_indices[attr].copy()
     labels[0] = (labels[0] + 1) % 2

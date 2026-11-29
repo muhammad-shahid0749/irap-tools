@@ -7,7 +7,7 @@ import typing as T
 from pathlib import Path
 
 import irap_evaluation as ie
-from irap_data.metadata import IRAPMetadata, load_irap_metadata
+from irap_data.metadata import NO_DATA_PATH, IRAPMetadata, load_irap_metadata
 
 from .config import DatasetConfig
 
@@ -190,7 +190,7 @@ class DatasetContext:
         directory."""
         dataset_dir = self.config.dataset_dir
         relative = self.metadata.segment_id_to_data_paths_rel.get(segment_id, {}).get("rgb")
-        if relative in (None, "NONE"):
+        if relative in (None, NO_DATA_PATH):
             return None
         path = (dataset_dir / relative).resolve()
         return path if path.is_relative_to(dataset_dir.resolve()) and path.is_file() else None
