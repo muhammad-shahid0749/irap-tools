@@ -193,7 +193,7 @@ Where this section is silent, follow the [Google developer documentation style g
 - Google-style docstrings (`"""..."""` with `Args:` / `Returns:` / `Raises:`) for every public class and for functions whose behaviour isn't obvious from the signature. Skip self-documenting methods.
 - Document non-obvious parameter contracts: array shape (e.g. `(N, A)`), value range (e.g. `[0, 1]`), or convention (e.g. `IGNORE_LABEL_INDEX` for no label).
 - Prefer a more descriptive identifier over an inline comment. Add a comment only for rationale a name cannot carry, and explain *why*, not *what*.
-- Function docstrings should be descriptive rather than imperative statements (e.g. "Computes the confusion matrix across all batches.", not "Compute the confusion matrix").
+- The first sentence of a function docstring says what the function does, as a command in the imperative mood, as [PEP 257](https://peps.python.org/pep-0257/#one-line-docstrings) asks: "Return the examples of `segment_ids`.", "Compute the confusion matrix across all batches.", not "Returns …" or a noun phrase for the output such as "The examples of `segment_ids`.". A property is documented like an attribute, with a noun phrase: "The Bigtable path.", not "Return the Bigtable path." ([Google Python Style Guide § 3.8.3](https://google.github.io/styleguide/pyguide.html#383-functions-and-methods)).
 - Use two spaces before an inline comment: `x = 1.0  # learning rate`.
 - Use section banner comments for navigating long files:
 
