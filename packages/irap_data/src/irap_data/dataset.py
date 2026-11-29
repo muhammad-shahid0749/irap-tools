@@ -237,7 +237,8 @@ class Dataset(abc.Sequence):
             raise ValueError("Either ratio or position needs to be specified.")
         if isinstance(ratio, int):
             raise ValueError("ratio should be a float. Did you intend `index={ratio}`?")
-        index = index or round(ratio * len(self))
+        if index is None:
+            index = round(ratio * len(self))
         return self[:index], self[index:]
 
     def join(self, *other, **kwargs):
