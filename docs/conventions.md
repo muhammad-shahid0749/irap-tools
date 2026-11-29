@@ -1,6 +1,6 @@
 # Code conventions
 
-**Date:** 2026-09-30
+**Date:** 2026-11-29
 
 Conventions for keeping the irap-tools codebase consistent, adapted from the conventions of Vidlu (`vidlu/docs/conventions.md`).
 
@@ -158,6 +158,7 @@ Prefer composing callables with `functools.partial` over introducing a separate 
 ## 4. Physical quantities and units
 
 - Use SI internally. When the unit is ambiguous, encode it in the name with a snake_case suffix: `duration_s`, `interval_ms`, `angle_deg`.
+- Convert non-SI inputs to SI at the boundary.
 - Use `YYYY-MM-DD` for dates in filenames, docstrings, and notes.
 
 ---
@@ -202,10 +203,9 @@ Where this section is silent, follow the [Google developer documentation style g
 
 ### 5.3 Commit messages
 
-Write the subject in the **imperative mood**, as [git-commit](https://git-scm.com/docs/git-commit#_discussion) asks, completing *"if applied, this commit will..."* (`Add`, `Move`, `Fix`, `Upgrade`, `Split`, `Remove`, `Refactor`), not *"if the commit is applied, the code will..."*.
+Write the subject in the **imperative mood**, as [Git's guidelines for submitting patches](https://git-scm.com/docs/SubmittingPatches#imperative-mood) ask, completing *"if applied, this commit will..."*. It reads as an order to the codebase: `Make the loader reject empty files` or `Reject empty files in the loader`, not `Rejects empty files` or `The loader rejects empty files`.
 
-**The verb names what the commit does to the codebase, not what the software does afterwards:** `Add CSV export of the dataset statistics`, not `Export the dataset statistics to CSV`.
-
-- One line, capitalised, no trailing period, and no type prefix such as `feat:` / `fix:`.
+- Use the most specific verb that fits, e.g. `Add`, `Remove`, `Move`, `Rename`, `Split`, `Fix`, `Require`, `Reject`, `Make … do …`. `Update` fits content brought to a new state (`Update the attribute counts to 43`), not a vague label (`Update metrics.py`).
+- One line, capitalised, no trailing period, and no type prefix such as `feat:` / `fix:`. A commit that changes only one package starts with its name, e.g. `irap_data: `.
 - A full descriptive clause rather than a terse label: `Split image folders that hold several recordings when building the Vietnam metadata`, not `Folder fixes`.
 - Add a body separated by a blank line for non-trivial changes, explaining what changed and why. Each paragraph is written on one line without hard-wrapping.
