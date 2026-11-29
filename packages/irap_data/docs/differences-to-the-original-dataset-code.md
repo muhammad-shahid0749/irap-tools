@@ -13,7 +13,7 @@ This document compares `irap_data/src/irap_data/irap_dataset.py` (`IRAPDataset` 
 "normalization_statistics":  { "mean": [...BH...], "std": [...BH...] }
 ```
 
-`make_bh_data(use_ncontext_filter=True)` with the other defaults is the new-code counterpart of that config (`context_offsets = (0, -1, -4)`, `allow_missing_attributes = False`, `mean/std = RGB_MEAN/STD`, `input_dim_rgb = (384, 288, 3)`, `transforms = None`).
+`make_bh_data(use_ncontext_filter=True)` with the other defaults is the new-code counterpart of that config (`context_window = ContextWindow.required((0, -1, -4))`, `allow_missing_attributes = False`, `mean/std = RGB_MEAN/STD`, `input_dim_rgb = (384, 288, 3)`, `transforms = None`).
 
 Segment counts are given as train / val / test. They were measured on 2026-11-20 and checked independently on 2026-11-23 on `IRAP_BIH_METADATA`, the default metadata of `make_bh_data`, whose `splits.json` has 215,481 / 5,898 / 6,614 segments. Without the N-context filter, the selection rules of the original give exactly the key sets of `seg_to_res/<split>.pickle`. The iRAP-BH release on Zenodo (`IRAP_BH`) contains only the segments of `make_bh_data(use_ncontext_filter=True)`.
 
@@ -28,7 +28,7 @@ Segment counts are given as train / val / test. They were measured on 2026-11-20
 | Attribute ordering | sorted by `attribute_to_idx` ([`dataset_wrapper.py:355`](https://github.com/mkacan/irap_gaim/blob/main/dataset_wrapper.py#L355)) | sorted by `attribute_to_idx` (`ClassVocabulary.from_attribute_metadata`) |
 | Drop segments with unknown iRAP codes (663 / 60 / 35 of the segments with an image) | `KeyError` in [`dataset_wrapper.py:256-272`](https://github.com/mkacan/irap_gaim/blob/main/dataset_wrapper.py#L256-L272) | `metadata.compute_segment_labels` with `allow_missing_attributes=False` |
 | Apply `ncontext_segment_id_subset` | [`dataset_wrapper.py:57-62`](https://github.com/mkacan/irap_gaim/blob/main/dataset_wrapper.py#L57-L62) | `metadata.select_split_segments` |
-| Context-frame offsets `(0, -1, -4)` ordering | iterated in `context_sequence` order (`config.json` key) | iterated in `context_offsets` order |
+| Context-frame offsets `(0, -1, -4)` ordering | iterated in `context_sequence` order (`config.json` key) | iterated in the order of `context_window.offsets` |
 
 The filter by a valid context window is not in this table, because the two versions find the context frames differently ([§ 1](#1-context-id-resolution-mechanism)). With the N-context filter, the selected segments are still the same: 209,459 / 5,509 / 6,341 in both.
 
@@ -47,7 +47,7 @@ The following differences also have no effect under the standard iRAP-BH configu
 | | Original | New |
 |---|---|---|
 | Method | integer arithmetic on segment IDs: `str(int(sid) + offset)` | road-sequence lookup via `road_id_to_segment_id_sequence.json` |
-| Validity domain for a context frame | `int(seg_id) ∈ set(map(int, splits['all']))` (i.e. labelled `train ∪ val ∪ test` after the data-path filter) | `cid ∈ seg_to_paths` (every segment with an image on disk) |
+| Validity domain for a context frame | `int(seg_id) ∈ set(map(int, splits['all']))` (i.e. labelled `train ∪ val ∪ test` after the data-path filter) | `cid ∈ IRAPMetadata.segment_ids_with_image` (every segment with an image on disk) |
 
 The original code filters each split by this context window in [`dataset_wrapper.py:38-55`](https://github.com/mkacan/irap_gaim/blob/main/dataset_wrapper.py#L38-L55), the new code in `metadata.select_split_segments`. The road-based lookup cannot pull a frame from a different road, which allows the same code to handle iRAP-Vietnam.
 

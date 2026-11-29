@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from .dataset import Dataset
+from .context_window import ContextWindow
+from .dataset import Dataset, SubDataset
 from .lazy_dict import LazyDict
 from .image_utils import (
     DEFAULT_FIT_MODE,
@@ -19,7 +20,9 @@ from .image_utils import (
 )
 from .metadata import (
     DATASET_PRESETS,
+    NO_DATA_PATH,
     IRAPMetadata,
+    compute_num_labeled_per_attribute,
     get_default_irap_paths,
     is_unlabeled_split,
     load_irap_metadata,
@@ -27,10 +30,13 @@ from .metadata import (
     resolve_irap_paths,
     select_split_segments,
 )
+from .missing_frames import check_has_required_offset, stack_frames
 
 RGB_MEAN: tuple[float, float, float] = (0.53354913, 0.52727484, 0.48752149)
 RGB_STD: tuple[float, float, float] = (0.20401913, 0.20417478, 0.25402164)
 INPUT_DIM: tuple[int, int, int] = (384, 288, 3)
+#: The segment itself, the previous segment and the one 4 segments back, all required.
+DEFAULT_CONTEXT_WINDOW = ContextWindow.required((0, -1, -4))
 
 
 class IRAPDataset(Dataset):
@@ -45,7 +51,10 @@ class IRAPDataset(Dataset):
         metadata_dir: Directory containing metadata JSON files. If None, inferred
             from `root`. Not used if `metadata` is given.
         metadata: The loaded metadata files, to share them between the splits of a release.
-        context_offsets: Frame offsets for context images relative to the target segment.
+        context_window: The offsets of the frames of an example, relative to its segment, and
+            the ranges they require (see `context_window.ContextWindow`). An example has a missing
+            frame (see `missing_frames`) at each optional offset whose position is outside the
+            road sequence or has no image.
         mean: Channel means for RGB normalization.
         std: Channel standard deviations for RGB normalization.
         transforms: Optional transform mapping per modality.
@@ -54,9 +63,12 @@ class IRAPDataset(Dataset):
             assigned `IGNORE_LABEL_INDEX` (-1) instead of discarding the segment.
         dataset_name: The release name, stored in `info` (see `make_irap_data`).
 
-    `info` also holds `split` (= `subset`) and `context_offsets`, which transformations of the
-    dataset keep, so that predictions can be traced back to the segments (see
-    `irap_evaluation.PredictionHeader`).
+    `info` also holds `split` (= `subset`) and `context_window`, which transformations of the
+    dataset keep, so that predictions can be traced back to the segments.
+
+    Raises:
+        ValueError: If `context_window` has no required offset (see
+            `missing_frames.check_has_required_offset`).
     """
 
     # Canonical labeled subsets. The constructor accepts any key present in
@@ -71,7 +83,7 @@ class IRAPDataset(Dataset):
         *,
         metadata_dir: str | Path | None = None,
         metadata: IRAPMetadata | None = None,
-        context_offsets: T.Sequence[int] = (0, -1, -4),
+        context_window: ContextWindow = DEFAULT_CONTEXT_WINDOW,
         mean: T.Sequence[float] = RGB_MEAN,
         std: T.Sequence[float] = RGB_STD,
         transforms: T.Mapping[str, T.Callable] | None = None,
@@ -79,6 +91,7 @@ class IRAPDataset(Dataset):
         allow_missing_attributes: bool = False,
         dataset_name: str | None = None,
     ) -> None:
+        check_has_required_offset(context_window)
         self.transforms = transforms or {}
         self.root = Path(root)
         if metadata is None:
@@ -87,20 +100,18 @@ class IRAPDataset(Dataset):
                 else self.root.parent / (self.root.name + "_METADATA")
             )
         self.metadata_dir = metadata.metadata_dir
-        self.context_offsets = list(context_offsets)
+        self.context_window = context_window
 
         selection = select_split_segments(
             metadata,
             subset,
-            context_offsets=self.context_offsets,
-            # The dataset loads only images, which are valid inputs in any split.
-            in_split_offsets=(),
+            context_window=context_window,
             allow_missing_attributes=allow_missing_attributes,
             ncontext_segment_id_subset=ncontext_segment_id_subset,
         )
 
         self.seg_to_paths = {
-            sid: {k: (None if v == "NONE" else (self.root / v)) for k, v in d.items()}
+            sid: {k: (None if v == NO_DATA_PATH else (self.root / v)) for k, v in d.items()}
             for sid, d in metadata.segment_id_to_data_paths_rel.items()
         }
         self.road_to_seq = metadata.road_id_to_segment_id_sequence
@@ -124,28 +135,48 @@ class IRAPDataset(Dataset):
                 metadata_dir=str(self.metadata_dir),
                 dataset_name=dataset_name,
                 split=subset,
-                context_offsets=tuple(self.context_offsets),
+                context_window=context_window,
             ),
         )
 
     def __len__(self) -> int:
         return len(self.segment_ids)
 
-    def _load_sequence(self, seq_ids: T.Sequence[str], kind: str) -> torch.Tensor:
-        tfm = self.transforms.get(kind)
-        frames: list[torch.Tensor] = []
-        for sid in seq_ids:
-            p = self.seg_to_paths[sid].get(kind)
-            if p is None:
-                continue
-            arr = load_image_cv2(str(p))
-            t = tfm(arr) if tfm is not None else hwc_to_chw_float_tensor(arr)
-            if not isinstance(t, torch.Tensor):
-                t = torch.as_tensor(np.asarray(t))
-            frames.append(t.float())
-        if not frames:
-            return torch.empty(0)
-        return torch.stack(frames, dim=0)
+    @property
+    def context_offsets(self) -> tuple[int, ...]:
+        """The offsets of the frames of an example, in their order (`context_window.offsets`)."""
+        return self.context_window.offsets
+
+    def restrict_to_segments(self, segment_ids: T.Sequence[str]) -> SubDataset:
+        """Return a dataset of the examples of `segment_ids`, in the given order, with an `info`
+        that describes them.
+
+        Indexing, `permute` and `split` keep the `info` of the whole split, whose `segment_ids`
+        then do not match the examples. Here `info.segment_ids`, `segment_id_to_context_ids`
+        and `attr_to_num_labeled` cover only `segment_ids`. `segment_id_to_labels` stays the
+        superset of the whole split (see `SplitSelection`), and `split` is unchanged.
+
+        Raises:
+            ValueError: If a segment is not an example of this dataset or is given more than
+                once.
+        """
+        segment_id_to_index = {sid: i for i, sid in enumerate(self.segment_ids)}
+        if unknown := [sid for sid in segment_ids if sid not in segment_id_to_index]:
+            raise ValueError(f"{len(unknown)} segments are not examples of {self.identifier},"
+                             f" e.g. {unknown[:3]}.")
+        if len(set(segment_ids)) != len(segment_ids):
+            raise ValueError("Some segments are given more than once.")
+        segment_ids = list(segment_ids)
+        info = dict(
+            self.info,
+            segment_ids=segment_ids,
+            segment_id_to_context_ids={sid: self.segment_id_to_context_ids[sid]
+                                       for sid in segment_ids},
+            attr_to_num_labeled=compute_num_labeled_per_attribute(
+                list(self.info["attr_to_value_to_class_idx"]), self.segment_id_to_labels,
+                segment_ids),
+        )
+        return SubDataset(self, [segment_id_to_index[sid] for sid in segment_ids], info=info)
 
     def load_frame(self, segment_id: str, kind: str = "rgb") -> torch.Tensor:
         """The single transformed `(C, H, W)` frame of a segment.
@@ -156,18 +187,24 @@ class IRAPDataset(Dataset):
         Raises:
             KeyError: If the segment has no image of this kind.
         """
-        frames = self._load_sequence([segment_id], kind)
-        if len(frames) == 0:
+        path = self.seg_to_paths.get(segment_id, {}).get(kind)
+        if path is None:
             raise KeyError(f"Segment {segment_id!r} has no {kind!r} image.")
-        return frames[0]
+        image = load_image_cv2(str(path))
+        transform = self.transforms.get(kind)
+        frame = transform(image) if transform is not None else hwc_to_chw_float_tensor(image)
+        if not isinstance(frame, torch.Tensor):
+            frame = torch.as_tensor(np.asarray(frame))
+        return frame.float()
 
     def get_example(self, idx: int) -> dict:
         # `select_split_segments` selects only segments with a complete context window and an
         # entry in `segment_id_to_labels` (all `IGNORE_LABEL_INDEX` in unlabeled splits). The
-        # context segments themselves need only an image.
+        # context segments themselves need only an image, and a missing one is None.
         sid = self.segment_ids[idx]
         return dict(
-            rgb=self._load_sequence(self.segment_id_to_context_ids[sid], "rgb"),
+            rgb=stack_frames([None if context_id is None else self.load_frame(context_id)
+                              for context_id in self.segment_id_to_context_ids[sid]]),
             target=torch.LongTensor(self.segment_id_to_labels[sid]),
             segment_id=sid,
             sequence_id=self.seq_index[sid][0],
@@ -178,7 +215,7 @@ def make_irap_data(
     *,
     dataset_dir: str | Path,
     metadata_dir: str | Path,
-    context_offsets: T.Sequence[int] = (0, -1, -4),
+    context_window: ContextWindow = DEFAULT_CONTEXT_WINDOW,
     mean: T.Sequence[float] = RGB_MEAN,
     std: T.Sequence[float] = RGB_STD,
     input_dim_rgb: T.Sequence[int] = INPUT_DIM,
@@ -198,7 +235,11 @@ def make_irap_data(
     Args:
         dataset_dir: Directory containing image and sensor data files.
         metadata_dir: Directory containing metadata JSON files (`splits.json`, etc.).
-        context_offsets: Offsets for temporal context frames relative to the target segment.
+        context_window: The offsets of the frames of an example, relative to its segment, and
+            what each requires (see `IRAPDataset`). With optional offsets, e.g.
+            `ContextWindow.optional_except_zero((0, -1, -4))`, a segment whose context lacks
+            images is kept, with missing frames, which a model has to recognize (see
+            `missing_frames`).
         mean: Channel means for RGB normalization.
         std: Channel standard deviations for RGB normalization.
         input_dim_rgb: Target image dimensions (width, height, channels).
@@ -259,7 +300,7 @@ def make_irap_data(
             transforms=transforms.get(split)
             if isinstance(transforms, dict)
             else transforms,
-            context_offsets=tuple(context_offsets),
+            context_window=context_window,
             mean=tuple(float(x) for x in mean),
             std=tuple(float(x) for x in std),
             # Pickle-driven N-context filtering doesn't cover unlabeled segments.

@@ -25,9 +25,11 @@ A metadata directory contains `splits.json`, `segment_id_to_data_paths_rel.json`
 ## Usage
 
 ```python
-from irap_data import make_bh_data, make_vietnam_data
+from irap_data import ContextWindow, make_bh_data, make_vietnam_data
 
-splits = make_bh_data(context_offsets=(0, -1, -4), use_ncontext_filter=False)  # from $IRAP_HOME
+# The segment itself, the previous one and the one 4 back, all required (the default).
+window = ContextWindow.required((0, -1, -4))
+splits = make_bh_data(context_window=window, use_ncontext_filter=False)  # from $IRAP_HOME
 train = splits["train"]
 print(len(train), train.info.class_counts)
 
@@ -37,37 +39,49 @@ example = train[0]
 
 # Missing attributes become -1, and an empty test split is left out.
 vn = make_vietnam_data(dataset_dir="/data/IRAP_Vietnam")
+
+# Also the segments whose context frames are not all available, with missing frames (all NaN).
+vn = make_vietnam_data(dataset_dir="/data/IRAP_Vietnam",
+                       context_window=ContextWindow.optional_except_zero((0, -1, -4)))
 ```
 
 Labels and segment selection without images or PyTorch:
 
 ```python
-from irap_data import load_irap_metadata, select_preset_split_segments
+from irap_data import ContextWindow, load_irap_metadata, select_preset_split_segments
 
 metadata = load_irap_metadata("/data/IRAP_Vietnam")
-val = select_preset_split_segments(metadata, "vietnam", "val", context_offsets=(0, -1, -4),
-                                   in_split_offsets=())
+val = select_preset_split_segments(metadata, "vietnam", "val",
+                                   ContextWindow.required((0, -1, -4)))
 print(len(val.segment_ids), metadata.vocabulary.class_counts)
 ```
 
 A folder of unlabeled images, ordered by file name:
 
 ```python
-from irap_data import InferenceImageDataset
+from irap_data import ContextWindow, InferenceImageDataset
 
 ds = InferenceImageDataset.from_folder(
-    "/path/to/images", reference_dataset=splits["test"], context_offsets=(0, -1, -4))
+    "/path/to/images", reference_dataset=splits["test"],
+    context_window=ContextWindow.required((0, -1, -4)))
 ```
 
 ### Segment selection
 
-`irap_data.metadata.select_split_segments` selects the segments of a split for the datasets and the statistics. It keeps a segment if it has an image, labels, and a complete context window: every context offset falls inside its road sequence and has an image, and the segments at the `in_split_offsets`, a subset of the context offsets that is empty for most models, are in the same split.
+`irap_data.metadata.select_split_segments` selects the segments of a split for the datasets and the statistics. It keeps a segment if it has an image (an `rgb` path other than `NONE`), labels, and a complete context window.
 
+- **Context window.** A `ContextWindow` has the context offsets of a model in the order of the frames of an example (0 is the segment itself, −1 the previous segment in its road sequence), and two contiguous ranges of positions that start and end at offsets. The window of a segment is complete if:
+  - every position in `required_range` is inside the road sequence and has an image, also the positions between frames, since a road sequence has no gaps, e.g. −3 and −2 of `range(-4, 1)` for the offsets (0, −1, −4);
+  - every position in `in_split_range`, a part of `required_range`, is in the split group of the segment (see "In-split offsets" below).
+
+  The frames at the other offsets are optional. `ContextWindow.required(offsets, in_split_offsets=())` requires the span of the offsets and keeps the span of the in-split offsets in the split group, and `ContextWindow.optional_except_zero(offsets)` requires only offset 0. `info.context_window` holds the window of a dataset.
+- **Optional offsets and missing frames.** With `ContextWindow.optional_except_zero((0, -1, -4))`, every segment with an image, labels and a road sequence is kept. In iRAP-Vietnam this adds the first labeled segments of each road sequence and the short sequences, which `required((0, -1, -4))` leaves out: 1,715 of the 13,663 train segments, 149 of the 1,563 val segments and 135 of the 1,372 test segments (local copy of the 2026-11-11 metadata). A missing context position is None in `segment_id_to_context_ids`, and its frame in `rgb` is all NaN (`irap_data.missing_frames`). The color jitter leaves such frames as they are, and a model recognizes them with `compute_frame_presence`.
 - **BH N-context filter.** `make_bh_data` requires `use_ncontext_filter`. With `True`, it restricts each labeled split, as the original code does, to the segments in its `seg_to_res/<split>.pickle` whose 10 preceding and 10 following segments on the road are in the same file (`load_ncontext_segment_ids`). The selected segments are then the same for any context offsets with `max(abs(context_offsets)) ≤ 10`. Recent work does not use the filter, and `DATASET_PRESETS`, the evaluation sets and `IRAP_DATASET_FACTORIES` do not apply it. iRAP-Vietnam has no `seg_to_res` files.
-- **Reference set.** The reference set of a split is the segments with a complete context window for the `reference_context_offsets` and `reference_in_split_offsets` of the release in `DATASET_PRESETS` (`select_reference_split_segments`). All models whose context offsets lie within this window, and whose in-split offsets lie within the in-split offsets, can be scored on it. For BH, these are the segments that the sequential enhancement of Kačan et al. can predict: images at −14…10, and the −10…10 window of base-model outputs in the segment's split.
-- **In-split offsets.** A model that reads base-model outputs of its context segments, like sequential enhancement, uses them only within the split, because the outputs on training segments are optimistic. Its `in_split_offsets` are these positions. The other context segments, e.g. the frames of a per-segment model, may be in any split.
+- **Reference set.** The reference set of a split is the segments with a complete `reference_context_window` of the release in `DATASET_PRESETS` (`select_reference_split_segments`), which requires the `reference_context_offsets` and keeps the `reference_in_split_offsets` in the split group. All models whose required and in-split ranges lie within these can be scored on it. For BH, these are the segments that the sequential enhancement of Kačan et al. can predict: images at −14…10, and the −10…10 window of base-model outputs in the segment's split.
+- **In-split offsets.** A model that reads base-model outputs of its context segments, like sequential enhancement, uses them only within the split, because the outputs on training segments are optimistic. These positions are the in-split range of its window. A labeled split and its unlabeled split, e.g. `val` and `unlabeled_val`, form a split group and count as one split here (`get_split_group`), since the iRAP-Vietnam frames between the labeled segments of a road are in the unlabeled split. The other context segments, e.g. the frames of a per-segment model, may be in any split.
 - **Unlabeled splits.** `splits.json` can contain `unlabeled_train`, `unlabeled_val` and `unlabeled_test` (unlabeled segments from the same sequences or areas as the labeled split) and `unlabeled_unlocated` (segments with an unknown relationship to the other splits). The datasets return them with all targets `-1`. The context-window check applies to them, the N-context filter does not.
 - **Segments in no road sequence.** A segment that is in no road sequence has no context window. `select_split_segments` warns about such segments, as they point to incomplete metadata.
+- **Subsets.** Indexing, `permute` and `split` keep the `info` of the whole split, so its `segment_ids` and `attr_to_num_labeled` no longer describe the examples. `IRAPDataset.restrict_to_segments(segment_ids)` gives a subset whose `info` does, e.g. for the labeled part of a semi-supervised split.
 
 ### Conventions
 

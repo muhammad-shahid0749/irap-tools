@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..context_window import ContextWindow
 from ..metadata import (
     IGNORE_LABEL_INDEX,
     ClassVocabulary,
@@ -38,10 +39,11 @@ SELECTION_DESCRIPTIONS: dict[SelectionKind, str] = {
                     " release (`irap_data.DatasetPreset.reference_context_offsets`) is complete:"
                     " every offset stays inside the road sequence of the segment and has an"
                     " image, and the segments at the in-split offsets of the release"
-                    " (`reference_in_split_offsets`) are in the same split. The segments near"
-                    " the ends of a road sequence or of a split are left out. A model whose"
-                    " context offsets lie within the window can be scored on all of them, so"
-                    " they are an evaluation set common to such models.",
+                    " (`reference_in_split_offsets`) are in the same split or its unlabeled"
+                    " split. The segments near the ends of a road sequence or of a split are"
+                    " left out. A model whose context offsets lie within the window can be"
+                    " scored on all of them, so they are an evaluation set common to such"
+                    " models.",
     "model": "The labeled segments whose context window with the context offsets of a model is"
              " complete: the segments that the model is trained and evaluated on.",
 }
@@ -76,9 +78,10 @@ def select_segments(
     if selection == "with_context":
         selected = select_reference_split_segments(metadata, dataset_name, split)
     elif selection == "model":
-        # The statistics describe a model by its context offsets only, without in-split offsets.
-        selected = select_preset_split_segments(metadata, dataset_name, split, context_offsets,
-                                                in_split_offsets=())
+        # The statistics describe a model by its context offsets only, which are all required
+        # and none in-split.
+        selected = select_preset_split_segments(metadata, dataset_name, split,
+                                                ContextWindow.required(context_offsets))
     else:
         raise ValueError(
             f"Unknown selection {selection!r}. Choose from {list(SELECTION_DESCRIPTIONS)}.")
@@ -449,8 +452,6 @@ def compute_dataset_statistics(
                          f" {', '.join(metadata.splits)}.")
     if model_context_offsets is not None:
         model_context_offsets = tuple(model_context_offsets)
-    paths = metadata.segment_id_to_data_paths_rel
-
     def compute_split_statistics(split: str) -> SplitStatistics:
         listed = metadata.splits[split]
         is_unlabeled = is_unlabeled_split(split)
@@ -463,7 +464,8 @@ def compute_dataset_statistics(
             selection: compute_selection_statistics(metadata, segment_id_to_labels)
             for selection, segment_id_to_labels in selection_to_segments.items()}
         return SplitStatistics(split=split, num_listed=len(listed),
-                               num_with_image=sum(sid in paths for sid in listed),
+                               num_with_image=sum(sid in metadata.segment_ids_with_image
+                                                  for sid in listed),
                                selections=selections,
                                selection_to_segment_ids={
                                    k: tuple(v) for k, v in selection_to_segments.items()})

@@ -15,7 +15,7 @@ import typing as T
 import numpy as np
 
 from .document import THEME_CSS, to_html_inline
-from ..metadata import IRAPMetadata, compute_split_labels, is_unlabeled_split
+from ..metadata import IRAPMetadata, compute_split_labels, get_split_group, is_unlabeled_split
 from .statistics import DatasetStatistics, SelectionKind, SplitStatistics
 
 #: Categorical colors of the split groups (a labeled split and its `unlabeled_` split share
@@ -63,8 +63,8 @@ class SplitSegmentMap:
 
     @property
     def group(self) -> str:
-        """The split without the `unlabeled_` prefix, e.g. 'train' for 'unlabeled_train'."""
-        return self.split.removeprefix("unlabeled_")
+        """The labeled split of the split group, e.g. 'train' for 'unlabeled_train'."""
+        return get_split_group(self.split)[0]
 
 
 def compute_split_segment_maps(

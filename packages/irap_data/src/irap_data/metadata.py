@@ -16,6 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .context_window import ContextWindow
+
 IGNORE_LABEL_INDEX: int = -1
 
 
@@ -42,12 +44,13 @@ class DatasetPreset:
             kept, with `IGNORE_LABEL_INDEX` for that attribute, rather than dropped.
         reference_context_offsets: The contiguous context offsets that, with
             `reference_in_split_offsets`, define the reference evaluation set: the segments whose
-            context window with these offsets is complete (see `select_split_segments`). A model
-            whose context offsets and in-split offsets lie within these can predict every
-            reference segment, so all such models are scored on the same segments.
+            `reference_context_window` is complete (see `select_split_segments`). A model whose
+            required and in-split ranges lie within these can predict every reference segment,
+            so all such models are scored on the same segments.
         reference_in_split_offsets: The contiguous offsets, a part of
             `reference_context_offsets`, whose segments must also be in the split of the
-            reference segment. Empty for none.
+            reference segment or the other split of its group (see `get_split_group`). Empty for
+            none.
     """
 
     allow_missing_attributes: bool
@@ -55,25 +58,18 @@ class DatasetPreset:
     reference_in_split_offsets: range
 
     def __post_init__(self):
-        if self.reference_context_offsets.step != 1 or 0 not in self.reference_context_offsets:
+        if 0 not in self.reference_context_offsets:
             raise ValueError(f"The reference context offsets {self.reference_context_offsets}"
-                             f" must have step 1 and contain 0.")
-        if self.reference_in_split_offsets.step != 1:
-            raise ValueError(f"The reference in-split offsets {self.reference_in_split_offsets}"
-                             f" must have step 1.")
-        check_in_split_offsets(self.reference_context_offsets, self.reference_in_split_offsets)
+                             f" do not contain 0.")
+        # Raises if the offsets are not contiguous or the in-split offsets not within them.
+        _ = self.reference_context_window
 
-
-def check_in_split_offsets(context_offsets: T.Sequence[int],
-                           in_split_offsets: T.Sequence[int]) -> None:
-    """Checks that the in-split offsets of a context window are some of its context offsets.
-
-    Raises:
-        ValueError: If an in-split offset is not a context offset.
-    """
-    if outside := sorted(set(in_split_offsets) - set(context_offsets)):
-        raise ValueError(f"The in-split offsets {outside} are not among the context offsets"
-                         f" {tuple(context_offsets)}.")
+    @property
+    def reference_context_window(self) -> ContextWindow:
+        """The context window of the reference evaluation set. Every offset is required."""
+        return ContextWindow(tuple(self.reference_context_offsets),
+                             required_range=self.reference_context_offsets,
+                             in_split_range=self.reference_in_split_offsets)
 
 
 #: Presets by release name, the same names as `irap_dataset.IRAP_DATASET_FACTORIES`. They do not
@@ -89,9 +85,9 @@ DATASET_PRESETS: dict[str, DatasetPreset] = {
                         reference_context_offsets=range(-14, 11),
                         reference_in_split_offsets=range(-10, 11)),
     # Vietnam road sequences are short (median 29 segments in the 2026-07-31 metadata), so the
-    # window holds only the past context that the default model offsets (0, -1, -4) need. The
-    # previous segments are not in the split of a val or test segment (2026-07-31 metadata), so
-    # no offset is in-split.
+    # window holds only the past context that the default model offsets (0, -1, -4) need. No
+    # offset is in-split: no window leaves the split group of its segment (`get_split_group`,
+    # 2026-11-11 metadata), so in-split offsets would select the same segments.
     "vietnam": DatasetPreset(allow_missing_attributes=True,
                              reference_context_offsets=range(-4, 1),
                              reference_in_split_offsets=range(0)),
@@ -346,6 +342,10 @@ def get_bih_class_counts(metadata_dir: str | Path | None = None) -> tuple[int, .
 
 # Metadata files ###################################################################################
 
+#: The path of a modality that a segment has no file of, in `segment_id_to_data_paths_rel.json`.
+NO_DATA_PATH: str = "NONE"
+
+
 @dc.dataclass(frozen=True)
 class IRAPMetadata:
     """The content of a dataset metadata directory.
@@ -355,7 +355,7 @@ class IRAPMetadata:
         vocabulary: From `attribute_metadata.json`.
         splits: Split name -> segment IDs, from `splits.json`.
         segment_id_to_data_paths_rel: Segment ID -> modality -> path relative to the dataset
-            directory, or `'NONE'`.
+            directory, or `NO_DATA_PATH`.
         segment_id_to_road_data: Segment ID -> road data, whose `required_attributes` holds the
             iRAP code of each attribute. Unlabeled segments have no entry.
         road_id_to_segment_id_sequence: Road ID -> segment IDs in driving order. Empty if the
@@ -363,8 +363,9 @@ class IRAPMetadata:
 
     The files that only some uses need (`unlabeled_segment_id_to_location`,
     `ncontext_segment_ids`) are read on first access, and the values derived from the files
-    (`sequence_index`, `segment_coordinates`) are computed on first access. Both are kept, so
-    that the splits and evaluation sets built from one metadata object share them.
+    (`segment_ids_with_image`, `sequence_index`, `segment_coordinates`) are computed on first
+    access. Both are kept, so that the splits and evaluation sets built from one metadata object
+    share them.
     """
 
     metadata_dir: Path
@@ -375,6 +376,12 @@ class IRAPMetadata:
     road_id_to_segment_id_sequence: T.Mapping[str, T.Sequence[str]]
 
     # `cached_property` writes to the instance `__dict__`, which a frozen dataclass allows.
+    @functools.cached_property
+    def segment_ids_with_image(self) -> frozenset[str]:
+        """The segments with an RGB image: an `rgb` path other than `NO_DATA_PATH`."""
+        return frozenset(sid for sid, paths in self.segment_id_to_data_paths_rel.items()
+                         if paths.get("rgb", NO_DATA_PATH) != NO_DATA_PATH)
+
     @functools.cached_property
     def sequence_index(self) -> dict[str, tuple[str, int]]:
         """Segment ID -> (road ID, position in the road sequence), see `index_road_sequences`."""
@@ -576,15 +583,18 @@ def compute_segment_labels(
 
 
 def compute_num_labeled_per_attribute(
-    vocabulary: ClassVocabulary,
+    attribute_names: T.Sequence[str],
     segment_id_to_labels: T.Mapping[str, T.Sequence[int]],
     segment_ids: T.Sequence[str],
 ) -> dict[str, int]:
-    """The number of labels other than `IGNORE_LABEL_INDEX` per attribute over `segment_ids`."""
-    label_matrix = compute_label_matrix(segment_id_to_labels, segment_ids,
-                                        len(vocabulary.attribute_names))
+    """The number of labels other than `IGNORE_LABEL_INDEX` per attribute over `segment_ids`.
+
+    Args:
+        attribute_names: All attribute names, in the order of the labels.
+    """
+    label_matrix = compute_label_matrix(segment_id_to_labels, segment_ids, len(attribute_names))
     num_labeled = (label_matrix != IGNORE_LABEL_INDEX).sum(axis=0)
-    return {a: int(n) for a, n in zip(vocabulary.attribute_names, num_labeled)}
+    return {a: int(n) for a, n in zip(attribute_names, num_labeled)}
 
 
 # Context and segment selection ####################################################################
@@ -607,41 +617,60 @@ def index_road_sequences(
     return index
 
 
+def _get_segment_ids_around(
+    road_id_to_segment_id_sequence: T.Mapping[str, T.Sequence[str]],
+    sequence_index: T.Mapping[str, tuple[str, int]],
+    segment_id: str,
+    offsets: T.Iterable[int],
+) -> tuple[str | None, ...]:
+    """The IDs of the segments at `offsets` from `segment_id` in its road sequence (see
+    `index_road_sequences`), None at positions outside the sequence."""
+    road_id, position = sequence_index[segment_id]
+    sequence = road_id_to_segment_id_sequence[road_id]
+    return tuple(sequence[i] if 0 <= i < len(sequence) else None
+                 for i in (position + offset for offset in offsets))
+
+
 def compute_segment_context_ids(
     road_id_to_segment_id_sequence: T.Mapping[str, T.Sequence[str]],
     segment_ids: T.Iterable[str],
-    context_offsets: T.Sequence[int],
+    context_window: ContextWindow,
     available_segment_ids: T.Container[str],
+    *,
     sequence_index: T.Mapping[str, tuple[str, int]] | None = None,
-) -> dict[str, tuple[str, ...]]:
-    """The context segment IDs of each segment whose context window is complete.
+) -> dict[str, tuple[str | None, ...]]:
+    """The context segment IDs of each segment whose required context positions are not missing.
 
     Context frames are drawn from the segment's own road sequence, so a window does not cross
-    road boundaries. A window is complete if every offset stays inside the sequence and every
-    context segment is in `available_segment_ids` (has an image). A segment that is not in a road
-    sequence has no window.
+    road boundaries. A context position is missing if it lies outside the sequence or its segment
+    is not in `available_segment_ids` (has no image). A segment is kept if no position in
+    `context_window.required_range` is missing, including the positions there that are not
+    frames. The `in_split_range` is not checked here (see `select_split_segments`). A segment that
+    is not in a road sequence has no window.
 
     Args:
         sequence_index: `index_road_sequences(road_id_to_segment_id_sequence)` if already
             computed, e.g. `IRAPMetadata.sequence_index`.
 
     Returns:
-        Segment ID -> the segment IDs at `context_offsets`, for the segments with a complete
-        window, in the order of `segment_ids`.
+        Segment ID -> the segment IDs at `context_window.offsets`, None at missing positions,
+        which only optional offsets can have, for the kept segments, in the order of
+        `segment_ids`.
     """
     if sequence_index is None:
         sequence_index = index_road_sequences(road_id_to_segment_id_sequence)
 
-    def get_context_ids(sid: str) -> tuple[str, ...] | None:
+    def get_available_ids(sid: str, offsets: T.Iterable[int]) -> tuple[str | None, ...]:
+        return tuple(i if i is not None and i in available_segment_ids else None
+                     for i in _get_segment_ids_around(road_id_to_segment_id_sequence,
+                                                      sequence_index, sid, offsets))
+
+    def get_context_ids(sid: str) -> tuple[str | None, ...] | None:
         if sid not in sequence_index:
             return None
-        road_id, position = sequence_index[sid]
-        sequence = road_id_to_segment_id_sequence[road_id]
-        indices = [position + offset for offset in context_offsets]
-        if min(indices) < 0 or max(indices) >= len(sequence):
+        if None in get_available_ids(sid, context_window.required_range):
             return None
-        context_ids = tuple(sequence[i] for i in indices)
-        return context_ids if all(c in available_segment_ids for c in context_ids) else None
+        return get_available_ids(sid, context_window.offsets)
 
     segment_id_to_context_ids = {sid: get_context_ids(sid) for sid in segment_ids}
     return {sid: ids for sid, ids in segment_id_to_context_ids.items() if ids is not None}
@@ -738,10 +767,26 @@ def load_ncontext_segment_ids(
     return filtered_segment_ids
 
 
+_UNLABELED_SPLIT_PREFIX = "unlabeled_"
+
+
 def is_unlabeled_split(split: str) -> bool:
     """Whether a split holds unlabeled segments (`unlabeled_train`, ...). They have no road data
     and are not in the N-context subsets."""
-    return split.startswith("unlabeled")
+    return split.startswith(_UNLABELED_SPLIT_PREFIX)
+
+
+def get_split_group(split: str) -> tuple[str, str]:
+    """The labeled split and the unlabeled split of the group of `split`, e.g.
+    ('val', 'unlabeled_val') for 'val' and for 'unlabeled_val'.
+
+    The segments of an unlabeled split are from the same sequences or areas as those of its
+    labeled split, e.g. the iRAP-Vietnam frames between the labeled segments of a road. A release
+    need not have both splits: iRAP-BH has no unlabeled splits, and 'unlabeled_unlocated' has no
+    labeled split.
+    """
+    labeled_split = split.removeprefix(_UNLABELED_SPLIT_PREFIX)
+    return labeled_split, _UNLABELED_SPLIT_PREFIX + labeled_split
 
 
 @dc.dataclass(frozen=True)
@@ -753,7 +798,8 @@ class SplitSelection:
         segment_id_to_labels: Labels of the segments of the split that have an image and labels
             (see `compute_split_labels`), a superset of `segment_ids`. The context-window and
             N-context filters do not remove segments from it.
-        segment_id_to_context_ids: Context segment IDs of the selected segments.
+        segment_id_to_context_ids: Context segment IDs of the selected segments, None at
+            missing context positions (see `compute_segment_context_ids`).
         attr_to_num_labeled: Number of labeled selected segments per attribute. An attribute can
             have classes in the vocabulary but no label in a dataset (e.g. the BH-only
             attributes of iRAP-Vietnam), which consumers use to leave it out of evaluation.
@@ -761,7 +807,7 @@ class SplitSelection:
 
     segment_ids: tuple[str, ...]
     segment_id_to_labels: T.Mapping[str, list[int]]
-    segment_id_to_context_ids: T.Mapping[str, tuple[str, ...]]
+    segment_id_to_context_ids: T.Mapping[str, tuple[str | None, ...]]
     attr_to_num_labeled: T.Mapping[str, int]
 
 
@@ -773,8 +819,9 @@ def compute_split_labels(
 ) -> dict[str, list[int]]:
     """The labels of the segments of `split` that have an image (see `compute_segment_labels`).
 
-    Splits whose name starts with `unlabeled` have no road data, so their segments are kept
-    with all labels `IGNORE_LABEL_INDEX`, whatever `allow_missing_attributes` is.
+    The segments with an image are `IRAPMetadata.segment_ids_with_image`. Splits whose name
+    starts with `unlabeled` have no road data, so their segments are kept with all labels
+    `IGNORE_LABEL_INDEX`, whatever `allow_missing_attributes` is.
 
     Returns:
         Segment ID -> class indices, in `splits.json` order.
@@ -785,10 +832,9 @@ def compute_split_labels(
     if split not in metadata.splits:
         raise ValueError(f"Invalid split {split!r}. Available in splits.json:"
                          f" {', '.join(sorted(metadata.splits))}.")
-    paths = metadata.segment_id_to_data_paths_rel
     return compute_segment_labels(
         metadata.vocabulary, metadata.segment_id_to_road_data,
-        [sid for sid in metadata.splits[split] if sid in paths],
+        [sid for sid in metadata.splits[split] if sid in metadata.segment_ids_with_image],
         allow_missing_attributes or is_unlabeled_split(split))
 
 
@@ -796,29 +842,21 @@ def select_split_segments(
     metadata: IRAPMetadata,
     split: str,
     *,
-    context_offsets: T.Sequence[int],
-    in_split_offsets: T.Sequence[int],
+    context_window: ContextWindow,
     allow_missing_attributes: bool,
     ncontext_segment_id_subset: T.Container[str] | None = None,
 ) -> SplitSelection:
     """Selects the segments of `split` that have an image, labels and a complete context window.
 
-    The filters apply in this order: an image path exists and the labels are complete (see
-    `compute_split_labels`), the context window is complete (see
-    `compute_segment_context_ids`), the segments at `in_split_offsets` are in `split`, and the
-    segment is in `ncontext_segment_id_subset`.
-
-    Args:
-        in_split_offsets: Context offsets whose segments must be in `split` too, e.g. those
-            whose base-model outputs a sequential model reads: the outputs on training segments
-            are optimistic, so a window that reaches into another split would make the scores
-            optimistic. Empty for none.
+    The filters apply in this order: an image exists and the labels are complete (see
+    `compute_split_labels`), the positions in the `required_range` of `context_window` have
+    images (see `compute_segment_context_ids`), the positions in its `in_split_range` are in
+    `split` or the other split of its group (see `get_split_group`), and the segment is in
+    `ncontext_segment_id_subset`.
 
     Raises:
-        ValueError: If `split` is not in `splits.json`, or an in-split offset is not a context
-            offset.
+        ValueError: If `split` is not in `splits.json`.
     """
-    check_in_split_offsets(context_offsets, in_split_offsets)
     segment_id_to_labels = compute_split_labels(
         metadata, split, allow_missing_attributes=allow_missing_attributes)
     num_without_sequence = sum(sid not in metadata.sequence_index for sid in segment_id_to_labels)
@@ -827,15 +865,17 @@ def select_split_segments(
                       f" split {split!r} that have an image and labels are in no road sequence,"
                       f" so they have no context window and are left out.")
     segment_id_to_context_ids = compute_segment_context_ids(
-        metadata.road_id_to_segment_id_sequence, segment_id_to_labels, context_offsets,
-        available_segment_ids=metadata.segment_id_to_data_paths_rel,
+        metadata.road_id_to_segment_id_sequence, segment_id_to_labels, context_window,
+        available_segment_ids=metadata.segment_ids_with_image,
         sequence_index=metadata.sequence_index)
-    if in_split_offsets:
-        split_segment_ids = set(metadata.splits[split])
-        in_split_positions = [list(context_offsets).index(o) for o in in_split_offsets]
+    if context_window.in_split_range:
+        split_group_segment_ids = {sid for group_split in get_split_group(split)
+                                   for sid in metadata.splits.get(group_split, ())}
         segment_id_to_context_ids = {
             sid: ids for sid, ids in segment_id_to_context_ids.items()
-            if all(ids[i] in split_segment_ids for i in in_split_positions)}
+            if all(i in split_group_segment_ids for i in _get_segment_ids_around(
+                metadata.road_id_to_segment_id_sequence, metadata.sequence_index, sid,
+                context_window.in_split_range))}
     if ncontext_segment_id_subset is not None:
         segment_id_to_context_ids = {sid: ids for sid, ids in segment_id_to_context_ids.items()
                                      if sid in ncontext_segment_id_subset}
@@ -845,24 +885,24 @@ def select_split_segments(
         segment_id_to_labels=segment_id_to_labels,
         segment_id_to_context_ids=segment_id_to_context_ids,
         attr_to_num_labeled=compute_num_labeled_per_attribute(
-            metadata.vocabulary, segment_id_to_labels, segment_ids))
+            metadata.vocabulary.attribute_names, segment_id_to_labels, segment_ids))
 
 
 def select_preset_split_segments(
     metadata: IRAPMetadata,
     dataset_name: str,
     split: str,
-    context_offsets: T.Sequence[int],
-    in_split_offsets: T.Sequence[int],
+    context_window: ContextWindow,
 ) -> SplitSelection:
-    """Selects the segments of `split` with the loading defaults of a release.
+    """Selects the segments of `split` with complete context windows, with the loading defaults
+    of a release.
 
     Args:
         dataset_name: A key of `DATASET_PRESETS`.
-        context_offsets, in_split_offsets: The offsets of a model (see `select_split_segments`).
+        context_window: The window of a model (see `select_split_segments`).
     """
     return select_split_segments(
-        metadata, split, context_offsets=context_offsets, in_split_offsets=in_split_offsets,
+        metadata, split, context_window=context_window,
         allow_missing_attributes=get_dataset_preset(dataset_name).allow_missing_attributes)
 
 
@@ -871,14 +911,11 @@ def select_reference_split_segments(
     dataset_name: str,
     split: str,
 ) -> SplitSelection:
-    """Selects the segments of `split` with the reference offsets of a release.
-
-    The offsets are `DatasetPreset.reference_context_offsets` and `reference_in_split_offsets`.
+    """Selects the segments of `split` with a complete reference context window of a release
+    (`DatasetPreset.reference_context_window`).
 
     Args:
         dataset_name: A key of `DATASET_PRESETS`.
     """
-    preset = get_dataset_preset(dataset_name)
     return select_preset_split_segments(
-        metadata, dataset_name, split, preset.reference_context_offsets,
-        preset.reference_in_split_offsets)
+        metadata, dataset_name, split, get_dataset_preset(dataset_name).reference_context_window)

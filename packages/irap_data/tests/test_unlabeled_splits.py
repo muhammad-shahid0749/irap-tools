@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from irap_data import make_bh_data, make_vietnam_data
+from irap_data import ContextWindow, make_bh_data, make_vietnam_data
 from irap_data.attrs import filter_labeled_attrs
 from irap_data.irap_dataset import IRAPDataset
 from irap_data.metadata import IGNORE_LABEL_INDEX, MetaFiles
@@ -54,8 +54,10 @@ def write_dataset(root: Path, coded_attrs=ATTRS) -> tuple[Path, Path]:
 
 def _make_splits(root: Path, coded_attrs=ATTRS, **kwargs):
     data_dir, meta_dir = write_dataset(root, coded_attrs)
-    # context_offsets=(0,) keeps the tests independent of road-boundary edge cases.
-    return make_bh_data(dataset_dir=data_dir, metadata_dir=meta_dir, context_offsets=(0,),
+    # A window of only the segment itself keeps the tests independent of road-boundary edge
+    # cases.
+    return make_bh_data(dataset_dir=data_dir, metadata_dir=meta_dir,
+                        context_window=ContextWindow.required((0,)),
                         use_ncontext_filter=False, input_dim_rgb=(16, 12, 3), **kwargs)
 
 
@@ -79,14 +81,14 @@ def test_unknown_subset_error_lists_available_splits(tmp_path):
     data_dir, meta_dir = write_dataset(tmp_path)
     with pytest.raises(ValueError, match=r"Available in splits.json:.*unlabeled_train"):
         IRAPDataset(data_dir, subset="not_a_real_split", metadata_dir=meta_dir,
-                    context_offsets=(0,))
+                    context_window=ContextWindow.required((0,)))
 
 
 def test_vietnam_data_reads_the_metadata_from_the_dataset_directory(tmp_path):
     data_dir, meta_dir = write_dataset(tmp_path)
     for path in meta_dir.iterdir():
         shutil.copy(path, data_dir)
-    kwargs = dict(context_offsets=(0,), input_dim_rgb=(16, 12, 3))
+    kwargs = dict(context_window=ContextWindow.required((0,)), input_dim_rgb=(16, 12, 3))
     assert len(make_vietnam_data(dataset_dir=data_dir, **kwargs)["train"]) == 2
     assert len(make_vietnam_data(dataset_dir=data_dir, metadata_dir=data_dir, **kwargs)) > 0
     with pytest.raises(ValueError, match="metadata_dir"):
@@ -104,3 +106,50 @@ def test_filter_labeled_attrs_keeps_the_coded_attributes(tmp_path, coded_attrs):
     assert train_info.attr_to_num_labeled == {a: 2 if a in coded_attrs else 0 for a in ATTRS}
     assert splits["unlabeled_train"].info.attr_to_num_labeled == {a: 0 for a in ATTRS}
     assert filter_labeled_attrs(ATTRS, train_info.attr_to_num_labeled) == coded_attrs
+
+
+def test_restrict_to_segments_describes_its_examples(tmp_path):
+    train = _make_splits(tmp_path)["train"]
+    parent_segment_ids = list(train.info.segment_ids)
+
+    restricted = train.restrict_to_segments(["L1"])
+
+    assert [ex["segment_id"] for ex in restricted] == restricted.info.segment_ids == ["L1"]
+    assert restricted.info.attr_to_num_labeled == {"A": 1, "B": 1}
+    assert restricted.info.segment_id_to_context_ids == {"L1": ("L1",)}
+    # The labels stay the superset of the whole split, as `SplitSelection` documents.
+    assert restricted.info.segment_id_to_labels.keys() == {"L0", "L1"}
+    assert restricted.info.split == "train"
+    assert train.info.segment_ids == parent_segment_ids
+    assert train.info.attr_to_num_labeled == {"A": 2, "B": 2}
+
+
+def test_restrict_to_segments_keeps_the_given_order(tmp_path):
+    restricted = _make_splits(tmp_path)["train"].restrict_to_segments(["L1", "L0"])
+    assert [ex["segment_id"] for ex in restricted] == restricted.info.segment_ids == ["L1", "L0"]
+
+
+@pytest.mark.parametrize("segment_ids, message", [(["L2"], "not examples"),
+                                                  (["L0", "L0"], "more than once")])
+def test_restrict_to_segments_rejects_invalid_segments(tmp_path, segment_ids, message):
+    with pytest.raises(ValueError, match=message):
+        _make_splits(tmp_path)["train"].restrict_to_segments(segment_ids)
+
+
+def test_missing_context_frames_are_nan(tmp_path):
+    data_dir, meta_dir = write_dataset(tmp_path)
+    kwargs = dict(dataset_dir=data_dir, metadata_dir=meta_dir, use_ncontext_filter=False,
+                  input_dim_rgb=(16, 12, 3))
+    # The first labeled segments of the road lack the frame at -4, which the default window
+    # requires.
+    assert len(make_bh_data(**kwargs)["train"]) == 0
+    window = ContextWindow.optional_except_zero((0, -1, -4))
+    train = make_bh_data(context_window=window, **kwargs)["train"]
+
+    assert train.info.context_window == window
+    assert train.info.segment_id_to_context_ids == {"L0": ("L0", None, None),
+                                                    "L1": ("L1", "U0", None)}
+    rgb = train[1]["rgb"]
+    assert rgb.shape == (3, 3, 12, 16)
+    assert rgb[:2].isfinite().all() and rgb[2].isnan().all()
+    assert train.restrict_to_segments(["L1"]).info.context_window == window

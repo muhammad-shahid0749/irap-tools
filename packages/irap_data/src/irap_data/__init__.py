@@ -1,10 +1,10 @@
 """iRAP road-attribute datasets.
 
-The metadata API (`attrs`, `metadata`, `lazy_dict`) needs only numpy. The dataset classes and
-image utilities need the `torch` extra and are imported on first access, so that importing
-`irap_data` does not import torch. `reports` computes the dataset statistics and writes their
-report, and `tools` holds the command-line tools and the dataset viewer. The library imports
-neither.
+The metadata API (`attrs`, `context_window`, `metadata`, `lazy_dict`) needs only numpy. The
+dataset classes and image utilities need the `torch` extra and are imported on first access, so
+that importing `irap_data` does not import torch. `reports` computes the dataset statistics and
+writes their report, and `tools` holds the command-line tools and the dataset viewer. The library
+imports neither.
 """
 
 import importlib
@@ -16,6 +16,7 @@ from .attrs import (
     get_attrs_to_include,
     map_attr_names_to_indices,
 )
+from .context_window import ContextWindow
 from .lazy_dict import Lazy, LazyDict
 from .metadata import (
     DATASET_PRESETS,
@@ -27,7 +28,6 @@ from .metadata import (
     SplitSelection,
     compute_class_occurrence_counts,
     compute_label_matrix,
-    check_in_split_offsets,
     compute_num_segments_per_class,
     compute_segment_labels,
     compute_split_labels,
@@ -37,6 +37,7 @@ from .metadata import (
     get_dataset_preset,
     get_default_irap_paths,
     get_segment_location,
+    get_split_group,
     is_unlabeled_split,
     load_attribute_metadata,
     load_class_vocabulary,
@@ -62,11 +63,14 @@ _TORCH_NAME_TO_MODULE = {
     "JITTER_STANDARD": "jitter",
     "JITTER_STRONG": "jitter",
     "make_sequence_color_jitter": "jitter",
+    "compute_frame_presence": "missing_frames",
+    "make_missing_frame_like": "missing_frames",
 }
 
 # `from irap_data import *` imports the torch names too, and so needs the `torch` extra.
 __all__ = [name for name in globals() if not name.startswith("_")
-           and name not in ("importlib", "T", "attrs", "lazy_dict", "metadata")]
+           and name not in ("importlib", "T", "attrs", "context_window", "lazy_dict",
+                            "metadata")]
 __all__ += list(_TORCH_NAME_TO_MODULE)
 
 

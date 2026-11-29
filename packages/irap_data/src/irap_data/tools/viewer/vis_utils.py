@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from irap_data.metadata import IGNORE_LABEL_INDEX
+from irap_data.missing_frames import compute_frame_presence
 
 
 # Palette with ~25 distinct colors for good contrast on dark/light backgrounds.
@@ -67,13 +68,28 @@ def format_class_value(values: T.Sequence[str], class_idx: int) -> str:
 
 
 def tensor_image_to_uint8_np(tensor: torch.Tensor) -> np.ndarray:
-    """(C, H, W) or (S, C, H, W) float tensor in [0, 1] -> uint8 HWC / SHWC array."""
+    """(C, H, W) or (S, C, H, W) float tensor in [0, 1] -> uint8 HWC / SHWC array.
+
+    A missing frame (see `irap_data.missing_frames`) is drawn as a gray frame with a white cross.
+    """
     t = tensor.detach().cpu()
-    if t.ndim == 4:
-        t = t.permute(0, 2, 3, 1)
-    elif t.ndim == 3:
-        t = t.permute(1, 2, 0)
-    return (np.clip(t.numpy(), 0, 1) * 255).astype(np.uint8)
+    is_present = compute_frame_presence(t).reshape(-1).tolist()
+    # Contiguous, so that the frames of the reshaped array are views that OpenCV can draw into.
+    hwc = t.movedim(-3, -1).contiguous().numpy()
+    images = (np.clip(np.nan_to_num(hwc), 0, 1) * 255).astype(np.uint8)
+    for image, image_is_present in zip(images.reshape(-1, *images.shape[-3:]), is_present):
+        if not image_is_present:
+            _draw_missing_frame(image)
+    return images
+
+
+def _draw_missing_frame(image: np.ndarray) -> None:
+    """Draws the placeholder of a missing frame into an HWC uint8 image, in place."""
+    height, width = image.shape[:2]
+    image[...] = 128
+    thickness = max(1, width // 100)
+    cv2.line(image, (0, 0), (width - 1, height - 1), (255, 255, 255), thickness)
+    cv2.line(image, (width - 1, 0), (0, height - 1), (255, 255, 255), thickness)
 
 
 def create_composite_view_strip(images: np.ndarray) -> np.ndarray | None:

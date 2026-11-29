@@ -13,7 +13,7 @@ import typing as T
 import numpy as np
 import streamlit as st
 
-from irap_data import IRAP_DATASET_FACTORIES
+from irap_data import IRAP_DATASET_FACTORIES, ContextWindow
 from irap_data.jitter import make_sequence_color_jitter, JITTER_STANDARD, JITTER_STRONG
 from irap_data.metadata import compute_label_matrix, resolve_datasets_root
 from irap_data.tools.viewer.vis_utils import (
@@ -124,12 +124,12 @@ class ViewerConfig:
     ds_dir: Path
     md_dir: Path
     split: str
-    context_offsets: tuple[int, ...]
+    context_window: ContextWindow
 
     @property
     def load_key(self) -> tuple:
-        """The settings as a tuple of strings and integers, a key for the Streamlit caches."""
-        return (self.dataset_name, str(self.ds_dir), str(self.md_dir), self.split, self.context_offsets)
+        """The settings as a tuple of strings, a key for the Streamlit caches."""
+        return (self.dataset_name, str(self.ds_dir), str(self.md_dir), self.split, repr(self.context_window))
 
 
 # Dataset detection and loading ################################################
@@ -150,11 +150,13 @@ def load_example(_ds, idx: int, cache_key: tuple) -> dict:
     return _ds[idx]
 
 
-@st.cache_resource(hash_funcs={Path: str})
-def load_splits(dataset_name: str, dataset_dir: Path, metadata_dir: Path, context_offsets: tuple):
+@st.cache_resource(hash_funcs={Path: str, ContextWindow: repr})
+def load_splits(dataset_name: str, dataset_dir: Path, metadata_dir: Path, context_window: ContextWindow):
     """The datasets of all splits of a release, cached so that a split change does not rebuild them."""
     return IRAP_DATASET_FACTORIES[dataset_name](
-        dataset_dir=dataset_dir, metadata_dir=metadata_dir, context_offsets=context_offsets
+        dataset_dir=dataset_dir,
+        metadata_dir=metadata_dir,
+        context_window=context_window,
     )
 
 
@@ -188,11 +190,12 @@ def compute_filtered_indices(
 
 
 def get_context_rgb_relpaths(ds, center_sid: str) -> list[tuple[int, str | None]]:
-    """(offset, relative RGB path or None) of the context frames, in `context_offsets` order."""
+    """(offset, relative RGB path, or None for a missing frame) of the context frames, in
+    `context_offsets` order."""
     out = []
     for offset, sid in zip(ds.context_offsets, ds.segment_id_to_context_ids[center_sid]):
-        p = ds.seg_to_paths[sid].get("rgb")
-        out.append((offset, p.relative_to(ds.root).as_posix() if p is not None else None))
+        p = None if sid is None else ds.seg_to_paths[sid].get("rgb")
+        out.append((offset, None if p is None else p.relative_to(ds.root).as_posix()))
     return out
 
 
@@ -277,13 +280,24 @@ def _render_sidebar_config() -> ViewerConfig | None:
     except ValueError:
         st.error("Invalid context offsets format. Use comma-separated integers.")
         return None
+    only_zero_required = st.sidebar.checkbox(
+        "Only offset 0 required",
+        help="The other offsets are optional, so the segments whose context frames are not all available"
+        " are shown too, with missing frames (`ContextWindow.optional_except_zero`).",
+    )
+    try:
+        context_window = (ContextWindow.optional_except_zero(context_offsets) if only_zero_required
+                          else ContextWindow.required(context_offsets))
+    except ValueError as e:
+        st.error(f"Invalid context offsets: {e}")
+        return None
 
     return ViewerConfig(
         dataset_name=dataset_name,
         ds_dir=datasets_dir / ds_subdir,
         md_dir=datasets_dir / md_subdir,
         split=split,
-        context_offsets=context_offsets,
+        context_window=context_window,
     )
 
 
@@ -320,7 +334,7 @@ def _ensure_dataset_loaded(config: ViewerConfig) -> tuple[T.Any, ViewerConfig] |
             active_config.dataset_name,
             active_config.ds_dir,
             active_config.md_dir,
-            active_config.context_offsets,
+            active_config.context_window,
         )
     ds = splits[active_config.split]
 

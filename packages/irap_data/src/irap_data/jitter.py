@@ -5,10 +5,13 @@ adapter). Applies ``torchvision.transforms.ColorJitter`` frame-by-frame, with
 independently sampled parameters per frame: ``ColorJitter`` draws fresh factors
 on each call. This matches the original ``irap_gaim`` pipeline, which likewise
 transforms each frame separately in ``ImageSequenceDataset._load_image_sequence``.
+Missing frames (see ``missing_frames``) are left as they are.
 """
 
 import torch
 from torchvision.transforms import transforms as T_trans
+
+from .missing_frames import compute_frame_presence
 
 
 # Jitter presets (single source of truth)
@@ -58,17 +61,11 @@ def make_sequence_color_jitter(
         if rgb.shape[0] == 0:
             return item
 
-        if rgb.ndim == 4:
-            jittered_frames = [color_jitter(frame) for frame in rgb]
-            jittered = torch.stack(jittered_frames, dim=0)
-        else:  # ndim == 5: (B, T, C, H, W)
-            jittered_batches = []
-            for b_idx in range(rgb.shape[0]):
-                video = rgb[b_idx]
-                jittered_frames = [color_jitter(frame) for frame in video]
-                jittered_batches.append(torch.stack(jittered_frames, dim=0))
-            jittered = torch.stack(jittered_batches, dim=0)
-
-        return type(item)(item, rgb=jittered)
+        # The frames of (T, C, H, W) or (B, T, C, H, W), in row-major order.
+        frames = rgb.reshape(-1, *rgb.shape[-3:])
+        is_present = compute_frame_presence(frames).tolist()
+        jittered = torch.stack([color_jitter(frame) if frame_is_present else frame
+                                for frame, frame_is_present in zip(frames, is_present)])
+        return type(item)(item, rgb=jittered.reshape(rgb.shape))
 
     return _apply
