@@ -57,6 +57,14 @@ def _to_tuples(candidates):
     return [(c.attribute, c.segment_index, c.mean_label_probability) for c in candidates]
 
 
+def _assert_tuples_match(tuples, expected):
+    """Compares (attribute, segment index, mean label probability) tuples. Attributes and segment
+    indices have to be equal, mean label probabilities approximately equal."""
+    assert [(attribute, i) for attribute, i, _ in tuples] == [
+        (attribute, i) for attribute, i, _ in expected]
+    assert [mean for _, _, mean in tuples] == pytest.approx([mean for _, _, mean in expected])
+
+
 @pytest.mark.parametrize("is_hard", [False, True])
 @pytest.mark.parametrize("num_models", [1, 2])
 @pytest.mark.parametrize("require_all_models", [False, True])
@@ -69,7 +77,7 @@ def test_candidates_are_ranked_by_the_mean_label_probability(
     candidates = _get_all_candidates(ranking)
     expected = _list_expected(labeled_aligned_seq, ATTRIBUTES, require_all_models)
     assert len(ranking) == len(expected) > 0
-    assert _to_tuples(candidates) == pytest.approx(expected)
+    _assert_tuples_match(_to_tuples(candidates), expected)
     assert [c.rank for c in candidates] == list(range(len(ranking)))
     for candidate in candidates:
         assert candidate.label_index == reference_set.class_indices[candidate.attribute][
@@ -134,7 +142,7 @@ def test_candidates_are_symmetric_in_the_models(archive, dataset_contexts, refer
             _get_all_candidates(rank_label_errors(seq, ATTRIBUTES,
                                                   require_all_models=require_all_models))
             for seq in (labeled_aligned_seq, labeled_aligned_seq[::-1]))
-        assert _to_tuples(candidates) == pytest.approx(_to_tuples(swapped))
+        _assert_tuples_match(_to_tuples(candidates), _to_tuples(swapped))
         for candidate, swapped_candidate in zip(candidates, swapped, strict=True):
             assert ([(p.label, p.predicted_index) for p in candidate.model_predictions]
                     == [(p.label, p.predicted_index)
