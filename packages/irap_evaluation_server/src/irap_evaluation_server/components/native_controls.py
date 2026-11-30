@@ -31,7 +31,7 @@ NATIVE_CHOICE_ATTRIBUTES = 'class="native-control" autocomplete="off"'
 
 def _on_user_change(element: ui.element, prop: str,
                     on_change: T.Callable[[T.Any], T.Any]) -> T.Callable[[T.Any], T.Any]:
-    """Makes a handler of a change event that stores the new value in `element.props[prop]` (see
+    """Make a handler of a change event that stores the new value in `element.props[prop]` (see
     the module docstring) before it calls `on_change`. The handler returns the result of
     `on_change`, so that NiceGUI awaits that of an async `on_change`."""
     def handle(event: T.Any) -> T.Any:
@@ -87,7 +87,7 @@ def _create_select(label: str, value: str, on_change: T.Callable[[str], T.Any],
 
 def create_native_select(label: str, options: T.Mapping[str, str], value: str,
                          on_change: T.Callable[[str], T.Any]) -> ui.element:
-    """Creates a labeled `<select>`.
+    """Create a labeled `<select>`.
 
     Args:
         options: Value -> displayed text.
@@ -99,7 +99,7 @@ def create_native_select(label: str, options: T.Mapping[str, str], value: str,
 def create_native_grouped_select(label: str, groups: T.Mapping[str, T.Mapping[str, str]],
                                  value: str, on_change: T.Callable[[str], T.Any],
                                  ungrouped: T.Mapping[str, str] | None = None) -> ui.element:
-    """Creates a labeled `<select>` with groups of options (`<optgroup>`).
+    """Create a labeled `<select>` with groups of options (`<optgroup>`).
 
     Args:
         groups: Group label -> option value -> displayed text.
@@ -112,7 +112,7 @@ def create_native_grouped_select(label: str, groups: T.Mapping[str, T.Mapping[st
 def create_native_input(label: str, value: str, on_change: T.Callable[[str], None], *,
                         input_type: str = "text", placeholder: str = "",
                         size: int | None = None) -> ui.element:
-    """Creates a labeled `<input>`. `on_change` gets the value when the input loses focus or
+    """Create a labeled `<input>`. `on_change` gets the value when the input loses focus or
     Enter is pressed, which is before a click elsewhere is handled.
 
     The initial value is the input's `defaultValue`, not its `value`, so that a render of the page
@@ -135,7 +135,7 @@ def create_native_input(label: str, value: str, on_change: T.Callable[[str], Non
 def create_native_textarea(label: str, value: str, on_change: T.Callable[[str], None], *,
                            placeholder: str = "", num_rows: int = 8,
                            num_columns: int = 80) -> ui.element:
-    """Creates a labeled `<textarea>`, which works like an input of `create_native_input`."""
+    """Create a labeled `<textarea>`, which works like an input of `create_native_input`."""
     element = _create_text_control("textarea", label, value, on_change, placeholder)
     element.props.update(rows=num_rows, cols=num_columns)
     return element
@@ -143,7 +143,7 @@ def create_native_textarea(label: str, value: str, on_change: T.Callable[[str], 
 
 def _create_text_control(tag: str, label: str, value: str, on_change: T.Callable[[str], None],
                          placeholder: str) -> ui.element:
-    """Creates a labeled `<input>` or `<textarea>` (see `create_native_input`)."""
+    """Create a labeled `<input>` or `<textarea>` (see `create_native_input`)."""
     with _create_field(label):
         element = ui.element(tag).classes("native-control")
     element.props.update(defaultValue=value, placeholder=placeholder)
@@ -156,7 +156,7 @@ def _create_text_control(tag: str, label: str, value: str, on_change: T.Callable
 def create_native_text_form(control_f: T.Callable[..., ui.element], label: str, value: str,
                             button_text: str, on_saved: T.Callable[[str], T.Any],
                             **control_kwargs) -> None:
-    """Creates a row of a text control and a button whose click passes the control's text to
+    """Create a row of a text control and a button whose click passes the control's text to
     `on_saved`, which can be async.
 
     Args:
@@ -169,7 +169,7 @@ def create_native_text_form(control_f: T.Callable[..., ui.element], label: str, 
 
 
 def set_native_input_placeholder(element: ui.element, placeholder: str) -> None:
-    """Sets the placeholder of an input of `create_native_input`, e.g. to show the value that a
+    """Set the placeholder of an input of `create_native_input`, e.g. to show the value that a
     blank input stands for. The element is rendered again only if the placeholder changes."""
     if element.props.get("placeholder") != placeholder:
         element.props["placeholder"] = placeholder
@@ -196,7 +196,7 @@ def create_native_checkbox(label: str, value: bool, on_change: T.Callable[[bool]
 
 
 def set_native_checkbox_checked(checkbox: ui.element, is_checked: bool) -> None:
-    """Checks or unchecks a checkbox of `create_native_checkbox` from code, without its
+    """Check or uncheck a checkbox of `create_native_checkbox` from code, without its
     `on_change`."""
     if checkbox.props["checked"] != is_checked:
         checkbox.props["checked"] = is_checked
@@ -211,7 +211,7 @@ def create_native_button(text: str, on_click: T.Callable[[], T.Any]) -> ui.eleme
 
 
 def set_native_button_enabled(button: ui.element, is_enabled: bool) -> None:
-    """Enables or disables a button of `create_native_button`. The element is rendered again only
+    """Enable or disable a button of `create_native_button`. The element is rendered again only
     if that changes."""
     is_disabled = not is_enabled
     if button.props.get("disabled", False) != is_disabled:
@@ -221,7 +221,7 @@ def set_native_button_enabled(button: ui.element, is_enabled: bool) -> None:
 
 def create_native_step_buttons(on_step: T.Callable[[bool], T.Any],
                                titles: tuple[str, str] | None = None) -> dict[bool, ui.element]:
-    """Creates the buttons '‹' and '›' that step backward and forward, as is_forward -> button.
+    """Create the buttons '‹' and '›' that step backward and forward, as is_forward -> button.
 
     Args:
         on_step: Called with whether the clicked button steps forward.
@@ -238,7 +238,7 @@ def create_native_step_buttons(on_step: T.Callable[[bool], T.Any],
 
 def set_status(label: ui.label, text: str, is_error: bool = False,
                is_busy: bool = False) -> None:
-    """Shows the status of a form in `label`, e.g. the result of a click, with a spinner if
+    """Show the status of a form in `label`, e.g. the result of a click, with a spinner if
     `is_busy`, e.g. while a file is prepared."""
     label.set_text(text)
     label.classes(replace="error" if is_error else "muted busy" if is_busy else "muted")
@@ -246,7 +246,7 @@ def set_status(label: ui.label, text: str, is_error: bool = False,
 
 def create_file_upload_input(label: str, upload_url: str, accept: str,
                              on_status: T.Callable[[dict], None]) -> ui.element:
-    """Creates a labeled file `<input>` that posts the chosen file to `upload_url` as the request
+    """Create a labeled file `<input>` that posts the chosen file to `upload_url` as the request
     body, with its name as the query parameter 'file_name'.
 
     Args:

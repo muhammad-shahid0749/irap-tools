@@ -22,7 +22,8 @@ def _write_json(path: Path, obj) -> None:
 
 @pytest.fixture
 def metadata_dir(tmp_path: Path) -> Path:
-    """Two roads: r0 = S0..S5 (S3 has no image), r1 = T0..T1. S4 misses the code of B.
+    """Write the metadata of two roads: r0 = S0..S5 (S3 has no image), r1 = T0..T1. S4 misses
+    the code of B.
 
     The 'val' split has all segments, and 'unlabeled_val' none.
     """

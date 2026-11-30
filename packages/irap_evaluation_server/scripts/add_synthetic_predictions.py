@@ -60,7 +60,7 @@ SYNTHETIC_METHODS = (
 
 
 def compute_train_log_priors(metadata: IRAPMetadata) -> dict[str, np.ndarray]:
-    """Computes the (K,) log class frequencies of each attribute over 'train', with add-one
+    """Compute the (K,) log class frequencies of each attribute over 'train', with add-one
     smoothing."""
     vocabulary = metadata.vocabulary
     labels = compute_segment_labels(vocabulary, metadata.segment_id_to_road_data,
@@ -78,7 +78,7 @@ def compute_train_log_priors(metadata: IRAPMetadata) -> dict[str, np.ndarray]:
 def compute_synthetic_logits(method: SyntheticMethod, labels: np.ndarray, log_prior: np.ndarray,
                              sequence_multipliers: np.ndarray,
                              rng: np.random.Generator) -> np.ndarray:
-    """Computes the (N, K) logits of one attribute for segments with (N,) class labels,
+    """Compute the (N, K) logits of one attribute for segments with (N,) class labels,
     `IGNORE_LABEL_INDEX` where unlabeled."""
     num_segments, num_classes = len(labels), len(log_prior)
     logits = log_prior + rng.normal(0.0, 1.0, (num_segments, num_classes))

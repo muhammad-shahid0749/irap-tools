@@ -31,7 +31,7 @@ def _make_account_row_html(account: Account) -> str:
 
 
 def _create_accounts_table(sessions: AccountSessions) -> None:
-    """Creates the table of the accounts, in which an admin changes them. The store checks that
+    """Create the table of the accounts, in which an admin changes them. The store checks that
     the signed-in account is still an admin when a change runs."""
     accounts = sessions.accounts
 

@@ -58,7 +58,7 @@ def get_perspective_output_size(
 
 
 def get_fov_v(aspect_ratio, fov_h):
-    """Calculates the vertical field of view (FOV) given an aspect ratio and horizontal FOV.
+    """Calculate the vertical field of view (FOV) given an aspect ratio and horizontal FOV.
 
     Args:
         aspect_ratio (float): Aspect ratio (width / height).
@@ -71,7 +71,7 @@ def get_fov_v(aspect_ratio, fov_h):
 
 
 def get_rotation_matrix(yaw: float, pitch: float, roll: float) -> np.ndarray:
-    """Returns a 3x3 rotation matrix for yaw (Z), pitch (Y), and roll (X) in degrees.
+    """Return a 3x3 rotation matrix for yaw (Z), pitch (Y), and roll (X) in degrees.
 
     ROS REP-103 compliant rotation conventions:
     - Body frame: x forward, y left, z up (right-handed)
@@ -99,7 +99,7 @@ def create_fisheye_to_perspective_map(
     fisheye_center=None,
     fisheye_radius_factor=DEFAULT_FISHEYE_RADIUS_FACTOR,
 ):
-    """Creates tables for remapping an equidistant fisheye image to a perspective projection with arbitrary camera orientation.
+    """Create tables for remapping an equidistant fisheye image to a perspective projection with arbitrary camera orientation.
 
     Args:
         input_size (tuple): (width, height) of the input fisheye image.
@@ -183,7 +183,7 @@ def create_dual_fisheye_to_equirectangular_map(
     fisheye_radius_factor=DEFAULT_FISHEYE_RADIUS_FACTOR,
     front_fisheye_position="left",
 ):
-    """Creates mapping tables for dual fisheye to equirectangular projection, with flexible parameters and NumPy vectorization.
+    """Create mapping tables for dual fisheye to equirectangular projection, with flexible parameters and NumPy vectorization.
 
     Args:
         input_size (tuple): (width, height) of the input image (side-by-side fisheye).
@@ -277,7 +277,7 @@ def create_dual_fisheye_to_equirectangular_map(
 
 
 def remap_frame(frame, map, out_size, interpolation=cv2.INTER_LINEAR, antialias="auto"):
-    """Remaps a frame using the provided mapping tables, with optional antialiasing.
+    """Remap a frame using the provided mapping tables, with optional antialiasing.
 
     Args:
         frame (np.ndarray): Input image/frame.
@@ -437,7 +437,7 @@ def iterate_video_frames(
     frames: list[int] | slice | None = None,
     pbar_f: T.Callable | None = None,
 ) -> T.Generator[tuple[int, np.ndarray], None, None]:
-    """Generator that yields (frame_index, frame) from a PyAV container object (or similar),
+    """Yield (frame_index, frame) from a PyAV container object (or similar),
     supporting flexible frame selection, stream selection, and progress reporting.
 
     Args:
@@ -476,7 +476,7 @@ def convert_video(
     use_opencv_reader: bool = False,
 ):
     """
-    Converts a video using a frame converter function and saves the result.
+    Convert a video using a frame converter function and save the result.
 
     Args:
         input_path (str): Path to input video file.

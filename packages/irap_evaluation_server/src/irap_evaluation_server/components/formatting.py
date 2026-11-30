@@ -29,7 +29,7 @@ def format_utc_time(time: datetime) -> str:
 
 
 def format_splits(splits: T.Sequence[str] | None) -> str:
-    """Formats training or early stopping splits (`irap_evaluation.ModelInfo`): 'unknown' for
+    """Format training or early stopping splits (`irap_evaluation.ModelInfo`): 'unknown' for
     None, 'none' for ()."""
     if splits is None:
         return "unknown"
@@ -37,7 +37,7 @@ def format_splits(splits: T.Sequence[str] | None) -> str:
 
 
 def format_training_split_rows(info: ie.ModelInfo | None) -> dict[str, str]:
-    """Formats the training and early stopping splits of a model as rows of details
+    """Format the training and early stopping splits of a model as rows of details
     (`create_key_values`), '–' without model info."""
     return {"Training splits": "–" if info is None else format_splits(info.training_splits),
             "Early stopping splits": ("–" if info is None
@@ -46,7 +46,7 @@ def format_training_split_rows(info: ie.ModelInfo | None) -> dict[str, str]:
 
 def make_split_options(splits: T.Iterable[str],
                        split_to_segment_ids: T.Mapping[str, T.Sequence[str]]) -> dict[str, str]:
-    """Makes the options of a split select: each split with its number of segments.
+    """Make the options of a split select: each split with its number of segments.
 
     Args:
         split_to_segment_ids: Has the splits, e.g. `irap_data.metadata.IRAPMetadata.splits`.
@@ -57,7 +57,7 @@ def make_split_options(splits: T.Iterable[str],
 def make_evaluation_set_options(
         name_to_num_segments: T.Mapping[str, int],
         labels: T.Mapping[str, str] = EVALUATION_SET_LABELS) -> dict[str, str]:
-    """Makes the options of an evaluation set select: the display names, with the numbers of
+    """Make the options of an evaluation set select: the display names, with the numbers of
     segments of the sets that have one, i.e. not of the model-compatible set, which depends on
     the model.
 
@@ -70,7 +70,7 @@ def make_evaluation_set_options(
 
 
 def format_evaluation_set_title(name: str, context_window_text: str) -> str:
-    """Formats the title of the scores on an evaluation set, with the context offsets and
+    """Format the title of the scores on an evaluation set, with the context offsets and
     in-split offsets (`datasets.format_context_window`) on the model-compatible set."""
     if name in ie.SHARED_EVALUATION_SET_NAMES:
         return EVALUATION_SET_LABELS[name]
@@ -83,26 +83,26 @@ def make_link_html(path: str, text: str) -> str:
 
 def make_model_link_html(model_id: int, text: str, split: str = "",
                          attributes: T.Sequence[str] = ()) -> str:
-    """Makes a link to the Model page (`routes.get_model_path`) with an escaped text."""
+    """Make a link to the Model page (`routes.get_model_path`) with an escaped text."""
     return make_link_html(get_model_path(model_id, split, attributes), text)
 
 
 def make_method_link_html(dataset: str, method_name: str, text: str, split: str = "",
                           attributes: T.Sequence[str] = ()) -> str:
-    """Makes a link to the Method page (`routes.get_method_path`) with an escaped text."""
+    """Make a link to the Method page (`routes.get_method_path`) with an escaped text."""
     return make_link_html(get_method_path(dataset, method_name, split, attributes), text)
 
 
 def make_unscored_files_html(unscored: T.Iterable[tuple[Submission, str]],
                              get_label: T.Callable[[Submission], str]) -> str:
-    """Makes a line per submission without current scores, with a link to its Model page and the
+    """Make a line per submission without current scores, with a link to its Model page and the
     reason (`scoring_worker.SubmissionScorings.list_unscored`)."""
     return "".join(f"<div>{make_truncated_model_link_html(s.model.id, get_label(s), s.split)}:"
                    f" {html.escape(reason)}</div>" for s, reason in unscored)
 
 
 def make_truncated_name_html(name: str, content_html: str | None = None) -> str:
-    """Makes a `truncated-name` (`styles.css`) of the escaped name, or of `content_html`, e.g. a
+    """Make a `truncated-name` (`styles.css`) of the escaped name, or of `content_html`, e.g. a
     link with the name as its text, with the name as its tooltip."""
     escaped_name = html.escape(name)
     content_html = escaped_name if content_html is None else content_html
@@ -110,13 +110,13 @@ def make_truncated_name_html(name: str, content_html: str | None = None) -> str:
 
 
 def make_truncated_model_link_html(model_id: int, label: str, split: str = "") -> str:
-    """Makes a link to the Model page (`make_model_link_html`) whose text is a model label, cut
+    """Make a link to the Model page (`make_model_link_html`) whose text is a model label, cut
     off if it is long (`make_truncated_name_html`)."""
     return make_truncated_name_html(label, make_model_link_html(model_id, label, split))
 
 
 def make_code_spans_html(text: str) -> str:
-    """Escapes `text` and puts each span between backticks in `<code>`, e.g. a file name in a
+    """Escape `text` and put each span between backticks in `<code>`, e.g. a file name in a
     note.
 
     Raises:
@@ -132,7 +132,7 @@ def make_code_spans_html(text: str) -> str:
 def make_table_html(header_cells: T.Sequence[str], rows: T.Sequence[str],
                     number_headers: T.Collection[str] = (),
                     header_titles: T.Mapping[str, str] | None = None) -> str:
-    """Makes a `data-table` (`styles.css`) of escaped header texts and `<tr>` rows.
+    """Make a `data-table` (`styles.css`) of escaped header texts and `<tr>` rows.
 
     Args:
         number_headers: The headers of the columns of `number` cells, which are right-aligned like
@@ -151,7 +151,7 @@ def make_table_html(header_cells: T.Sequence[str], rows: T.Sequence[str],
 
 
 def make_data_click_js_handler(data_attribute: str) -> str:
-    """Makes the JavaScript handler of a click on an element of many clickable items, e.g. the
+    """Make the JavaScript handler of a click on an element of many clickable items, e.g. the
     buttons of an HTML list, which emits the value of `data_attribute`, e.g. 'data-segment', of
     the clicked item, so that one handler serves all items."""
     return (f"(e) => {{ const item = e.target.closest('[{data_attribute}]');"
@@ -159,12 +159,12 @@ def make_data_click_js_handler(data_attribute: str) -> str:
 
 
 def make_title_attribute(title: str) -> str:
-    """Makes a ` title="…"` attribute of an escaped tooltip, or '' if `title` is ''."""
+    """Make a ` title="…"` attribute of an escaped tooltip, or '' if `title` is ''."""
     return f' title="{html.escape(title)}"' if title else ""
 
 
 def make_header_cell_html(text: str, is_number: bool = False, title: str = "") -> str:
-    """Makes a `<th>` of an escaped text, right-aligned like the cells if it is the header of
+    """Make a `<th>` of an escaped text, right-aligned like the cells if it is the header of
     `number` cells.
 
     Args:
@@ -175,13 +175,13 @@ def make_header_cell_html(text: str, is_number: bool = False, title: str = "") -
 
 
 def make_table_html_from_header(header_html: str, rows: T.Sequence[str]) -> str:
-    """Makes a `data-table` (`styles.css`) of `<th>` header cells and `<tr>` rows."""
+    """Make a `data-table` (`styles.css`) of `<th>` header cells and `<tr>` rows."""
     return (f'<table class="data-table"><thead><tr>{header_html}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table>')
 
 
 def make_ensemble_members_html(members: T.Sequence[T.Mapping[str, T.Any]]) -> str:
-    """Formats the members of an ensemble from the details of its action (`ensembles`), with
+    """Format the members of an ensemble from the details of its action (`ensembles`), with
     links to their models."""
     return ", ".join(f"{make_truncated_model_link_html(m['model_id'], m['label'])}"
                      f" #{m['submission_id']} (weight {m['weight']:g})" for m in members)
@@ -213,7 +213,7 @@ _ACTION_TEXTS = {"upload": "upload", "ensemble": "ensemble", "delete": "delete f
 
 def make_action_table_html(entries: T.Sequence[ActionLogEntry],
                            model_id_to_model: T.Mapping[int, Model]) -> str:
-    """Makes the table of actions, with links to their models.
+    """Make the table of actions, with links to their models.
 
     Args:
         model_id_to_model: Has the models that are not deleted, e.g. all of them.

@@ -88,7 +88,7 @@ def _make_set_score_tables_html(worker: ScoringWorker, method_name: str,
                                 set_to_models: T.Mapping[str, T.Sequence[ScoredModel]],
                                 subset: AttributeSubset, shown_metrics: ShownMetrics,
                                 scope: ScoresScope, attribute_sort: str) -> dict[str, str]:
-    """Makes the score tables of a method (`make_method_scores_html`) over the attributes of
+    """Make the score tables of a method (`make_method_scores_html`) over the attributes of
     `subset` on each evaluation set, with a row per model, by seed.
 
     Args:
@@ -141,9 +141,9 @@ class _MethodPage:
         self.refreshes: list[T.Callable[[], None]] = []
 
     async def run_change(self, change: T.Callable[[str], T.Any], status_label: ui.label) -> None:
-        """Runs a change of the method (`run_change_in_thread`), rescores what it affects and
-        shows the method as it is then, also after a refused change, e.g. of a method that another
-        user has changed. Goes to the Models page if the method no longer has models.
+        """Run a change of the method (`run_change_in_thread`), rescore what it affects and
+        show the method as it is then, also after a refused change, e.g. of a method that another
+        user has changed. Go to the Models page if the method no longer has models.
 
         Args:
             change: Gets the actor (`get_actor`).

@@ -47,7 +47,7 @@ class DatasetConfig:
     analysis_splits: tuple[str, ...]
 
     def is_protected_split(self, split: str) -> bool:
-        """Returns whether the labels of a split are protected: it is not one of
+        """Return whether the labels of a split are protected: it is not one of
         `analysis_splits`, e.g. test. Everyone sees its per-attribute and averaged scores, but
         only admins its per-class scores, and no one its segments on the Analysis page."""
         return split not in self.analysis_splits
@@ -103,7 +103,7 @@ def _to_dataset_config(table: T.Any, base_dir: Path, where: str) -> DatasetConfi
 
 
 def load_server_config(path: str | Path) -> ServerConfig:
-    """Reads and checks a configuration file (see the module docstring).
+    """Read and check a configuration file (see the module docstring).
 
     Relative paths are relative to the directory of the file. The splits are checked against the
     metadata when it is loaded (`datasets.load_dataset_contexts`).

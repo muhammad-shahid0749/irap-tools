@@ -120,7 +120,7 @@ def load_attribute_metadata(path: Path) -> tuple[list[str], dict[str, set[int]]]
 
 
 def ordered_attribute_names(meta: T.Mapping[str, T.Any]) -> list[str]:
-    """Attribute names of an attribute-metadata dict, ordered by ``attribute_to_idx``."""
+    """Return the attribute names of an attribute-metadata dict, ordered by ``attribute_to_idx``."""
     idx_to_attr = {int(v): k for k, v in meta["attribute_to_idx"].items()}
     return [idx_to_attr[i] for i in sorted(idx_to_attr)]
 
@@ -154,7 +154,7 @@ def find_table_files(coding_tables_dir: Path) -> list[Path]:
 
 
 def is_blank(value: T.Any) -> bool:
-    """True if a cell is empty/NaN/blank-string."""
+    """Return whether a cell is empty/NaN/blank-string."""
     if value is None:
         return True
     if isinstance(value, float) and math.isnan(value):
@@ -165,7 +165,7 @@ def is_blank(value: T.Any) -> bool:
 
 
 def is_real_attribute_code(code: T.Any) -> bool:
-    """True if an attribute ``code`` is a real annotation (not absent/blank)."""
+    """Return whether an attribute ``code`` is a real annotation (not absent/blank)."""
     return code not in (None, MISSING_ATTR_CODE)
 
 
@@ -251,7 +251,7 @@ class InvalidCellValueError(ValueError):
 
 
 def parse_seg_id(cell: T.Any) -> int | None:
-    """Extracts the segment id from an Image Reference FPZ cell ("seg. no. <N>"), or returns None."""
+    """Extract the segment id from an Image Reference FPZ cell ("seg. no. <N>"), or return None."""
     if is_blank(cell):
         return None
     m = SEG_ID_RE.search(str(cell))
@@ -259,7 +259,7 @@ def parse_seg_id(cell: T.Any) -> int | None:
 
 
 def parse_float(cell: T.Any) -> float | None:
-    """Converts a cell to float, or returns None for a blank cell.
+    """Convert a cell to float, or return None for a blank cell.
 
     Raises :class:`InvalidCellValueError` for a non-numeric cell.
     """
@@ -272,7 +272,7 @@ def parse_float(cell: T.Any) -> float | None:
 
 
 def parse_int_code(cell: T.Any) -> int | None:
-    """Converts a cell to int, or returns None for a blank cell.
+    """Convert a cell to int, or return None for a blank cell.
 
     Raises :class:`InvalidCellValueError` for a non-numeric or non-integer cell.
     """
@@ -290,7 +290,7 @@ ClassifiedValue = tuple[int | None, str | None]
 
 
 def classify_road_volume(cell: T.Any) -> ClassifiedValue:
-    """Maps an intersecting road volume (vehicle count) to an iRAP code.
+    """Map an intersecting road volume (vehicle count) to an iRAP code.
 
     Codes match attribute_metadata.json:
         1: ≥15,000 vehicles
@@ -317,7 +317,7 @@ def classify_road_volume(cell: T.Any) -> ClassifiedValue:
 
 
 def classify_speed_limit_kmh(cell: T.Any) -> ClassifiedValue:
-    """Maps a speed limit in km/h to an iRAP code.
+    """Map a speed limit in km/h to an iRAP code.
 
     Codes match attribute_metadata.json:
         1: <30km/h (also 30 km/h, which has no code of its own)
@@ -355,7 +355,7 @@ ATTR_VALUE_CLASSIFIERS: dict[str, T.Callable[[T.Any], ClassifiedValue]] = {
 
 
 def read_sheet(path: Path) -> tuple[pd.DataFrame, list[str]]:
-    """Reads the first non-empty sheet of an XLS/XLSX file as a DataFrame.
+    """Read the first non-empty sheet of an XLS/XLSX file as a DataFrame.
 
     Returns the DataFrame (empty if all sheets are empty) and the names of the
     other non-empty sheets, which are ignored.
@@ -370,7 +370,7 @@ def read_sheet(path: Path) -> tuple[pd.DataFrame, list[str]]:
 
 
 def excel_row(df_index: int) -> int:
-    """Returns the Excel row number of a DataFrame row read by :func:`read_sheet` (the header is row 1)."""
+    """Return the Excel row number of a DataFrame row read by :func:`read_sheet` (the header is row 1)."""
     return df_index + 2
 
 
@@ -378,7 +378,7 @@ def file_is_coding_table(
     df: pd.DataFrame,
     attribute_names: T.Sequence[str],
 ) -> bool:
-    """True if the file looks like a labeling sheet.
+    """Return whether the file looks like a labeling sheet.
 
     Heuristic: must have a "Section" column AND at least one of the canonical
     attribute columns (case-insensitive after whitespace stripping). Files
@@ -396,7 +396,7 @@ def validate_columns(
     ignored_attributes: list[str] | None = None,
     name_mapping: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
-    """Resolves the table column of every required column.
+    """Resolve the table column of every required column.
 
     Returns ``{logical_name: actual_column_name}`` for every required column,
     and the ignored attributes whose column is present in the table and has a
@@ -535,7 +535,7 @@ def parse_row_attributes(
     file: str,
     row: int,
 ) -> tuple[dict[str, int], list[Issue]]:
-    """Resolves every attribute code of one row.
+    """Resolve every attribute code of one row.
 
     Returns the codes, and the issues of the cells, which have the given
     ``file`` and ``row``. The cells of classifier-backed attributes are
@@ -703,7 +703,7 @@ def resolve_duplicates(
     rows: list[dict],
     attribute_names: T.Sequence[str],
 ) -> tuple[list[dict], list[dict], list[Issue]]:
-    """Keeps one row per seg_id: the one with the most filled cells, and the first one in a tie.
+    """Keep one row per seg_id: the one with the most filled cells, and the first one in a tie.
 
     Returns the kept rows, the dropped duplicate rows, and the issues of the
     dropped rows: DUPLICATE_TIE for a row dropped in a tie, and
@@ -810,7 +810,7 @@ def read_coding_tables(
     inputs: ParseInputs,
     report: ParseReport,
 ) -> T.Iterator[tuple[Path, pd.DataFrame, dict[str, str]]]:
-    """Reads the coding-table files, and yields each file with its sheet and required columns.
+    """Read the coding-table files, and yield each file with its sheet and required columns.
 
     The columns are those of :func:`validate_columns`. Skips the other files
     with a message: empty sheets, files that are not coding tables, and files
@@ -888,7 +888,7 @@ IssueGroupKey = tuple[str, str, str | None, T.Hashable]  # (file, kind, column, 
 
 
 def group_issues(issues: T.Iterable[Issue]) -> dict[IssueGroupKey, list[Issue]]:
-    """Groups issues by (file, kind, column, value), with the row issues of each group.
+    """Group issues by (file, kind, column, value), with the row issues of each group.
 
     Groups are ordered by file, kind (as in ISSUE_KINDS_BY_EFFECT), column and
     value, and their issues by row. The list of a file-level group is empty.
@@ -906,7 +906,7 @@ def group_issues(issues: T.Iterable[Issue]) -> dict[IssueGroupKey, list[Issue]]:
 
 
 def format_issue_rows(row_issues: T.Sequence[Issue]) -> str:
-    """Formats the Excel rows of issues, each with its kept row if it is a dropped duplicate.
+    """Format the Excel rows of issues, each with its kept row if it is a dropped duplicate.
 
     Rows without kept rows are joined into ranges (see :func:`format_row_ranges`),
     e.g. ``"5329, 5346-5347"``. A kept row is shown as ``"6820 (kept: 6780)"``,
@@ -923,7 +923,7 @@ def format_issue_rows(row_issues: T.Sequence[Issue]) -> str:
 
 
 def issue_label(column: str | None, value: T.Hashable) -> str:
-    """Returns ``"<column> = <value>"``, leaving out the parts that are None."""
+    """Return ``"<column> = <value>"``, leaving out the parts that are None."""
     parts = [] if column is None else [column]
     if value is not None:
         parts.append(repr(value))
@@ -931,7 +931,7 @@ def issue_label(column: str | None, value: T.Hashable) -> str:
 
 
 def to_json_value(value: T.Any) -> T.Any:
-    """Converts an issue value to a JSON-serializable value (str for unusual cell types)."""
+    """Convert an issue value to a JSON-serializable value (str for unusual cell types)."""
     if isinstance(value, tuple):
         return [to_json_value(v) for v in value]
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -941,7 +941,7 @@ def to_json_value(value: T.Any) -> T.Any:
 
 def issue_group_entry(kind: str, column: str | None, value: T.Hashable,
                       row_issues: list[Issue]) -> dict:
-    """Returns the parse_report.json entry of an issue group from :func:`group_issues`."""
+    """Return the parse_report.json entry of an issue group from :func:`group_issues`."""
     return {
         "kind": kind,
         **({"column": column} if column is not None else {}),
@@ -952,13 +952,13 @@ def issue_group_entry(kind: str, column: str | None, value: T.Hashable,
 
 
 def count_issues_by_kind(issues: T.Iterable[Issue]) -> dict[str, int]:
-    """Counts issues by kind, in the order of ISSUE_KINDS_BY_EFFECT."""
+    """Count issues by kind, in the order of ISSUE_KINDS_BY_EFFECT."""
     counts = Counter(i.kind for i in issues)
     return {kind: counts[kind] for kind in ISSUE_KIND_ORDER if counts[kind]}
 
 
 def print_issue_warnings(issue_groups: T.Mapping[IssueGroupKey, list[Issue]]) -> None:
-    """Prints a warning per issue group of :func:`group_issues` to stderr."""
+    """Print a warning per issue group of :func:`group_issues` to stderr."""
     for (fname, kind, column, value), row_issues in issue_groups.items():
         label = issue_label(column, value)
         where = (f" in {len(row_issues)} row(s): {format_issue_rows(row_issues)}"
@@ -967,7 +967,7 @@ def print_issue_warnings(issue_groups: T.Mapping[IssueGroupKey, list[Issue]]) ->
 
 
 def print_issue_summary(issues: T.Sequence[Issue]) -> None:
-    """Prints the numbers of issues by effect, kind, column and value.
+    """Print the numbers of issues by effect, kind, column and value.
 
     Shows at most MAX_SUMMARY_LINES_PER_ISSUE_KIND (column, value) lines per
     kind, the most frequent first.

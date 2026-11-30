@@ -32,7 +32,7 @@ _STORAGE_SECRET_LENGTH = 64
 
 
 def _load_storage_secret(data_dir: Path) -> str:
-    """Loads the key of NiceGUI's session cookies, created on first use, so that the
+    """Load the key of NiceGUI's session cookies, created on first use, so that the
     per-browser storage (e.g. the signed-in account) survives restarts.
 
     Raises:
@@ -55,8 +55,8 @@ def _load_storage_secret(data_dir: Path) -> str:
 
 def _download_libraries(vendor_dir: Path, files: T.Iterable[LibraryFile], name: str,
                         consequence: str) -> str | None:
-    """Downloads the files of libraries (`ensure_library_files`) and returns None, or prints why
-    they could not be downloaded and returns an error message for the pages.
+    """Download the files of libraries (`ensure_library_files`) and return None, or print why
+    they could not be downloaded and return an error message for the pages.
 
     Args:
         name: The subject of the messages, e.g. 'The map libraries'.

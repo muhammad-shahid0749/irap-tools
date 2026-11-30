@@ -62,7 +62,7 @@ class MetricDifference:
 
 def draw_group_weights(num_groups: int, num_resamples: int,
                        rng: np.random.Generator) -> np.ndarray:
-    """(num_resamples, num_groups) int64: how often each resample draws each group.
+    """Draw how often each resample draws each group: (num_resamples, num_groups) int64.
 
     Raises:
         ValueError: If there are no groups, e.g. for an empty evaluation set, or no resamples.
@@ -76,7 +76,7 @@ def draw_group_weights(num_groups: int, num_resamples: int,
 
 def _draw_model_t_values(num_models: int, num_resamples: int, method_name: str,
                          seed: int) -> np.ndarray | None:
-    """(num_resamples,) Student-t(num_models - 1) values, or None for a single model.
+    """Draw (num_resamples,) Student-t(num_models - 1) values, or return None for a single model.
 
     They are drawn from a stream of `seed` and `method_name`, which is independent of the road
     sequences (`draw_group_weights`) and of the draws of other methods.
@@ -89,7 +89,8 @@ def _draw_model_t_values(num_models: int, num_resamples: int, method_name: str,
 
 
 def _compute_quantile(sorted_values: np.ndarray, quantile: float) -> float:
-    """The quantile of non-empty sorted values with linear interpolation, like `np.quantile`.
+    """Compute the quantile of non-empty sorted values with linear interpolation, like
+    `np.quantile`.
 
     Unlike `np.quantile`, which computes inf - inf = NaN, it interpolates between equal infinite
     values to that value, and between an infinite and a finite value to the infinite one.
@@ -105,7 +106,7 @@ def _compute_quantile(sorted_values: np.ndarray, quantile: float) -> float:
 
 
 def compute_percentile_interval(values: np.ndarray, confidence: float) -> BootstrapInterval:
-    """Computes the percentile interval of resampled values, e.g. of `combine_model_resamples`:
+    """Compute the percentile interval of resampled values, e.g. of `combine_model_resamples`:
     from the (1 - confidence) / 2 to the (1 + confidence) / 2 quantile of the values that are not
     NaN (`docs/evaluation.md#confidence-intervals`).
 
@@ -132,7 +133,7 @@ def _check_confidence(confidence: float) -> None:
 def resample_model_metrics(result: EvaluationResult,
                            metric_names: T.Sequence[str] | None = None, *,
                            num_resamples: int = 1000, seed: int = 0) -> MetricValues[np.ndarray]:
-    """Computes the metrics of a model in each resample of the road sequences of its evaluation
+    """Compute the metrics of a model in each resample of the road sequences of its evaluation
     set: (num_resamples,) float arrays.
 
     The resamples depend only on `seed`, `num_resamples` and the number of road sequences, so
@@ -152,13 +153,13 @@ def resample_model_metrics(result: EvaluationResult,
 
 
 def _get_num_resamples(values: MetricValues[np.ndarray]) -> int:
-    """Returns the number of resamples of resampled values, which have at least one value."""
+    """Return the number of resamples of resampled values, which have at least one value."""
     return len(next(values.iterate_values()))
 
 
 def combine_model_resamples(model_resamples: T.Sequence[MetricValues[np.ndarray]],
                             method_name: str, *, seed: int = 0) -> MetricValues[np.ndarray]:
-    """Computes the resampled values of a method from those of its models
+    """Compute the resampled values of a method from those of its models
     (`resample_model_metrics` with the same seed).
 
     Each value is the mean over the models plus their standard deviation over sqrt(M) times a
@@ -207,7 +208,7 @@ def compute_bootstrap_intervals(
     confidence: float = 0.95,
     seed: int = 0,
 ) -> MetricValues[BootstrapInterval]:
-    """Computes confidence intervals of the metrics of a method (`methods.compute_method_metrics`).
+    """Compute confidence intervals of the metrics of a method (`methods.compute_method_metrics`).
 
     Args:
         models: The results of the models of the method. With a single model, the intervals
@@ -233,7 +234,7 @@ def compare_methods(
     confidence: float = 0.95,
     seed: int = 0,
 ) -> MetricValues[MetricDifference]:
-    """Compares two methods on the same resampled road sequences.
+    """Compare two methods on the same resampled road sequences.
 
     Args:
         models_a: The results of the models of method a.
@@ -270,7 +271,7 @@ def compute_resampled_differences(resampled_a: MetricValues[np.ndarray],
                                   resampled_b: MetricValues[np.ndarray],
                                   metrics_a: MetricValues[float], metrics_b: MetricValues[float],
                                   confidence: float) -> MetricValues[MetricDifference]:
-    """Computes the differences a - b of the metrics of two methods, for the metrics of
+    """Compute the differences a - b of the metrics of two methods, for the metrics of
     `resampled_a`, with the percentile intervals of the differences of their resampled values.
 
     Args:

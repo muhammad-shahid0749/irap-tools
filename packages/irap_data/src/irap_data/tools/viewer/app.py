@@ -141,7 +141,7 @@ def _detect_releases(datasets_dir: Path) -> list[str]:
 
 @st.cache_resource(max_entries=64)
 def load_example(_ds, idx: int, cache_key: tuple) -> dict:
-    """`ds[idx]`, cached so that revisits do not decode the images again.
+    """Return `ds[idx]`, cached so that revisits do not decode the images again.
 
     `cache_key` is the active load key, which identifies `_ds` (Streamlit does not hash
     arguments with a leading underscore). The cached example is shared, not copied, so callers
@@ -152,7 +152,8 @@ def load_example(_ds, idx: int, cache_key: tuple) -> dict:
 
 @st.cache_resource(hash_funcs={Path: str, ContextWindow: repr})
 def load_splits(dataset_name: str, dataset_dir: Path, metadata_dir: Path, context_window: ContextWindow):
-    """The datasets of all splits of a release, cached so that a split change does not rebuild them."""
+    """Load the datasets of all splits of a release, cached so that a split change does not
+    rebuild them."""
     return IRAP_DATASET_FACTORIES[dataset_name](
         dataset_dir=dataset_dir,
         metadata_dir=metadata_dir,
@@ -165,7 +166,8 @@ def load_splits(dataset_name: str, dataset_dir: Path, metadata_dir: Path, contex
 
 @st.cache_resource(max_entries=4)
 def get_label_matrix(_ds, cache_key: tuple) -> np.ndarray:
-    """The `(N, A)` label matrix of `_ds` (see `compute_label_matrix`), cached per load key."""
+    """Return the `(N, A)` label matrix of `_ds` (see `compute_label_matrix`), cached per load
+    key."""
     return compute_label_matrix(_ds.segment_id_to_labels, _ds.segment_ids, len(_ds.info.attr_to_value_to_class_idx))
 
 
@@ -174,7 +176,7 @@ def compute_filtered_indices(
     attr_to_value_to_class_idx: T.Mapping[str, T.Mapping[str, int]],
     filters: T.Mapping[str, T.Collection[str]],
 ) -> list[int]:
-    """The rows of `label_matrix` whose labels are in the per-attribute allowed values.
+    """Return the rows of `label_matrix` whose labels are in the per-attribute allowed values.
 
     An attribute without allowed values in `filters` is not constrained.
     """
@@ -190,7 +192,7 @@ def compute_filtered_indices(
 
 
 def get_context_rgb_relpaths(ds, center_sid: str) -> list[tuple[int, str | None]]:
-    """(offset, relative RGB path, or None for a missing frame) of the context frames, in
+    """Return (offset, relative RGB path, or None for a missing frame) of the context frames, in
     `context_offsets` order."""
     out = []
     for offset, sid in zip(ds.context_offsets, ds.segment_id_to_context_ids[center_sid]):
@@ -200,7 +202,8 @@ def get_context_rgb_relpaths(ds, center_sid: str) -> list[tuple[int, str | None]
 
 
 def get_neighbor_labels(ds, center_sid: str, radius: int) -> dict[int, T.Sequence[int]]:
-    """Offset -> labels of the segments within `radius` positions of a segment along its road.
+    """Return offset -> labels of the segments within `radius` positions of a segment along its
+    road.
 
     Neighbors without labels in `ds` (for example, from another split) are left out.
     """
@@ -222,7 +225,8 @@ def generate_sequence_html(
     attr_idx: int,
     offsets: T.Iterable[int],
 ) -> str:
-    """HTML squares colored by the neighbors' class of an attribute, transparent without a neighbor.
+    """Generate HTML squares colored by the neighbors' class of an attribute, transparent without
+    a neighbor.
 
     Args:
         values: The values of the attribute, in class-index order.
@@ -246,7 +250,7 @@ def generate_sequence_html(
 
 
 def _render_sidebar_config() -> ViewerConfig | None:
-    """Renders sidebar input widgets and returns the pending configuration.
+    """Render sidebar input widgets and return the pending configuration.
 
     Returns None if the inputs are invalid or incomplete (error already shown).
     """
@@ -302,7 +306,7 @@ def _render_sidebar_config() -> ViewerConfig | None:
 
 
 def _ensure_dataset_loaded(config: ViewerConfig) -> tuple[T.Any, ViewerConfig] | None:
-    """Renders the load button and returns the loaded dataset with its configuration.
+    """Render the load button and return the loaded dataset with its configuration.
 
     The dataset is loaded or reloaded only on a click, not on every widget change, so pending
     settings can differ from the active ones.
@@ -350,7 +354,7 @@ def _render_filters_and_navigation(
     load_key: tuple,
     attr_values: dict[str, list[str]],
 ) -> int | None:
-    """Renders filter widgets and navigation controls in the sidebar.
+    """Render filter widgets and navigation controls in the sidebar.
 
     Returns:
         The dataset index of the selected example, or None if no examples match.
@@ -396,7 +400,7 @@ def _render_filters_and_navigation(
 
 
 def _render_image_column(data: dict, ds, jitter_selection: str) -> None:
-    """Renders the image column: composite view strip with optional jitter preview."""
+    """Render the image column: composite view strip with optional jitter preview."""
     rgb = data["rgb"]
 
     jitter_caption_suffix = ""
@@ -425,7 +429,7 @@ def _render_image_column(data: dict, ds, jitter_selection: str) -> None:
 
 
 def _render_attribute_column(data: dict, ds, attr_values: dict[str, list[str]]) -> None:
-    """Renders the attribute column: decoded labels with neighbor sequence squares."""
+    """Render the attribute column: decoded labels with neighbor sequence squares."""
     neighbors = get_neighbor_labels(ds, data["segment_id"], radius=_NEIGHBOR_RADIUS)
 
     html_lines = []

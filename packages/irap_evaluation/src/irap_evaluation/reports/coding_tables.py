@@ -50,7 +50,7 @@ class CodingTableTemplate:
 
 
 def load_coding_table_template(path: str | Path | None = None) -> CodingTableTemplate:
-    """Loads a template JSON file. None loads the packaged iRAP layout."""
+    """Load a template JSON file. None loads the packaged iRAP layout."""
     text = (Path(path).read_text(encoding="utf-8") if path is not None else
             resources.files("irap_evaluation.reports").joinpath("data/coding_table_template.json")
             .read_text(encoding="utf-8"))
@@ -60,12 +60,12 @@ def load_coding_table_template(path: str | Path | None = None) -> CodingTableTem
 
 def get_unmapped_attributes(template: CodingTableTemplate,
                             attributes: T.Iterable[str]) -> list[str]:
-    """The attributes whose predictions have no column in the template."""
+    """Return the attributes whose predictions have no column in the template."""
     return [a for a in attributes if a not in template.attribute_to_column]
 
 
 def get_unfilled_columns(template: CodingTableTemplate, attributes: T.Iterable[str]) -> list[str]:
-    """The template columns that stay blank for predictions of `attributes`."""
+    """Return the template columns that stay blank for predictions of `attributes`."""
     filled = {*template.field_to_column.values(),
               *_get_attribute_columns(template, attributes).values()}
     return [c for c in template.columns if c not in filled]
@@ -83,7 +83,7 @@ class _RoadOrder:
 
 def _locate_in_road_order(predictions_seq: T.Sequence[Predictions],
                           metadata: IRAPMetadata) -> _RoadOrder:
-    """Locates the predicted segments of all predictions, ordered by road sequence and position,
+    """Locate the predicted segments of all predictions, ordered by road sequence and position,
     then the segments of no sequence in the order of `predictions_seq` and their rows.
 
     Raises:
@@ -120,12 +120,13 @@ def _locate_in_road_order(predictions_seq: T.Sequence[Predictions],
 
 
 def _get_attributes(predictions_seq: T.Sequence[Predictions]) -> list[str]:
-    """The attributes that any of the predictions predict, in order of appearance."""
+    """Return the attributes that any of the predictions predict, in order of appearance."""
     return list(dict.fromkeys(a for p in predictions_seq for a in p.attributes))
 
 
 def _get_next_segment_ids_with_road_data(metadata: IRAPMetadata) -> dict[str, str]:
-    """Segment ID -> the next segment with road data in its road sequence, if there is one.
+    """Map each segment ID to the next segment with road data in its road sequence, if there is
+    one.
 
     Segments without road data can lie between the two.
     """
@@ -146,7 +147,7 @@ ADJACENCY_EPS_M = 1.0
 
 
 def _is_adjacent(location: SegmentLocation, next_location: SegmentLocation) -> bool:
-    """Whether `next_location` starts on the same section where `location` ends."""
+    """Return whether `next_location` starts on the same section where `location` ends."""
     return (next_location.section == location.section and
             abs(next_location.distance_m - location.distance_m - location.length_m)
             <= ADJACENCY_EPS_M)
@@ -159,7 +160,7 @@ def _make_blank_table(template: CodingTableTemplate, num_rows: int) -> pd.DataFr
 
 def _get_attribute_columns(template: CodingTableTemplate,
                            attributes: T.Iterable[str]) -> dict[str, str]:
-    """Attribute -> column, for the attributes that have a column."""
+    """Map each attribute to its column, for the attributes that have a column."""
     return {a: template.attribute_to_column[a] for a in attributes
             if a in template.attribute_to_column}
 
@@ -172,7 +173,7 @@ def predictions_to_coding_table(
     coder_name: str,
     coding_date: str,
 ) -> pd.DataFrame:
-    """Makes one coding-table row per predicted segment, with the argmax iRAP code per attribute.
+    """Make one coding-table row per predicted segment, with the argmax iRAP code per attribute.
 
     Rows are ordered by road sequence and position. The end coordinates are the start of the
     next segment with road data if it starts where the segment ends, else blank. Invalid
@@ -222,7 +223,7 @@ def predictions_to_coding_table(
 def _gather_attribute_values(order: _RoadOrder,
                              values_seq: T.Sequence[T.Mapping[str, np.ndarray]], attr: str,
                              missing_value: T.Any) -> np.ndarray:
-    """Gathers the value of `attr` of each segment in road order from the (N,) values of its
+    """Gather the value of `attr` of each segment in road order from the (N,) values of its
     predictions (`values_seq[predictions_index]`), `missing_value` where they lack the
     attribute."""
     dtype = next(v[attr].dtype for v in values_seq if attr in v)
@@ -237,7 +238,7 @@ def _gather_attribute_values(order: _RoadOrder,
 def predictions_to_confidence_table(predictions_seq: T.Sequence[Predictions],
                                     metadata: IRAPMetadata,
                                     template: CodingTableTemplate) -> pd.DataFrame:
-    """Makes a table of the probability of each exported code, in the layout and row order of
+    """Make a table of the probability of each exported code, in the layout and row order of
     `predictions_to_coding_table`.
 
     Only the segment ID column and the attribute columns are filled.
@@ -262,7 +263,7 @@ def predictions_to_confidence_table(predictions_seq: T.Sequence[Predictions],
 
 def write_coding_table(path: str | Path, table: pd.DataFrame,
                        confidence_table: pd.DataFrame | None = None) -> list[Path]:
-    """Writes a coding table as `.xlsx` or `.csv`, depending on the suffix of `path`.
+    """Write a coding table as `.xlsx` or `.csv`, depending on the suffix of `path`.
 
     An `.xlsx` file gets the confidence table as a second sheet. With `.csv`, it goes to a
     separate `<stem>.confidence.csv` file. A `.csv` file is UTF-8 with a byte order mark, without
@@ -291,7 +292,7 @@ def write_coding_table(path: str | Path, table: pd.DataFrame,
 
 
 def _write_xlsx(path: Path, sheet_name_to_table: T.Mapping[str, pd.DataFrame]) -> None:
-    """Writes each table as a sheet, with the column names as the first row and missing values
+    """Write each table as a sheet, with the column names as the first row and missing values
     as blank cells.
 
     The rows are written with xlsxwriter, since `DataFrame.to_excel` is about 3 times slower

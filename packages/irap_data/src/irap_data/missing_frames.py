@@ -16,7 +16,7 @@ from .context_window import ContextWindow
 
 
 def check_has_required_offset(context_window: ContextWindow) -> None:
-    """Checks that every example with the frames of `context_window` has a present frame.
+    """Check that every example with the frames of `context_window` has a present frame.
 
     Raises:
         ValueError: If no offset of the window is required, so that all frames of an example
@@ -28,7 +28,7 @@ def check_has_required_offset(context_window: ContextWindow) -> None:
 
 
 def make_missing_frame_like(frame: torch.Tensor) -> torch.Tensor:
-    """A missing frame with the shape, dtype and device of `frame`.
+    """Make a missing frame with the shape, dtype and device of `frame`.
 
     Args:
         frame: `(C, H, W)` floating-point frame, or `(..., C, H, W)` frames, for as many missing
@@ -38,7 +38,7 @@ def make_missing_frame_like(frame: torch.Tensor) -> torch.Tensor:
 
 
 def stack_frames(frames: T.Sequence[torch.Tensor | None]) -> torch.Tensor:
-    """Stacks `(C, H, W)` frames into an `(S, C, H, W)` tensor, with a missing frame for each None.
+    """Stack `(C, H, W)` frames into an `(S, C, H, W)` tensor, with a missing frame for each None.
 
     Raises:
         ValueError: If every frame is None, so that the shape of a missing frame is unknown.
@@ -53,7 +53,7 @@ def stack_frames(frames: T.Sequence[torch.Tensor | None]) -> torch.Tensor:
 
 
 def compute_frame_presence(frames: torch.Tensor) -> torch.Tensor:
-    """Whether each frame is present, i.e. not a missing frame, whose values are all NaN.
+    """Return whether each frame is present, i.e. not a missing frame, whose values are all NaN.
 
     Args:
         frames: `(..., C, H, W)` floating-point frames.

@@ -28,7 +28,8 @@ from irap_evaluation_server.scoring import RESAMPLED_METRIC_NAMES
 
 @pytest.fixture
 def method_to_models(archive, dataset_contexts, worker):
-    """Method 'a' with two models, 'b' with one, and 'hard' with one of hard predictions."""
+    """Add and score method 'a' with two models, 'b' with one, and 'hard' with one of hard
+    predictions."""
     submissions = [
         add_model(archive, dataset_contexts, make_model(dataset_contexts, "a", 1, random_seed=1)),
         add_model(archive, dataset_contexts, make_model(dataset_contexts, "a", 2, random_seed=2)),
@@ -40,7 +41,7 @@ def method_to_models(archive, dataset_contexts, worker):
 
 
 def _compare(worker, method_to_models, name_a, name_b, attributes):
-    """Compares method a with the reference b from their stored resampled values, as the Scores
+    """Compare method a with the reference b from their stored resampled values, as the Scores
     page does."""
     row_a, row_b = (compute_method_scores(n, method_to_models[n], attributes)
                     for n in (name_a, name_b))

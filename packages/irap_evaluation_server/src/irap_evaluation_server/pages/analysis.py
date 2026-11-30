@@ -139,13 +139,13 @@ _IMAGE_COLUMN_WIDTH_PX = 480
 
 
 def _create_side_panel_without_map() -> ui.element:
-    """Creates the side panel of a page without the map, e.g. of an error, as wide as next to
+    """Create the side panel of a page without the map, e.g. of an error, as wide as next to
     the map."""
     return ui.element("div").classes("analysis-side").style(f"width: {_SIDE_PANEL_WIDTH_PX}px")
 
 
 def _create_discrimination_note() -> None:
-    """Creates a note that explains the AUROC and informedness columns of a table of classes."""
+    """Create a note that explains the AUROC and informedness columns of a table of classes."""
     link_html = make_link_html(get_methodology_path(CLASS_DISCRIMINATION_SECTION),
                                "tell the class from the other classes")
     ui.html(f"{AUROC_HEADER} and {INFORMEDNESS_HEADER}: how well the predicted probabilities and"
@@ -194,7 +194,7 @@ class _LoadedModel:
 
 def _load_model(predictions_cache: AlignedPredictionsCache, store: ScoreStore,
                 scored_model: ScoredModel, evaluation_set: ie.EvaluationSet) -> _LoadedModel:
-    """Reads the predictions of a model, e.g. off the event loop.
+    """Read the predictions of a model, e.g. off the event loop.
 
     Raises:
         OSError, ValueError: If the file cannot be read (see `AlignedPredictionsCache.get`).
@@ -257,7 +257,7 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
 
 def _open_changed_view(context: DatasetContext, view: AnalysisView,
                        attribute_query: T.Sequence[str], **changes: str) -> None:
-    """Opens the page of another dataset, split or evaluation set, with the default models, cell
+    """Open the page of another dataset, split or evaluation set, with the default models, cell
     and segment.
 
     Args:
@@ -283,7 +283,7 @@ def _open_changed_view(context: DatasetContext, view: AnalysisView,
 def _create_view_controls(context: DatasetContext, analysis_datasets: T.Sequence[str],
                           view: AnalysisView, set_to_num_segments: T.Mapping[str, int],
                           open_view: T.Callable[..., None]) -> None:
-    """Creates the selects of the dataset, the split and the evaluation set.
+    """Create the selects of the dataset, the split and the evaluation set.
 
     Args:
         analysis_datasets: The options of the Dataset select.
@@ -303,13 +303,13 @@ def _create_view_controls(context: DatasetContext, analysis_datasets: T.Sequence
 
 def _get_ranking_average(scored_model: ScoredModel,
                          attributes: T.Sequence[str]) -> float | None:
-    """Returns the average of `_RANKING_METRIC` over `attributes`, None if the model lacks it."""
+    """Return the average of `_RANKING_METRIC` over `attributes`, None if the model lacks it."""
     metrics = select_model_metrics(scored_model, attributes)
     return None if metrics is None else metrics.aggregates.get(_RANKING_METRIC)
 
 
 def _make_model_label(scored_model: ScoredModel, attributes: T.Sequence[str]) -> str:
-    """Makes the option text of a model: its shown label, its score and a mark if it used the
+    """Make the option text of a model: its shown label, its score and a mark if it used the
     split (`method_ranking.describe_split_use`)."""
     submission = scored_model.submission
     average = _get_ranking_average(scored_model, attributes)
@@ -322,7 +322,7 @@ def _make_model_label(scored_model: ScoredModel, attributes: T.Sequence[str]) ->
 
 def _group_model_options(models: T.Sequence[ScoredModel],
                          attributes: T.Sequence[str]) -> dict[str, dict[str, str]]:
-    """Groups the options of a grouped select by method: shown method name -> model id -> option
+    """Group the options of a grouped select by method: shown method name -> model id -> option
     text. The groups are in the order of their first model, so for models sorted best first, the
     method of the best model is first."""
     groups: dict[str, dict[str, str]] = {}
@@ -333,13 +333,13 @@ def _group_model_options(models: T.Sequence[ScoredModel],
 
 
 def _create_model_details_link(model: _LoadedModel) -> None:
-    """Creates a link to the Model page of a model, e.g. next to its select."""
+    """Create a link to the Model page of a model, e.g. next to its select."""
     ui.html(make_model_link_html(model.model_id, "details", model.scored.submission.split),
             sanitize=False).classes("model-details-link")
 
 
 def _get_manual_review_proportion(scored_model: ScoredModel, attribute: str) -> float | None:
-    """Returns the manual review proportion (`irap_evaluation.MANUAL_REVIEW_PROPORTION_METRIC`) of
+    """Return the manual review proportion (`irap_evaluation.MANUAL_REVIEW_PROPORTION_METRIC`) of
     a model for an attribute, None if the model lacks it, e.g. for hard predictions, or it is
     undefined."""
     per_attribute = scored_model.scores.metrics.per_attribute
@@ -349,7 +349,7 @@ def _get_manual_review_proportion(scored_model: ScoredModel, attribute: str) -> 
 
 def _parse_review_curve(document: T.Mapping[str, T.Sequence[float]] | None
                         ) -> ie.ReviewCurve | None:
-    """Parses `review_curve` of an attribute's entry of `classes` in an
+    """Parse `review_curve` of an attribute's entry of `classes` in an
     `evaluation_report.to_json_dict` document, None for hard predictions."""
     if document is None:
         return None
@@ -359,7 +359,7 @@ def _parse_review_curve(document: T.Mapping[str, T.Sequence[float]] | None
 
 def _describe_attribute_scores(role_models: T.Sequence[tuple[str, ScoredModel]],
                                attribute: str) -> str:
-    """Describes the scores of models for one attribute, e.g. 'mF1=.512 vs .498 · MRP90=.640 vs
+    """Describe the scores of models for one attribute, e.g. 'mF1=.512 vs .498 · MRP90=.640 vs
     .702 · 3 vs 0 invalid', with '(not predicted by B)' if a model lacks the attribute. The manual
     review proportion is left out if no model has it, e.g. for hard predictions, and the invalid
     predictions if no model has any.
@@ -389,13 +389,13 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
                            label_reviews: LabelReviewStore, sessions: AccountSessions,
                            map_error: str | None, view: AnalysisView,
                            attribute_query: T.Sequence[str]) -> None:
-    """Loads the models of the view, resolves the view (`resolve_view`), and creates the page."""
+    """Load the models of the view, resolve the view (`resolve_view`), and create the page."""
     context = dataset_contexts[view.dataset]
     client = ui.context.client
     loading_label = ui.label("Loading predictions…").classes("muted p-3")
 
     def show_error(message: str, offers_default_view: bool = True) -> None:
-        """Shows the error with the view controls, so that another view can be chosen.
+        """Show the error with the view controls, so that another view can be chosen.
 
         Args:
             offers_default_view: Whether to link the default view of the split if the URL has
@@ -518,7 +518,7 @@ class _AnalysisPage:
         self.listed_label_error_ranks = np.empty(0, dtype=np.int64)
 
     def _read_label_reviews(self) -> None:
-        """Reads the corrections of the dataset, when the page is created, when the Labeling
+        """Read the corrections of the dataset, when the page is created, when the Labeling
         errors panel is shown, and after a correction of this page. Reading takes milliseconds,
         so it is done on the event loop."""
         self.reviews = self.label_reviews.get_reviews(self.context.name)
@@ -526,13 +526,13 @@ class _AnalysisPage:
         self.reviewed_labels = list_reviewed_labels(self.reviews, self.evaluation_set)
 
     def _list_role_models(self) -> list[tuple[str, _LoadedModel]]:
-        """Lists the shown models with their roles, 'A' and 'B'."""
+        """List the shown models with their roles, 'A' and 'B'."""
         return [(role, m) for role, m in (("A", self.model_a), ("B", self.model_b))
                 if m is not None]
 
     def create(self, analysis_datasets: T.Sequence[str], set_to_num_segments: T.Mapping[str, int],
                map_error: str | None, attribute_query: T.Sequence[str]) -> None:
-        """Creates the page content and shows the view.
+        """Create the page content and show the view.
 
         Args:
             analysis_datasets: The options of the Dataset select.
@@ -556,7 +556,7 @@ class _AnalysisPage:
     def _create_side_panel(self, analysis_datasets: T.Sequence[str],
                            set_to_num_segments: T.Mapping[str, int],
                            attribute_query: T.Sequence[str]) -> None:
-        """Creates the controls, the confusion matrix and the segments of a cell."""
+        """Create the controls, the confusion matrix and the segments of a cell."""
         _create_view_controls(
             self.context, analysis_datasets, self.view, set_to_num_segments,
             lambda **changes: _open_changed_view(self.context, self.view,
@@ -624,7 +624,7 @@ class _AnalysisPage:
         self._update_panel()
 
     def _create_map_panel(self, map_error: str | None) -> None:
-        """Creates the map and its legend, and the details of the selected segment below them."""
+        """Create the map and its legend, and the details of the selected segment below them."""
         with ui.splitter(horizontal=True, reverse=True, value=340, limits=(120, 700)).props(
                 "unit=px").classes("w-full h-full") as splitter:
             with splitter.before, ui.element("div").classes("map-container"):
@@ -640,7 +640,7 @@ class _AnalysisPage:
                 self._create_segment_facts()
 
     def _create_segment_facts(self) -> None:
-        """Creates the buttons that step to another segment, with the ID of the selected segment
+        """Create the buttons that step to another segment, with the ID of the selected segment
         after those of its road, the classes of the attribute with the distributions that the
         models predict for the segment, the controls of a correction of its label for an account
         that can write, and its facts."""
@@ -684,7 +684,7 @@ class _AnalysisPage:
                 _create_model_details_link(self.model_b)
 
     def _list_attribute_options(self) -> list[str]:
-        """Lists the options of the Attribute select (`select_attribute_options`)."""
+        """List the options of the Attribute select (`select_attribute_options`)."""
         return select_attribute_options(self.attribute_filter.subset, self.model_a.scored)
 
     def _show_attribute_picker(self) -> None:
@@ -712,7 +712,7 @@ class _AnalysisPage:
         ui.navigate.history.replace(view.to_path(self.attribute_filter.subset.to_query()))
 
     def _update_outcomes(self, is_model_a_changed: bool = True) -> None:
-        """Shows the outcomes of the models for the attribute: everything but the controls and
+        """Show the outcomes of the models for the attribute: everything but the controls and
         the selected segment on the map.
 
         Args:
@@ -745,14 +745,14 @@ class _AnalysisPage:
         self._update_detail()
 
     def _update_panel(self) -> None:
-        """Shows the panel of the view and marks its tab."""
+        """Show the panel of the view and mark its tab."""
         self.panel_tabs_html.set_content(make_panel_tabs_html(ANALYSIS_PANELS, self.view.panel))
         for panel, element in self.panels.items():
             element.set_visibility(panel == self.view.panel)
         self.cell_segments_section.set_visibility(self.view.panel != "label_errors")
 
     def _update_class_analysis(self) -> None:
-        """Shows the classes of the selected attributes of model A, with the class of the
+        """Show the classes of the selected attributes of model A, with the class of the
         selected cell marked, if their panel is shown."""
         if self.view.panel != "classes":
             return
@@ -770,7 +770,7 @@ class _AnalysisPage:
             self.view.class_sort, selected_index))
 
     def _update_review_curve(self) -> None:
-        """Shows the review curves of the models for the attribute. A model without stored class
+        """Show the review curves of the models for the attribute. A model without stored class
         scores, which the class table reports for A, has none."""
         attribute = self.view.attribute_name
         self.review_curve_html.set_content(make_review_curve_html([
@@ -780,7 +780,7 @@ class _AnalysisPage:
             if (class_report := model.class_reports.get(attribute)) is not None]))
 
     def _get_label_error_ranking(self) -> LabelErrorRanking:
-        """Returns the ranking of the candidate labeling errors of the shown models over the
+        """Return the ranking of the candidate labeling errors of the shown models over the
         selected attributes, which is computed again when they or its choice have changed."""
         role_models = self._list_role_models()
         attributes = tuple(self._list_attribute_options())
@@ -796,7 +796,7 @@ class _AnalysisPage:
         return self.label_error_ranking
 
     def _find_selected_label_error_rank(self) -> int | None:
-        """Returns the rank of the label of the selected segment for the attribute in the
+        """Return the rank of the label of the selected segment for the attribute in the
         ranking of the candidate labeling errors, None if it is not a candidate."""
         selected = self._get_selected_segment()
         if selected is None:
@@ -805,7 +805,7 @@ class _AnalysisPage:
         return int(ranks[0]) if len(ranks) else None
 
     def _update_label_errors(self) -> None:
-        """Lists the candidate labeling errors, without the reviewed labels if they are hidden,
+        """List the candidate labeling errors, without the reviewed labels if they are hidden,
         with the selected label marked, if their panel is shown."""
         if self.view.panel != "label_errors":
             return
@@ -820,11 +820,11 @@ class _AnalysisPage:
         self._update_steps()
 
     def _get_selected_review(self) -> LabelReview | None:
-        """Returns the correction of the label of the selected segment for the attribute."""
+        """Return the correction of the label of the selected segment for the attribute."""
         return self.reviews.get((self.view.segment_id, self.view.attribute_name))
 
     def _show_correction_controls(self) -> None:
-        """Creates the comment of a correction of the label of the selected segment for the
+        """Create the comment of a correction of the label of the selected segment for the
         attribute, and the buttons of the corrections without a class, for an account that can
         write. They are created again with the details of a segment, so that the comment is
         empty."""
@@ -842,8 +842,8 @@ class _AnalysisPage:
                 create_native_button("Withdraw", self._withdraw_label_review)
 
     def _add_label_review(self, correction: LabelCorrection, irap_code: int | None) -> None:
-        """Stores a correction by the signed-in account of the label of the selected segment for
-        the attribute, with the typed comment, and shows it. The user is notified if it cannot
+        """Store a correction by the signed-in account of the label of the selected segment for
+        the attribute, with the typed comment, and show it. The user is notified if it cannot
         be stored.
 
         The correction is stored on the event loop, since that takes milliseconds."""
@@ -860,8 +860,8 @@ class _AnalysisPage:
         self._reload_label_reviews()
 
     def _withdraw_label_review(self) -> None:
-        """Withdraws the correction of the label of the selected segment for the attribute, and
-        shows that. The user is notified if the signed-in account cannot write."""
+        """Withdraw the correction of the label of the selected segment for the attribute, and
+        show that. The user is notified if the signed-in account cannot write."""
         try:
             self.sessions.require_writer_name()
         except ValueError as e:
@@ -872,7 +872,7 @@ class _AnalysisPage:
         self._reload_label_reviews()
 
     def _reload_label_reviews(self) -> None:
-        """Reads the corrections of the dataset, and shows them."""
+        """Read the corrections of the dataset, and show them."""
         self._read_label_reviews()
         self._update_label_errors()
         self._update_detail()
@@ -881,16 +881,16 @@ class _AnalysisPage:
         return self.segment_id_to_index.get(self.view.segment_id)
 
     def _find_road_step(self, is_forward: bool) -> int | None:
-        """Returns the nearest segment of the set after the selected one in its road sequence,
+        """Return the nearest segment of the set after the selected one in its road sequence,
         or before it, None if there is none."""
         segment_id = find_adjacent_road_segment(self.context.metadata, self.view.segment_id,
                                                 self.segment_id_to_index, is_forward=is_forward)
         return None if segment_id is None else self.segment_id_to_index[segment_id]
 
     def _get_stepped_list(self) -> _SteppedList | None:
-        """Returns the list that the List buttons step through: the listed candidate labeling
+        """Return the list that the List buttons step through: the listed candidate labeling
         errors in their panel, where a rank is that of a candidate, and the segments of the
-        selected cell in the other panels, where it is an index into them. Returns None if there
+        selected cell in the other panels, where it is an index into them. Return None if there
         is no list."""
         if self.view.panel == "label_errors":
             ranking = self.label_error_ranking
@@ -914,7 +914,7 @@ class _AnalysisPage:
                             lambda position: (attribute, int(cell_segments[position])))
 
     def _find_list_step(self, is_forward: bool) -> tuple[str, int] | None:
-        """Returns (attribute, segment index) of the item after the selected one in the list that
+        """Return (attribute, segment index) of the item after the selected one in the list that
         the List buttons step through (`_get_stepped_list`), or before it, None if there is
         none."""
         if (stepped_list := self._get_stepped_list()) is None:
@@ -924,7 +924,7 @@ class _AnalysisPage:
         return None if rank is None else stepped_list.get_label(rank)
 
     def _update_steps(self) -> None:
-        """Enables the buttons that step to another segment if there is one, and shows the
+        """Enable the buttons that step to another segment if there is one, and show the
         position of the selected item in the list that the List buttons step through."""
         for is_forward, button in self.road_step_buttons.items():
             set_native_button_enabled(button, self._find_road_step(is_forward) is not None)
@@ -941,7 +941,7 @@ class _AnalysisPage:
             f"{'–' if position is None else position + 1} of {len(ranks)}")
 
     def _update_cell(self) -> None:
-        """Shows the selected cell: in the matrix, its segments, and their points on the map."""
+        """Show the selected cell: in the matrix, its segments, and their points on the map."""
         attribute = self.view.attribute_name
         vocabulary = self.evaluation_set.vocabulary
         self.matrix_html.set_content(make_confusion_matrix_html(
@@ -977,7 +977,7 @@ class _AnalysisPage:
         self._update_url()
 
     def _update_segment(self) -> None:
-        """Shows the selected segment: in the segment list, on the map, among the labeling
+        """Show the selected segment: in the segment list, on the map, among the labeling
         errors, and its details."""
         self._update_segment_list()
         self._update_map_selected()
@@ -992,7 +992,7 @@ class _AnalysisPage:
             self.deck_map.set_selected(None if point < 0 else point)
 
     def _update_segment_list(self) -> None:
-        """Lists the segments of the selected cell, with their predicted classes if they are the
+        """List the segments of the selected cell, with their predicted classes if they are the
         missed segments of a class."""
         if self.cell_segments is None:
             self.segment_list_html.set_content("")
@@ -1012,7 +1012,7 @@ class _AnalysisPage:
             predicted_classes))
 
     def _update_detail(self) -> None:
-        """Shows the details of the selected segment: its context images, the distributions that
+        """Show the details of the selected segment: its context images, the distributions that
         the models predict for the attribute, the correction of its label with the controls of a
         new one, and its facts."""
         selected = self._get_selected_segment()
@@ -1059,7 +1059,7 @@ class _AnalysisPage:
         self._update_url()
 
     def _on_class_clicked(self, index: int) -> None:
-        """Shows the attribute of a class of the Class analysis panel, and selects its missed
+        """Show the attribute of a class of the Class analysis panel, and select its missed
         segments.
 
         Args:
@@ -1077,7 +1077,7 @@ class _AnalysisPage:
         self._update_outcomes()
 
     def _on_label_error_clicked(self, rank: int) -> None:
-        """Shows the attribute and the segment of a candidate labeling error of the ranking."""
+        """Show the attribute and the segment of a candidate labeling error of the ranking."""
         ranking = self.label_error_ranking
         if ranking is None or not 0 <= rank < len(ranking):  # E.g. from a crafted event.
             return
@@ -1085,7 +1085,7 @@ class _AnalysisPage:
         self._show_label(candidate.attribute, candidate.segment_index)
 
     def _show_label(self, attribute: str, segment_index: int) -> None:
-        """Selects a segment of the set, and shows an attribute if it is not the shown one, which
+        """Select a segment of the set, and show an attribute if it is not the shown one, which
         clears the cell.
 
         Args:
@@ -1109,7 +1109,7 @@ class _AnalysisPage:
             self._show_label(*step)
 
     def _on_label_error_choice_changed(self, **changes: bool) -> None:
-        """Lists the candidate labeling errors of changed choices of `AnalysisView`, e.g.
+        """List the candidate labeling errors of changed choices of `AnalysisView`, e.g.
         `is_reviewed_label_hidden`."""
         self.view = dc.replace(self.view, **changes)
         self._update_label_errors()
@@ -1150,7 +1150,7 @@ class _AnalysisPage:
 
     async def _load_latest_model(self, role: T.Literal["A", "B"],
                                  scored_model: ScoredModel) -> _LoadedModel | None:
-        """Reads the predictions of a model off the event loop. Returns None if they cannot be
+        """Read the predictions of a model off the event loop. Return None if they cannot be
         read (the user is notified), the user has left the page, or another change of the same
         role started meanwhile."""
         self.num_model_changes[role] += 1

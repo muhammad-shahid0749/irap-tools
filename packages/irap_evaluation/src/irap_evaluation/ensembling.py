@@ -27,7 +27,7 @@ MEMBER_COMBINATIONS: tuple[str, ...] = T.get_args(MemberCombination)
 
 def _combine_keys(labels: T.Sequence[str], key_seqs: T.Sequence[T.Sequence[str]],
                   combination: MemberCombination, noun: str) -> tuple[str, ...]:
-    """Combines the segment IDs or the attributes of the members.
+    """Combine the segment IDs or the attributes of the members.
 
     Args:
         labels: The labels of the members, for error messages.
@@ -73,7 +73,8 @@ def _combine_keys(labels: T.Sequence[str], key_seqs: T.Sequence[T.Sequence[str]]
 def _get_attribute_to_irap_codes(labels: T.Sequence[str],
                                  predictions_seq: T.Sequence[Predictions],
                                  attributes: T.Iterable[str]) -> dict[str, tuple[int, ...]]:
-    """Attribute -> the iRAP codes of the first member that predicts it, in its class order.
+    """Map each attribute to the iRAP codes of the first member that predicts it, in its class
+    order.
 
     Raises:
         PredictionFormatError: If members predict different classes of an attribute.
@@ -95,7 +96,8 @@ def _get_attribute_to_irap_codes(labels: T.Sequence[str],
 
 def _get_union_of_offsets(
         offsets_seq: T.Iterable[T.Sequence[int] | None]) -> tuple[int, ...] | None:
-    """The union of offsets in descending order, or None if some offsets are None (unknown)."""
+    """Return the union of offsets in descending order, or None if some offsets are None
+    (unknown)."""
     offsets_seq = list(offsets_seq)
     if any(o is None for o in offsets_seq):
         return None
@@ -103,7 +105,7 @@ def _get_union_of_offsets(
 
 
 def _format_seeds(seeds: T.Sequence[int]) -> str:
-    """Formats sorted seeds, writing runs of at least 3 consecutive seeds as `<first>-<last>`,
+    """Format sorted seeds, writing runs of at least 3 consecutive seeds as `<first>-<last>`,
     e.g. '0-4,7,9'."""
     # The seeds of a run have the same difference to their index.
     runs = [[s for _, s in run]
@@ -113,7 +115,7 @@ def _format_seeds(seeds: T.Sequence[int]) -> str:
 
 
 def make_ensemble_method_name(members: T.Iterable[ModelInfo]) -> str:
-    """Makes the default method name of an ensemble from the method names and seeds of its
+    """Make the default method name of an ensemble from the method names and seeds of its
     members, e.g. 'resnet-seq_seeds0-4+vit-l' or 'resnet-seq_seeds1,3+vit-l_seed2'.
 
     The methods are sorted and joined with '+'. A method is written as `<method>` for a model
@@ -143,7 +145,7 @@ def make_ensemble_method_name(members: T.Iterable[ModelInfo]) -> str:
 def make_composite_model_info(components: T.Iterable[ModelInfo], method_name: str | None = None,
                               *, method_display_name: str | None = None, seed: int | None = None,
                               details: T.Mapping[str, T.Any] | None = None) -> ModelInfo:
-    """Makes the model of a model made of other models, e.g. an ensemble or a model trained on
+    """Make the model of a model made of other models, e.g. an ensemble or a model trained on
     another model's outputs, which uses every split that a component uses:
     - Its training splits are the union of the components' training splits, or None if those of
       a component are unknown.
@@ -167,8 +169,8 @@ def make_composite_model_info(components: T.Iterable[ModelInfo], method_name: st
 
 
 def _compute_weighted_mean(probs: np.ndarray, weights: np.ndarray) -> np.ndarray:
-    """The weighted mean of (M, N, K) distributions with (M, N) weights, 0 for invalid attribute
-    predictions.
+    """Compute the weighted mean of (M, N, K) distributions with (M, N) weights, 0 for invalid
+    attribute predictions.
 
     Returns:
         (N, K) distributions, NaN in rows with no weight.
@@ -189,7 +191,7 @@ def ensemble_predictions(
     segment_combination: MemberCombination = "same",
     attribute_combination: MemberCombination = "same",
 ) -> Predictions:
-    """Computes the weighted mean of the distributions of several members (methods or models) of
+    """Compute the weighted mean of the distributions of several members (methods or models) of
     the same release and split. For hard predictions, it gives weighted vote shares.
 
     Classes are matched by iRAP code, and the output uses the class order of the first member

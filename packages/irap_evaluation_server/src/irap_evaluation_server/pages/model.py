@@ -101,7 +101,7 @@ from ..scoring_worker import ScoringWorker
 
 
 def _make_attachment_header(file_name: str) -> str:
-    """Makes a Content-Disposition header, with the RFC 5987 form for a name that needs
+    """Make a Content-Disposition header, with the RFC 5987 form for a name that needs
     percent-encoding, e.g. a non-ASCII one."""
     quoted = urllib.parse.quote(file_name)
     return (f'attachment; filename="{file_name}"' if quoted == file_name
@@ -134,7 +134,7 @@ def _make_set_score_tables_html(worker: ScoringWorker,
                                 set_to_models: T.Mapping[str, T.Sequence[ScoredModel]],
                                 subset: AttributeSubset, shown_metrics: ShownMetrics,
                                 attribute_sort: str) -> dict[str, str]:
-    """Makes the score tables of a submission over the attributes of `subset`
+    """Make the score tables of a submission over the attributes of `subset`
     (`make_model_scores_html`) on each evaluation set that it is scored on.
 
     Args:
@@ -152,7 +152,7 @@ def _make_set_score_tables_html(worker: ScoringWorker,
 
 
 def _make_missing_segments_html(missing_segment_ids: T.Sequence[str]) -> str:
-    """Makes a warning that the file lacks segments of an evaluation set, which lists them when
+    """Make a warning that the file lacks segments of an evaluation set, which lists them when
     it is clicked."""
     return (f'<details class="collapsible-section"><summary class="error">The file has no'
             f" predictions for {len(missing_segment_ids)} segments of this set, which are scored"
@@ -179,7 +179,7 @@ class _CodingTableFiles:
         self._token_to_file: dict[str, _PreparedFile] = {}
 
     def add(self, path: Path, file_name: str) -> str:
-        """Adds a prepared file. Returns its download path, which works once."""
+        """Add a prepared file. Return its download path, which works once."""
         token = secrets.token_urlsafe(16)
         self._token_to_file[token] = _PreparedFile(path, file_name)
         return CODING_TABLE_DOWNLOAD_PATH.format(token=token)
@@ -218,9 +218,9 @@ class _ModelPage:
         self.refreshes: list[T.Callable[[], T.Any]] = []
 
     async def run_change(self, change: T.Callable[[str], T.Any], status_label: ui.label) -> None:
-        """Runs a change of the model (`run_change_in_thread`), rescores what it affects and shows
+        """Run a change of the model (`run_change_in_thread`), rescore what it affects and show
         the model as it is then, also after a refused change, e.g. of a model that another user
-        has changed. Goes to the Models page if the model has been deleted.
+        has changed. Go to the Models page if the model has been deleted.
 
         Args:
             change: Gets the actor (`get_actor`).

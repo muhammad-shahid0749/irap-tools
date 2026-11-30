@@ -33,7 +33,7 @@ class AttributeSubset:
 
     @classmethod
     def from_query(cls, values: T.Sequence[str], options: T.Sequence[str]) -> T.Self:
-        """Makes the subset of the query values, all options if none of them is an option."""
+        """Make the subset of the query values, all options if none of them is an option."""
         options = tuple(options)
         selected = tuple(a for a in options if a in values)
         return cls(options=options, selected=selected or options,
@@ -48,7 +48,7 @@ class AttributeSubset:
         return len(self.selected) == len(self.options)
 
     def to_query(self) -> tuple[str, ...]:
-        """Returns the query values, none if all attributes are selected."""
+        """Return the query values, none if all attributes are selected."""
         return () if self.is_all else self.selected
 
     @property
@@ -93,7 +93,7 @@ class AttributeFilter:
         self._option_to_container: dict[str, ui.element] = {}
 
     def set_options(self, options: T.Sequence[str]) -> AttributeSubset:
-        """Sets the options of the latest render, and returns the subset. New options keep the
+        """Set the options of the latest render, and return the subset. New options keep the
         selected attributes that are among them."""
         if self.subset is None or self.subset.options != tuple(options):
             query_values = self._query_values if self.subset is None else self.subset.to_query()
@@ -128,7 +128,7 @@ class AttributeFilter:
                          ).classes("muted")
 
     def _select(self, selected: T.Collection[str]) -> T.Any:
-        """Selects attributes. Returns the result of `on_change`, so that NiceGUI awaits that of
+        """Select attributes. Return the result of `on_change`, so that NiceGUI awaits that of
         an async one."""
         self.subset = self.subset.select(selected)
         for option, checkbox in self._option_to_checkbox.items():

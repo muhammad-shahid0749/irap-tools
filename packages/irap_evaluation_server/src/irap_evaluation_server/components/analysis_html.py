@@ -48,7 +48,7 @@ def _get_cell_color(label_index: int, predicted_index: int, num_classes: int) ->
 def make_confusion_matrix_html(confusion_matrix: np.ndarray, class_names: T.Sequence[str],
                                irap_codes: T.Sequence[int],
                                selected_cell: tuple[int, int | None] | None) -> str:
-    """Makes the matrix as a grid of cells, shaded by their share of the row, with their counts
+    """Make the matrix as a grid of cells, shaded by their share of the row, with their counts
     scaled to fit the cells.
 
     The cells and the labels of the rows with missed segments have a `data-cell` attribute
@@ -98,7 +98,7 @@ def make_confusion_matrix_html(confusion_matrix: np.ndarray, class_names: T.Sequ
 
 
 def make_panel_tabs_html(panel_to_title: T.Mapping[str, str], selected_panel: str) -> str:
-    """Makes the tabs of the panels of which one is shown, with a `data-panel` attribute for a
+    """Make the tabs of the panels of which one is shown, with a `data-panel` attribute for a
     click handler.
 
     Args:
@@ -124,14 +124,14 @@ _INFORMEDNESS_TITLE = ("Informedness (Youden's J): the recall of the class minus
 
 
 def _make_discrimination_cells_html(auroc: float | None, informedness: float | None) -> str:
-    """Makes the cells of the one-vs-rest AUROC and informedness of a class."""
+    """Make the cells of the one-vs-rest AUROC and informedness of a class."""
     return "".join(f'<td class="number">{format_optional_metric_value(v, 3)}</td>'
                    for v in (auroc, informedness))
 
 
 def make_class_table_html(class_report: T.Mapping[str, T.Any], confusion_matrix: np.ndarray,
                           discrimination: ClassDiscrimination) -> str:
-    """Makes a table of the support, precision, recall, F1, one-vs-rest AUROC and informedness
+    """Make a table of the support, precision, recall, F1, one-vs-rest AUROC and informedness
     of each class, and its invalid predictions.
 
     Args:
@@ -165,7 +165,7 @@ def make_class_table_html(class_report: T.Mapping[str, T.Any], confusion_matrix:
 
 def _make_class_sort_columns(class_scores: T.Sequence[ClassScores]
                              ) -> dict[str, SortColumn[int]]:
-    """Returns the columns of `make_class_analysis_html` that its rows can be sorted by, by
+    """Return the columns of `make_class_analysis_html` that its rows can be sorted by, by
     their keys in a row sort. A row is the index of its class in `class_scores`."""
     def map_rows(get_value: T.Callable[[ClassScores], float | None]) -> dict[int, float | None]:
         return {i: get_value(c) for i, c in enumerate(class_scores)}
@@ -182,7 +182,7 @@ def _make_class_sort_columns(class_scores: T.Sequence[ClassScores]
 def make_class_analysis_html(class_scores: T.Sequence[ClassScores],
                              shown_indices: T.Iterable[int], class_sort: str,
                              selected_index: int | None) -> str:
-    """Makes a table of classes of several attributes with their support, F1, one-vs-rest AUROC
+    """Make a table of classes of several attributes with their support, F1, one-vs-rest AUROC
     and informedness, and what they are confused with.
 
     The rows have a `data-class-row` attribute with the index of the class in `class_scores`,
@@ -262,13 +262,13 @@ class ModelReviewCurve:
 
 
 def _to_chart_point(reviewed_proportion: float, score: float) -> tuple[float, float]:
-    """Returns the SVG coordinates of a reviewed proportion and a score, both in [0, 1]."""
+    """Return the SVG coordinates of a reviewed proportion and a score, both in [0, 1]."""
     return (round(_PLOT_LEFT + reviewed_proportion * (_PLOT_RIGHT - _PLOT_LEFT), 1),
             round(_PLOT_BOTTOM - score * (_PLOT_BOTTOM - _PLOT_TOP), 1))
 
 
 def _make_chart_axes_html() -> str:
-    """Makes the gridlines, the line of the target mF1 and the tick labels."""
+    """Make the gridlines, the line of the target mF1 and the tick labels."""
     parts = []
     target = ie.MANUAL_REVIEW_TARGET_MF1
     for score, label, css_class in ((0, "0", "grid"), (0.5, ".5", "grid"),
@@ -287,7 +287,7 @@ def _make_chart_axes_html() -> str:
 
 
 def _make_model_lines_html(model_curve: ModelReviewCurve) -> str:
-    """Makes the lines of mF1 and accuracy of a model with a curve, and the point where mF1
+    """Make the lines of mF1 and accuracy of a model with a curve, and the point where mF1
     reaches the target."""
     color = f"rgb{_ROLE_COLORS[model_curve.role]}"
     parts = []
@@ -305,7 +305,7 @@ def _make_model_lines_html(model_curve: ModelReviewCurve) -> str:
 
 
 def _make_tooltip_strips_html(model_curves: T.Sequence[ModelReviewCurve]) -> str:
-    """Makes a strip of the plot area around each multiple of `_TOOLTIP_STEP`, with a tooltip of
+    """Make a strip of the plot area around each multiple of `_TOOLTIP_STEP`, with a tooltip of
     the scores of the models at this reviewed proportion, and a line that shows on hover."""
     strips = []
     for proportion in np.arange(0, 1 + _TOOLTIP_STEP / 2, _TOOLTIP_STEP):
@@ -328,13 +328,13 @@ def _make_tooltip_strips_html(model_curves: T.Sequence[ModelReviewCurve]) -> str
 
 
 def _make_line_key_html(css_class: str, color: str) -> str:
-    """Makes a short line of a legend, drawn as the lines of `css_class` in the chart."""
+    """Make a short line of a legend, drawn as the lines of `css_class` in the chart."""
     return (f'<svg class="line-key" viewBox="0 0 18 8"><polyline class="{css_class}"'
             f' points="1,4 17,4" stroke="{color}"/></svg>')
 
 
 def make_review_curve_html(model_curves: T.Sequence[ModelReviewCurve]) -> str:
-    """Makes the chart of the review curves of models for one attribute: mF1 and accuracy
+    """Make the chart of the review curves of models for one attribute: mF1 and accuracy
     against the proportion of the segments that are reviewed
     (`irap_evaluation.compute_review_curve`), with the point where mF1 reaches the target of the
     manual review proportion. A model with hard predictions gets a note instead of a curve.
@@ -368,7 +368,7 @@ def make_review_curve_html(model_curves: T.Sequence[ModelReviewCurve]) -> str:
 
 def _format_review_class(irap_code: int, irap_codes: T.Sequence[int],
                          class_names: T.Sequence[str]) -> str:
-    """Formats the class of a correction, whose code is not a class of the attribute after a
+    """Format the class of a correction, whose code is not a class of the attribute after a
     metadata update that removed it."""
     if irap_code in irap_codes:
         return _format_class(irap_code, class_names[irap_codes.index(irap_code)])
@@ -378,7 +378,7 @@ def _format_review_class(irap_code: int, irap_codes: T.Sequence[int],
 def _describe_label_review(review: LabelReview, irap_codes: T.Sequence[int],
                            class_names: T.Sequence[str],
                            label_irap_code: int | None) -> tuple[str, str]:
-    """Describes a correction of a label as (short, long), e.g. ('→ 2', 'Class 2. Undivided, by Bo
+    """Describe a correction of a label as (short, long), e.g. ('→ 2', 'Class 2. Undivided, by Bo
     on 2026-11-16 12:00 UTC: a median is visible.').
 
     Args:
@@ -404,7 +404,7 @@ def make_label_error_table_html(candidates: T.Sequence[LabelErrorCandidate],
                                 segment_ids: T.Sequence[str], vocabulary: ClassVocabulary,
                                 reviews: T.Mapping[LabelKey, LabelReview],
                                 selected_rank: int | None) -> str:
-    """Makes a table of candidate labeling errors with the mean probability of the label, the
+    """Make a table of candidate labeling errors with the mean probability of the label, the
     class that each model predicts with its probability, and the correction of the label if a
     listed label has one.
 
@@ -475,7 +475,7 @@ def make_label_error_table_html(candidates: T.Sequence[LabelErrorCandidate],
 
 def format_predicted_class(column: int, irap_codes: T.Sequence[int],
                            class_names: T.Sequence[str]) -> tuple[str, str]:
-    """Formats a column of the confusion matrix, K for invalid predictions, for
+    """Format a column of the confusion matrix, K for invalid predictions, for
     `make_segment_list_html`: as (the iRAP code or 'inv.', the class with its code or
     'invalid')."""
     if column == len(irap_codes):
@@ -486,7 +486,7 @@ def format_predicted_class(column: int, irap_codes: T.Sequence[int],
 def make_segment_list_html(segment_indices: T.Sequence[int], segment_ids: T.Sequence[str],
                            selected_index: int | None,
                            predicted_classes: T.Sequence[tuple[str, str]] | None = None) -> str:
-    """Makes a button with the id of each of the given segments of the set.
+    """Make a button with the id of each of the given segments of the set.
 
     Args:
         segment_indices: Into the segments of the set, in the `data-segment` attribute.
@@ -510,7 +510,7 @@ def make_segment_list_html(segment_indices: T.Sequence[int], segment_ids: T.Sequ
 
 def make_probability_table_html(detail: SegmentDetail, review: LabelReview | None, *,
                                 has_correction_column: bool) -> str:
-    """Makes a table of the classes of the attribute of a segment, with its label marked, and
+    """Make a table of the classes of the attribute of a segment, with its label marked, and
     the distribution that each model predicts.
 
     Args:
@@ -550,7 +550,7 @@ def make_probability_table_html(detail: SegmentDetail, review: LabelReview | Non
 
 def make_context_images_html(detail: SegmentDetail,
                              get_image_url: T.Callable[[str], str]) -> str:
-    """Makes the context images of a segment, one below the other, from the largest offset, e.g.
+    """Make the context images of a segment, one below the other, from the largest offset, e.g.
     the segment itself (0) above the previous ones (-1, -4).
 
     Args:
@@ -567,7 +567,7 @@ def make_context_images_html(detail: SegmentDetail,
 
 
 def make_segment_info_html(detail: SegmentDetail, review: LabelReview | None) -> str:
-    """Makes the correction of the label of a segment, if it has one, and the road position and
+    """Make the correction of the label of a segment, if it has one, and the road position and
     location of the segment. The table of the classes (`make_probability_table_html`) shows the
     label, so the text only says when there is none.
 

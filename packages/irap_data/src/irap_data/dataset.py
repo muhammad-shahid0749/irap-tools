@@ -161,7 +161,7 @@ class Dataset(abc.Sequence):
         return self.data[idx]
 
     def info_cache_hdd(self, name_to_func, directory, recompute=False, **kwargs):
-        """Computes, adds, and caches dataset.info attributes on HDD.
+        """Compute, add, and cache dataset.info attributes on HDD.
 
         Args:
             name_to_func: A mapping from names to functions computing attributes
@@ -172,19 +172,19 @@ class Dataset(abc.Sequence):
         return HDDInfoCacheDataset(self, name_to_func, directory, recompute=recompute, **kwargs)
 
     def find(self, predicate, progress_bar=None):
-        """Returns the indices of elements matching the predicate."""
+        """Return the indices of elements matching the predicate."""
         if progress_bar:
             self = (tqdm if progress_bar is True else progress_bar)(self)
         return ((i, r) for i, r in enumerate(self) if predicate(r))
 
     def find_indices(self, predicate, progress_bar=None):
-        """Returns the indices of elements matching the predicate."""
+        """Return the indices of elements matching the predicate."""
         if not callable(predicate) and isinstance(predicate, T.Sequence):
             return self._multi_matching_indices(predicate, progress_bar=progress_bar)
         return (i for i, r in self.find(predicate, progress_bar=progress_bar))
 
     def filter(self, predicate, *, func_name=None, progress_bar=None, **kwargs):
-        """Creates a dataset containing only the elements for which `func`
+        """Create a dataset containing only the elements for which `func`
         evaluates to True.
         """
         indices = np.array(list(self.find_indices(predicate, progress_bar=progress_bar)))
@@ -193,7 +193,7 @@ class Dataset(abc.Sequence):
 
     def filter_split(self, predicates, *, func_names=None, **kwargs):
         """
-        Splits the dataset indices into disjoint subsets matching predicates.
+        Split the dataset indices into disjoint subsets matching predicates.
         """
         indiceses = self._multi_matching_indices(predicates)
         func_names = func_names or [f'{_subset_hash(indices):x}' for indices in indiceses]
@@ -204,31 +204,31 @@ class Dataset(abc.Sequence):
             for indices, func_name in zip(indiceses, func_names)]
 
     def filter_fields(self, fields, **kwargs):
-        """Creates a dataset with fields filtered to the given list.
+        """Create a dataset with fields filtered to the given list.
         """
         return self.map(lambda r: r[fields], func_name=f'filter_fields' + ','.join(fields),
                         **kwargs)
 
     def map(self, func, *, func_name=None, unpack=False, **kwargs):
-        """Creates a dataset with elements transformed with `func`."""
+        """Create a dataset with elements transformed with `func`."""
         return MapDataset(self, func, func_name=func_name, unpack=unpack, **kwargs)
 
     def map_unpack(self, func, *, func_name=None, **kwargs):
-        """Creates a dataset with elements transformed with `func`.
+        """Create a dataset with elements transformed with `func`.
 
         Elements are unpacked into function arguments using "*".
         """
         return MapDataset(self, func, func_name=func_name, unpack=True, **kwargs)
 
     def map_fields(self, field_to_func, *, func_name=None, **kwargs):
-        """Creates a dataset with each element transformed with its function."""
+        """Create a dataset with each element transformed with its function."""
         return self.map(FieldsMap(field_to_func), func_name=func_name, **kwargs)
 
     def enumerate(self):
         return EnumerateDataset(self)
 
     def permute(self, seed=53, **kwargs):
-        """Creates a permutation of the dataset."""
+        """Create a permutation of the dataset."""
         indices = np.random.RandomState(seed=seed).permutation(len(self))
         return self._getitem(indices, subset=F"permute({seed})", **kwargs)
 
@@ -251,7 +251,7 @@ class Dataset(abc.Sequence):
         return ZipDataset([self] + list(other), **kwargs)
 
     def _multi_matching_indices(self, predicates, progress_bar=None):
-        """Splits the dataset indices into disjoint subsets matching predicates.
+        """Split the dataset indices into disjoint subsets matching predicates.
         """
         progress_bar = progress_bar or (lambda x: x)
         indiceses = [[] for _ in range(len(predicates) + 1)]
@@ -325,7 +325,9 @@ class ZipDataset(Dataset):
 
 
 def objects_equal(a, b):
-    """pickle.dumps does not always give the same results and it seems to be more likely to give the
+    """Return whether `a` and `b` are equal, comparing containers element by element.
+
+    pickle.dumps does not always give the same results and it seems to be more likely to give the
     same result if elements are compared instead of whole objects at once."""
     import PIL.Image as pimg
     if type(a) is not type(b) and not (isinstance(a, pimg.Image) and isinstance(b, pimg.Image)):

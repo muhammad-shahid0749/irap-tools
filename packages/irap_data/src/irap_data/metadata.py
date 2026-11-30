@@ -124,7 +124,8 @@ _RELEASE_SUBDIRS: dict[str, tuple[str, str]] = {
 
 
 def get_default_irap_paths(dataset_name: str) -> tuple[Path, Path]:
-    """The (dataset directory, metadata directory) of a release under `resolve_datasets_root()`.
+    """Return the (dataset directory, metadata directory) of a release under
+    `resolve_datasets_root()`.
 
     Raises:
         ValueError: If `dataset_name` is not a key of `DATASET_PRESETS`.
@@ -140,7 +141,7 @@ def resolve_irap_paths(
     dataset_dir: str | Path | None = None,
     metadata_dir: str | Path | None = None,
 ) -> tuple[Path, Path]:
-    """Resolves iRAP-BH dataset and metadata directories.
+    """Resolve iRAP-BH dataset and metadata directories.
 
     A directory that is not given is resolved with `get_default_irap_paths`.
 
@@ -160,14 +161,14 @@ def _load_json(path: Path) -> T.Any:
 
 
 def _load_optional_json(path: Path) -> T.Any:
-    """Loads a JSON file, or returns an empty dict if it does not exist."""
+    """Load a JSON file, or return an empty dict if it does not exist."""
     return _load_json(path) if path.exists() else {}
 
 
 # Class vocabulary #################################################################################
 
 def to_irap_code(value: T.Any) -> int | None:
-    """Parses an iRAP code, which the metadata stores as an int (Vietnam) or a string (BH).
+    """Parse an iRAP code, which the metadata stores as an int (Vietnam) or a string (BH).
 
     Returns:
         The code, or None for a missing code: None, `'None'` or a negative number (the Vietnam
@@ -190,7 +191,7 @@ def to_irap_code(value: T.Any) -> int | None:
 
 
 def validate_irap_codes(attribute: str, codes: T.Sequence[int]) -> None:
-    """Checks the iRAP codes of the classes of an attribute.
+    """Check the iRAP codes of the classes of an attribute.
 
     Raises:
         ValueError: If there are no codes, a code is not an int, or two codes are equal.
@@ -204,7 +205,7 @@ def validate_irap_codes(attribute: str, codes: T.Sequence[int]) -> None:
 
 
 def _get_ordered_attributes(attr_meta: T.Mapping[str, T.Any]) -> list[str]:
-    """The attributes of `attribute_metadata.json` content, in canonical order."""
+    """Return the attributes of `attribute_metadata.json` content, in canonical order."""
     attr_to_idx = attr_meta["attribute_to_idx"]
     return sorted(attr_to_idx, key=attr_to_idx.__getitem__)
 
@@ -246,7 +247,7 @@ class ClassVocabulary:
 
     @classmethod
     def from_attribute_metadata(cls, attr_meta: T.Mapping[str, T.Any]) -> "ClassVocabulary":
-        """Builds the vocabulary from the content of `attribute_metadata.json`."""
+        """Build the vocabulary from the content of `attribute_metadata.json`."""
         value_to_number = attr_meta["attribute_value_to_irap_number"]
 
         def parse_code(attr, value, raw_code):
@@ -289,7 +290,7 @@ class ClassVocabulary:
         return {code: i for i, code in enumerate(self.get_irap_codes(attribute))}
 
     def restrict_to_attributes(self, attributes: T.Iterable[str]) -> "ClassVocabulary":
-        """The vocabulary of `attributes`, in the given order.
+        """Return the vocabulary of `attributes`, in the given order.
 
         Raises:
             KeyError: If an attribute is not in this vocabulary.
@@ -304,7 +305,7 @@ class ClassVocabulary:
 def load_attribute_metadata(
     metadata_dir: str | Path,
 ) -> tuple[list[str], dict[str, dict[str, T.Any]]]:
-    """Loads iRAP attribute metadata and returns attributes in canonical order.
+    """Load iRAP attribute metadata and return attributes in canonical order.
 
     Args:
         metadata_dir: Metadata directory.
@@ -324,7 +325,7 @@ def load_class_vocabulary(metadata_dir: str | Path) -> ClassVocabulary:
 
 
 def get_class_counts(metadata_dir: str | Path) -> tuple[int, ...]:
-    """Returns a tuple containing the number of classes for each attribute in canonical order."""
+    """Return a tuple containing the number of classes for each attribute in canonical order."""
     return load_class_vocabulary(metadata_dir).class_counts
 
 
@@ -453,7 +454,7 @@ class SegmentLocation:
 
 
 def get_segment_location(road_data: T.Mapping[str, T.Any]) -> SegmentLocation:
-    """Reads the location from one entry of `segment_id_to_road_data.json`.
+    """Read the location from one entry of `segment_id_to_road_data.json`.
 
     Two layouts exist: the Vietnam one with top-level `section`, `distance_km`, `length_km`,
     `lat` and `lon`, and the BH one with the coding-table fields `Section`, `Distance` and
@@ -481,7 +482,7 @@ def get_segment_location(road_data: T.Mapping[str, T.Any]) -> SegmentLocation:
 # Labels ###########################################################################################
 
 def compute_label_matrix(segment_id_to_labels, segment_ids, num_attributes) -> np.ndarray:
-    """Stacks per-segment attribute labels into an array.
+    """Stack per-segment attribute labels into an array.
 
     Args:
         segment_id_to_labels: Mapping from segment ID to per-attribute class indices.
@@ -497,7 +498,7 @@ def compute_label_matrix(segment_id_to_labels, segment_ids, num_attributes) -> n
 
 
 def compute_num_segments_per_class(class_indices: np.ndarray, num_classes: int) -> np.ndarray:
-    """Counts the segments of each class of one attribute.
+    """Count the segments of each class of one attribute.
 
     The ignore label is excluded rather than counted: as a negative index it would
     silently credit every unannotated segment to the last class.
@@ -524,7 +525,7 @@ def compute_class_occurrence_counts(
     info,
     segment_ids: T.Sequence[str] | None = None,
 ) -> dict[str, np.ndarray]:
-    """Counts, per attribute, how many of a split's examples are labelled with each class.
+    """Count, per attribute, how many of a split's examples are labelled with each class.
 
     Args:
         info: Dataset info carrying `segment_ids`, `segment_id_to_labels`, `class_counts`
@@ -555,7 +556,7 @@ def compute_segment_labels(
     segment_ids: T.Iterable[str],
     allow_missing_attributes: bool,
 ) -> dict[str, list[int]]:
-    """Maps the iRAP codes of each segment to class indices in `vocabulary` order.
+    """Map the iRAP codes of each segment to class indices in `vocabulary` order.
 
     A code is missing if the segment has no road data, the attribute has no code, or the code
     is not a class of the attribute (see `to_irap_code`).
@@ -587,7 +588,7 @@ def compute_num_labeled_per_attribute(
     segment_id_to_labels: T.Mapping[str, T.Sequence[int]],
     segment_ids: T.Sequence[str],
 ) -> dict[str, int]:
-    """The number of labels other than `IGNORE_LABEL_INDEX` per attribute over `segment_ids`.
+    """Count the labels other than `IGNORE_LABEL_INDEX` per attribute over `segment_ids`.
 
     Args:
         attribute_names: All attribute names, in the order of the labels.
@@ -602,7 +603,7 @@ def compute_num_labeled_per_attribute(
 def index_road_sequences(
     road_id_to_segment_id_sequence: T.Mapping[str, T.Sequence[str]],
 ) -> dict[str, tuple[str, int]]:
-    """Segment ID -> (road ID, position in the road sequence).
+    """Map each segment ID to (road ID, position in the road sequence).
 
     A segment can be in several road sequences, e.g. an unlabeled iRAP-Vietnam segment between
     the labeled segments of two roads that cover the same stretch. It is a context frame in
@@ -623,7 +624,7 @@ def _get_segment_ids_around(
     segment_id: str,
     offsets: T.Iterable[int],
 ) -> tuple[str | None, ...]:
-    """The IDs of the segments at `offsets` from `segment_id` in its road sequence (see
+    """Return the IDs of the segments at `offsets` from `segment_id` in its road sequence (see
     `index_road_sequences`), None at positions outside the sequence."""
     road_id, position = sequence_index[segment_id]
     sequence = road_id_to_segment_id_sequence[road_id]
@@ -639,7 +640,8 @@ def compute_segment_context_ids(
     *,
     sequence_index: T.Mapping[str, tuple[str, int]] | None = None,
 ) -> dict[str, tuple[str | None, ...]]:
-    """The context segment IDs of each segment whose required context positions are not missing.
+    """Return the context segment IDs of each segment whose required context positions are not
+    missing.
 
     Context frames are drawn from the segment's own road sequence, so a window does not cross
     road boundaries. A context position is missing if it lies outside the sequence or its segment
@@ -682,7 +684,7 @@ def load_ncontext_segment_ids(
     max_N: int = 10,
     splits: T.Sequence[str] = ("train", "val", "test"),
 ) -> set[str]:
-    """Loads segment IDs from precomputed split results with per-split N-context filtering.
+    """Load segment IDs from precomputed split results with per-split N-context filtering.
 
     For each split in `splits`, loads segment IDs from `<seg_to_res_path>/<split>.pickle`
     and filters them so each kept segment has `max_N` preceding and `max_N` following
@@ -711,7 +713,7 @@ def load_ncontext_segment_ids(
         road_id_to_segment_id_sequence = _load_json(road_seq_path)
 
     def ncontext_filter_for_split(split_segment_ids: set[str]) -> set[str]:
-        """Applies N-context filtering for a single split (matches NContextDataset.build_contexts)."""
+        """Apply N-context filtering for a single split (matches NContextDataset.build_contexts)."""
         filtered = set()
         for segment_sequence in road_id_to_segment_id_sequence.values():
             n_segments = len(segment_sequence)
@@ -771,13 +773,13 @@ _UNLABELED_SPLIT_PREFIX = "unlabeled_"
 
 
 def is_unlabeled_split(split: str) -> bool:
-    """Whether a split holds unlabeled segments (`unlabeled_train`, ...). They have no road data
-    and are not in the N-context subsets."""
+    """Return whether a split holds unlabeled segments (`unlabeled_train`, ...). They have no road
+    data and are not in the N-context subsets."""
     return split.startswith(_UNLABELED_SPLIT_PREFIX)
 
 
 def get_split_group(split: str) -> tuple[str, str]:
-    """The labeled split and the unlabeled split of the group of `split`, e.g.
+    """Return the labeled split and the unlabeled split of the group of `split`, e.g.
     ('val', 'unlabeled_val') for 'val' and for 'unlabeled_val'.
 
     The segments of an unlabeled split are from the same sequences or areas as those of its
@@ -817,7 +819,8 @@ def compute_split_labels(
     *,
     allow_missing_attributes: bool,
 ) -> dict[str, list[int]]:
-    """The labels of the segments of `split` that have an image (see `compute_segment_labels`).
+    """Return the labels of the segments of `split` that have an image (see
+    `compute_segment_labels`).
 
     The segments with an image are `IRAPMetadata.segment_ids_with_image`. Splits whose name
     starts with `unlabeled` have no road data, so their segments are kept with all labels
@@ -846,7 +849,7 @@ def select_split_segments(
     allow_missing_attributes: bool,
     ncontext_segment_id_subset: T.Container[str] | None = None,
 ) -> SplitSelection:
-    """Selects the segments of `split` that have an image, labels and a complete context window.
+    """Select the segments of `split` that have an image, labels and a complete context window.
 
     The filters apply in this order: an image exists and the labels are complete (see
     `compute_split_labels`), the positions in the `required_range` of `context_window` have
@@ -894,7 +897,7 @@ def select_preset_split_segments(
     split: str,
     context_window: ContextWindow,
 ) -> SplitSelection:
-    """Selects the segments of `split` with complete context windows, with the loading defaults
+    """Select the segments of `split` with complete context windows, with the loading defaults
     of a release.
 
     Args:
@@ -911,7 +914,7 @@ def select_reference_split_segments(
     dataset_name: str,
     split: str,
 ) -> SplitSelection:
-    """Selects the segments of `split` with a complete reference context window of a release
+    """Select the segments of `split` with a complete reference context window of a release
     (`DatasetPreset.reference_context_window`).
 
     Args:

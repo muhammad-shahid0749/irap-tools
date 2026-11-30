@@ -36,7 +36,7 @@ _COMBINATION_TEXTS: dict[ie.MemberCombination, str] = {
 
 def _parse_members(models: T.Sequence[Model],
                    weight_texts: T.Mapping[int, str]) -> list[EnsembleMember]:
-    """Parses the weights of the members. A blank or missing weight is 1.
+    """Parse the weights of the members. A blank or missing weight is 1.
 
     Args:
         weight_texts: By model id.
@@ -100,7 +100,7 @@ class EnsembleForm:
                  worker: ScoringWorker, get_actor: T.Callable[[], str], *,
                  on_selection_changed: T.Callable[[], None],
                  on_created: T.Callable[[], T.Awaitable[None]]):
-        """Creates the panel in the current container. It has no models until `set_models`.
+        """Create the panel in the current container. It has no models until `set_models`.
 
         Args:
             get_actor: Returns the name of the signed-in account that can write, or raises
@@ -130,7 +130,7 @@ class EnsembleForm:
         return frozenset(self._selected_model_ids)
 
     def set_models(self, summaries: T.Sequence[ModelSummary]) -> None:
-        """Sets the models that can be members, e.g. after the table is loaded again.
+        """Set the models that can be members, e.g. after the table is loaded again.
 
         Args:
             summaries: In the order of the list of members, e.g. of the table.
@@ -140,7 +140,7 @@ class EnsembleForm:
         self._update_plan()
 
     def set_selected(self, model_ids: T.Iterable[int], is_selected: bool) -> None:
-        """Selects or unselects models, without `on_selection_changed`."""
+        """Select or unselect models, without `on_selection_changed`."""
         if is_selected:
             self._selected_model_ids.update(model_ids)
         else:
@@ -153,7 +153,7 @@ class EnsembleForm:
 
     def _plan(self, members: T.Sequence[ModelSummary],
               submissions: T.Iterable[Submission]) -> EnsemblePlan:
-        """Plans the ensemble of the members (`_list_members`) on the dataset of the first.
+        """Plan the ensemble of the members (`_list_members`) on the dataset of the first.
 
         Args:
             submissions: Those of the members, or more.
@@ -199,7 +199,7 @@ class EnsembleForm:
 
     @ui.refreshable_method
     def _show_members(self) -> None:
-        """Shows a row of each member: a checkbox that unselects it, its weight and its splits."""
+        """Show a row of each member: a checkbox that unselects it, its weight and its splits."""
         with ui.element("div").classes("ensemble-members"):
             for summary in self._list_members():
                 model = summary.model
@@ -316,8 +316,8 @@ async def _create(archive: ModelArchive, context: DatasetContext, plan: Ensemble
                   attribute_combination: ie.MemberCombination, description: str | None,
                   missing_segment_policy: ie.MissingSegmentPolicy,
                   actor: str) -> list[Submission]:
-    """Makes the ensemble files (`ensembles.prepare_ensemble`), asks the user to confirm the
-    changes, if any, and stores them.
+    """Make the ensemble files (`ensembles.prepare_ensemble`), ask the user to confirm the
+    changes, if any, and store them.
 
     Args:
         method_name, method_display_name, segment_combination, attribute_combination,

@@ -60,12 +60,12 @@ from ..reports import coding_tables, evaluation_report
 # Helpers ##########################################################################################
 
 def _parse_offsets(text: str) -> tuple[int, ...]:
-    """Parses '0,-1,-4', or '' for no offsets."""
+    """Parse '0,-1,-4', or '' for no offsets."""
     return tuple(int(o) for o in text.split(",")) if text else ()
 
 
 def _parse_method_offsets(items: T.Sequence[str]) -> dict[str, tuple[int, ...]]:
-    """Parses `NAME=0,-1,-4` items, `NAME=` for no offsets."""
+    """Parse `NAME=0,-1,-4` items, `NAME=` for no offsets."""
     def parse(item: str) -> tuple[str, tuple[int, ...]]:
         name, separator, offsets = item.rpartition("=")
         if not separator or not name:
@@ -76,7 +76,7 @@ def _parse_method_offsets(items: T.Sequence[str]) -> dict[str, tuple[int, ...]]:
 
 
 def _read_prediction_files(paths: T.Sequence[Path]) -> list[Predictions]:
-    """Reads prediction files of models that `check_prediction_file_models` accepts."""
+    """Read prediction files of models that `check_prediction_file_models` accepts."""
     predictions_seq = [read_predictions(p) for p in paths]
     check_prediction_file_models([p.header for p in predictions_seq])
     return predictions_seq
@@ -84,7 +84,7 @@ def _read_prediction_files(paths: T.Sequence[Path]) -> list[Predictions]:
 
 def _get_file_metric_names(metric_names: T.Sequence[str] | None, path: Path,
                            predictions: Predictions) -> tuple[str, ...]:
-    """Returns the metrics to compute for a file: `metric_names` (`--metric-names`) with the
+    """Return the metrics to compute for a file: `metric_names` (`--metric-names`) with the
     per-attribute values of their aggregates, which the reports and the aggregates over attribute
     subsets need, or `get_default_metric_names` of its output kind if None.
 
@@ -104,7 +104,7 @@ def _get_file_metric_names(metric_names: T.Sequence[str] | None, path: Path,
 
 def _check_table_metrics(table_metrics: T.Sequence[str],
                          file_metric_names: T.Iterable[T.Sequence[str]]) -> None:
-    """Checks that the metrics of the per-attribute tables (`--table-metrics`) are computed per
+    """Check that the metrics of the per-attribute tables (`--table-metrics`) are computed per
     attribute for some file.
 
     Args:
@@ -123,7 +123,8 @@ def _check_table_metrics(table_metrics: T.Sequence[str],
 
 
 def _explain_split_use(model: ModelInfo, split: str) -> str | None:
-    """A note on the scores of `model` on `split` if it used the split, or may have used it."""
+    """Return a note on the scores of `model` on `split` if it used the split, or may have used
+    it."""
     return explain_split_use(model.get_split_use(split), split)
 
 
@@ -138,7 +139,7 @@ def _print_table(title: str, table: pd.DataFrame) -> None:
 
 def _print_partially_undefined_intervals(subject: str, intervals: MetricValues[BootstrapInterval],
                                          num_resamples: int) -> None:
-    """Prints the intervals that leave out some resamples, if there are any."""
+    """Print the intervals that leave out some resamples, if there are any."""
     if label_to_count := evaluation_report.get_partially_undefined_intervals(intervals):
         counts = ", ".join(f"{label} {n}" for label, n in label_to_count.items())
         print(f"{subject}: undefined resamples (NaN values, e.g. inf - inf), of {num_resamples},"
@@ -164,7 +165,7 @@ def _score(predictions: Predictions, evaluation_set: EvaluationSet, *, null_poli
            missing_attribute_policy: MissingAttributePolicy,
            missing_segment_policy: MissingSegmentPolicy, metric_names: T.Sequence[str],
            num_resamples: int, confidence: float, seed: int) -> EvaluationResult:
-    """Scores predictions, with bootstrap intervals of the model if `num_resamples` > 0."""
+    """Score predictions, with bootstrap intervals of the model if `num_resamples` > 0."""
     result = evaluate_predictions(
         predictions, evaluation_set, null_policy=null_policy,
         missing_attribute_policy=missing_attribute_policy,
@@ -192,8 +193,8 @@ def _select_model_evaluation_sets(
                                        EvaluationSet],
     missing_segment_policy: MissingSegmentPolicy,
 ) -> tuple[EvaluationSet, ...]:
-    """`select_evaluation_sets` for a model, with its notes printed, and a note if it used the
-    split (`_explain_split_use`).
+    """Select the evaluation sets of a model (`select_evaluation_sets`), with its notes printed,
+    and a note if it used the split (`_explain_split_use`).
 
     Raises:
         ValueError: If there are in-split offsets without context offsets.
@@ -223,8 +224,8 @@ def _select_model_evaluation_sets(
 def _compute_method_average_tables(
     results: T.Sequence[EvaluationResult], *, num_resamples: int, confidence: float, seed: int,
 ) -> dict[tuple[str, str, str], pd.DataFrame]:
-    """`evaluation_report.to_method_average_table` of each evaluation set with methods of
-    several models, with intervals if `num_resamples` > 0, whose undefined resamples are
+    """Compute `evaluation_report.to_method_average_table` of each evaluation set with methods
+    of several models, with intervals if `num_resamples` > 0, whose undefined resamples are
     printed."""
     def to_table(key: tuple[str, str, str],
                  method_to_models: T.Mapping[str, T.Sequence[EvaluationResult]]) -> pd.DataFrame:

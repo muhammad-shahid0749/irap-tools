@@ -35,7 +35,7 @@ ATTRIBUTE_TABLE_METRIC_NAMES = (*ie.IRAP_ATTRIBUTE_METRIC_NAMES, "A",
 
 
 def is_shown_by_default(metric_name: str) -> bool:
-    """Returns whether the pages show a metric of `RANKING_METRIC_NAMES` unless admins choose
+    """Return whether the pages show a metric of `RANKING_METRIC_NAMES` unless admins choose
     otherwise (`DEFAULT_HIDDEN_METRIC_NAMES`)."""
     return metric_name not in DEFAULT_HIDDEN_METRIC_NAMES
 
@@ -83,7 +83,7 @@ class ShownMetrics:
         return tuple(ie.parse_metric_name(n).name for n in self.aggregate_names)
 
     def get_aggregate_name(self, per_attribute_name: str) -> str:
-        """Returns the shown attribute aggregate of a shown per-attribute metric, e.g. amF1 for mF1
+        """Return the shown attribute aggregate of a shown per-attribute metric, e.g. amF1 for mF1
         and totnc_{R>0} for nc_{R>0}.
 
         Raises:
@@ -121,7 +121,7 @@ class CellHighlight:
 
 
 def is_not_significantly_worse(resampled_advantages: np.ndarray) -> bool:
-    """Tests whether a value is not significantly worse than another, by a one-sided paired
+    """Test whether a value is not significantly worse than another, by a one-sided paired
     bootstrap test at `NOT_WORSE_SIGNIFICANCE_LEVEL`: whether the upper bound of the percentile
     interval of the resampled advantages at confidence 1 - 2α reaches 0. If the interval is
     undefined, the value is not tested to be not worse.
@@ -138,7 +138,7 @@ def is_not_significantly_worse(resampled_advantages: np.ndarray) -> bool:
 def compute_highlights(values: T.Sequence[float | None],
                        resamples: T.Sequence[np.ndarray | None] | None,
                        is_lower_better: bool) -> list[CellHighlight | None]:
-    """Computes the highlights of values that are compared with each other, e.g. of the methods
+    """Compute the highlights of values that are compared with each other, e.g. of the methods
     in a method table column.
 
     Only finite values are compared. The others, or all values if fewer than 2 are finite, have
@@ -172,7 +172,7 @@ def compute_highlights(values: T.Sequence[float | None],
 
 
 def collect_scored_attributes(models: T.Iterable[ScoredModel]) -> tuple[str, ...]:
-    """Collects the attributes that the models are scored on, in first-seen order.
+    """Collect the attributes that the models are scored on, in first-seen order.
 
     The models of a view normally have the same attributes, since the attribute predictions of
     missing attributes are scored as invalid. Model-compatible sets can lack labels of some
@@ -182,7 +182,7 @@ def collect_scored_attributes(models: T.Iterable[ScoredModel]) -> tuple[str, ...
 
 
 def _get_value_sort_key(value: float | None, is_descending: bool) -> tuple[bool, float]:
-    """Returns a sort key that puts the missing values (None or NaN) last."""
+    """Return a sort key that puts the missing values (None or NaN) last."""
     if value is None or math.isnan(value):
         return True, 0.0
     return False, -value if is_descending else value
@@ -190,13 +190,13 @@ def _get_value_sort_key(value: float | None, is_descending: bool) -> tuple[bool,
 
 def _get_sort_key(metrics: ie.MetricValues[float] | None, metric: str,
                   name: str) -> tuple[bool, float, str]:
-    """Returns the sort key of `sort_method_scores` and `sort_scored_models`."""
+    """Return the sort key of `sort_method_scores` and `sort_scored_models`."""
     value = None if metrics is None else metrics.aggregates.get(metric)
     return (*_get_value_sort_key(value, is_descending=not ie.is_lower_better(metric)), name)
 
 
 def sort_method_scores(rows: T.Iterable[MethodScores], metric: str) -> list[MethodScores]:
-    """Sorts methods best first by the attribute aggregate `metric` (see
+    """Sort methods best first by the attribute aggregate `metric` (see
     `irap_evaluation.is_lower_better`). A count has no better direction there, so it is sorted
     highest first, and `compute_highlights` takes its highest value as the best. This suits the
     count of `RANKING_METRIC_NAMES`, totnc_{R>0}, the number of classes that are recalled.
@@ -209,7 +209,7 @@ def sort_method_scores(rows: T.Iterable[MethodScores], metric: str) -> list[Meth
 
 def select_model_metrics(model: ScoredModel,
                          attributes: T.Sequence[str]) -> ie.MetricValues[float] | None:
-    """Selects the metrics of a model over `attributes`
+    """Select the metrics of a model over `attributes`
     (`irap_evaluation.select_metric_attributes`), None if it is not scored on all of them, or
     `attributes` is empty."""
     if not attributes or any(a not in model.scores.attributes for a in attributes):
@@ -219,7 +219,7 @@ def select_model_metrics(model: ScoredModel,
 
 def sort_scored_models(models: T.Iterable[ScoredModel], metric: str,
                        attributes: T.Sequence[str]) -> list[ScoredModel]:
-    """Sorts models best first by the attribute aggregate `metric` over `attributes`
+    """Sort models best first by the attribute aggregate `metric` over `attributes`
     (`select_model_metrics`), as `sort_method_scores` sorts methods. Ties are ordered by shown
     model label."""
     return sorted(models, key=lambda m: _get_sort_key(select_model_metrics(m, attributes),
@@ -228,7 +228,7 @@ def sort_scored_models(models: T.Iterable[ScoredModel], metric: str,
 
 def sort_keys_by_value(keys: T.Iterable[K], key_to_value: T.Mapping[K, float | None],
                        is_descending: bool) -> list[K]:
-    """Sorts keys, e.g. attributes, by their values, e.g. of a method in a per-attribute metric.
+    """Sort keys, e.g. attributes, by their values, e.g. of a method in a per-attribute metric.
 
     Keys without a value (None, NaN, or not in `key_to_value`) are last. Ties keep their order.
     """
@@ -237,7 +237,7 @@ def sort_keys_by_value(keys: T.Iterable[K], key_to_value: T.Mapping[K, float | N
 
 def rank_methods(models: T.Iterable[ScoredModel], attributes: T.Sequence[str],
                  sort_metric: str) -> list[MethodScores]:
-    """Computes the scores of each method over `attributes` (`method_scores.compute_method_scores`),
+    """Compute the scores of each method over `attributes` (`method_scores.compute_method_scores`),
     sorted by `sort_metric` (`sort_method_scores`).
 
     Raises:
@@ -250,14 +250,14 @@ def rank_methods(models: T.Iterable[ScoredModel], attributes: T.Sequence[str],
 
 
 def get_method_split_use(row: MethodScores, split: str) -> ie.SplitUse:
-    """Returns what the models of a method used `split` for
+    """Return what the models of a method used `split` for
     (`irap_evaluation.ModelInfo.get_split_use`), which is the same for all of them
     (`irap_evaluation.check_method_models`)."""
     return row.scored_models[0].submission.model_info.get_split_use(split)
 
 
 def describe_split_use(split_use: ie.SplitUse, split: str) -> str:
-    """Returns a short mark of what a model used a split for, '' if the split is held out.
+    """Return a short mark of what a model used a split for, '' if the split is held out.
     `irap_evaluation.explain_split_use` gives the explanation."""
     return {"training": f"trained on {split}", "early_stopping": f"early stopping on {split}",
             "unknown": "training splits unknown", "held_out": ""}[split_use]
@@ -268,7 +268,7 @@ def select_shown_methods(rows: T.Iterable[MethodScores],
                          reference_method: str = "",
                          hidden_training_split: str | None = None
                          ) -> tuple[list[MethodScores], int]:
-    """Selects the rows of the methods in `matching_method_names`, e.g. those that a filter
+    """Select the rows of the methods in `matching_method_names`, e.g. those that a filter
     matches (`components.view_queries.select_matching_names`), and the row of
     `reference_method`, in their order.
 

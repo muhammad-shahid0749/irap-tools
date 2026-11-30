@@ -43,7 +43,7 @@ class CodingTableJob:
 
 
 def parse_coding_date(text: str) -> str:
-    """Parses the coding date of an export as `YYYY-MM-DD`, today (in UTC) for ''.
+    """Parse the coding date of an export as `YYYY-MM-DD`, today (in UTC) for ''.
 
     Raises:
         ValueError: If it is not a date in that format.
@@ -58,7 +58,7 @@ def parse_coding_date(text: str) -> str:
 
 def write_model_coding_table(prediction_paths: T.Sequence[Path], metadata: IRAPMetadata,
                              path: Path, *, coder_name: str, coding_date: str) -> Path:
-    """Writes the coding table of the predictions of one model to `path`, a `.xlsx` or `.csv`
+    """Write the coding table of the predictions of one model to `path`, a `.xlsx` or `.csv`
     file, with the segments of all of them in road order.
 
     A `.xlsx` file of probabilistic predictions gets the confidence table as its second sheet
@@ -101,7 +101,7 @@ def plan_model_coding_table(archive: ModelArchive,
                             dataset_contexts: T.Mapping[str, DatasetContext], model_id: int,
                             splits: T.Sequence[str], file_format: str, *, coder_name: str,
                             coding_date: str) -> CodingTableJob:
-    """Checks a coding table of the files of some splits of a model and collects what writing it
+    """Check a coding table of the files of some splits of a model and collect what writing it
     needs (`write_model_coding_table`).
 
     Args:

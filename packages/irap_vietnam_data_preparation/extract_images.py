@@ -77,7 +77,7 @@ def strip_split_wrapper(internal_path: str) -> str:
 
 
 def split_regular_and_patch_archives(archives: list[Path]) -> tuple[list[Path], list[Path]]:
-    """Returns the regular archives and the patch archives in `PATCH_ARCHIVE_ORDER`.
+    """Return the regular archives and the patch archives in `PATCH_ARCHIVE_ORDER`.
 
     Raises ValueError if an archive is neither a regular nor a patch archive, or if a
     patch archive is missing, as both would silently change which images are kept.
@@ -447,7 +447,7 @@ def plan_patch_merge(
         patch_files: T.Sequence[Path], out: Path,
         seg_id_to_images: T.Mapping[str, T.Collection[Path]],
 ) -> PatchMerge:
-    """Plans the merge of the extracted *patch_files*, in order, into the images directory *out*.
+    """Plan the merge of the extracted *patch_files*, in order, into the images directory *out*.
 
     A patch file becomes the image of its seg_id at ``out/<video_dir>/<file name>``,
     with a lowercase extension. Every other image of that seg_id is superseded:

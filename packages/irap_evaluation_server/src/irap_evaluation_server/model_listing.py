@@ -36,7 +36,7 @@ class ModelSummary:
         return list(self.split_to_submission.values())
 
     def list_splits(self, split_names: T.Iterable[str]) -> list[str]:
-        """Lists the splits of `split_names`, e.g. those of the dataset in order, that the model
+        """List the splits of `split_names`, e.g. those of the dataset in order, that the model
         has a submission of."""
         return [s for s in split_names if s in self.split_to_submission]
 
@@ -123,7 +123,7 @@ class MethodGroup:
 
 def group_submissions_by_split(summaries: T.Sequence[ModelSummary], split_names: T.Iterable[str]
                                ) -> dict[str, list[Submission]]:
-    """Groups the submissions of models by split, for the splits of `split_names`, e.g. those of
+    """Group the submissions of models by split, for the splits of `split_names`, e.g. those of
     the dataset in order, that some model has a submission of."""
     return {s: submissions for s in split_names
             if (submissions := [m.split_to_submission[s] for m in summaries
@@ -132,7 +132,7 @@ def group_submissions_by_split(summaries: T.Sequence[ModelSummary], split_names:
 
 def summarize_models_by_method(models: T.Iterable[Model],
                                submissions: T.Iterable[Submission]) -> list[MethodGroup]:
-    """Summarizes models and groups them by method, the latest updated method first, and methods
+    """Summarize models and group them by method, the latest updated method first, and methods
     updated at the same time by shown name.
 
     Args:

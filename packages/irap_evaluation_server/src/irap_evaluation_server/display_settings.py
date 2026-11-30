@@ -26,7 +26,7 @@ SCHEMA_VERSION = 2
 
 
 def _replace_hidden_metrics(connection: sqlite3.Connection) -> None:
-    """Migrates version 1 to 2: replaces the table of the hidden metrics, of which all others were
+    """Migrate version 1 to 2: replace the table of the hidden metrics, of which all others were
     shown, by the choices of admins, in which the hidden metrics are hidden."""
     connection.execute("CREATE TABLE metric_choices (metric_name TEXT PRIMARY KEY,"
                        " is_shown INTEGER NOT NULL CHECK (is_shown IN (0, 1)))")
@@ -73,18 +73,18 @@ class DisplaySettingsStore:
                           _MIGRATIONS)
 
     def get_metric_choices(self) -> dict[str, bool]:
-        """Returns metric -> whether admins chose to show it, for the metrics that they chose
+        """Return metric -> whether admins chose to show it, for the metrics that they chose
         to show or hide. Those that are not in `HIDEABLE_METRIC_NAMES`, e.g. stored before a
         library update, are ignored (`ShownMetrics.from_choices`)."""
         with connect(self.database_path) as connection:
             return _read_metric_choices(connection)
 
     def get_shown_metrics(self) -> ShownMetrics:
-        """Returns the metrics that the pages show."""
+        """Return the metrics that the pages show."""
         return ShownMetrics.from_choices(self.get_metric_choices())
 
     def set_metric_shown(self, metric_name: str, is_shown: bool, actor: str) -> dict[str, bool]:
-        """Shows or hides an attribute aggregate, also if this is its default. Changing one metric
+        """Show or hide an attribute aggregate, also if this is its default. Changing one metric
         at a time keeps the changes of other metrics, e.g. by another admin meanwhile.
 
         Args:
@@ -111,7 +111,7 @@ class DisplaySettingsStore:
         return choices
 
     def warn_about_unknown_metrics(self) -> None:
-        """Logs a warning about stored choices of metrics that are not in
+        """Log a warning about stored choices of metrics that are not in
         `HIDEABLE_METRIC_NAMES`, which have no effect, e.g. at the start of the server."""
         if unknown := sorted(set(self.get_metric_choices()) - set(HIDEABLE_METRIC_NAMES)):
             _logger.warning("The display settings %s have choices of the unknown metrics [%s],"

@@ -17,7 +17,7 @@ from .predictions import ModelInfo, PredictionHeader
 # Models ###########################################################################################
 
 def check_method_models(models: T.Iterable[ModelInfo]) -> None:
-    """Checks that the models of each method can be averaged: they are distinct (different seeds,
+    """Check that the models of each method can be averaged: they are distinct (different seeds,
     or a single model without a seed), and have the same training and early stopping splits,
     since a method is one training recipe.
 
@@ -44,7 +44,7 @@ def check_method_models(models: T.Iterable[ModelInfo]) -> None:
 
 
 def check_prediction_file_models(headers: T.Sequence[PredictionHeader]) -> None:
-    """Checks the models of prediction files, e.g. of several splits: the files of one model (a
+    """Check the models of prediction files, e.g. of several splits: the files of one model (a
     method and seed) have the same `ModelInfo`, and the models of each split and of each dataset
     can be averaged (`check_method_models`).
 
@@ -72,7 +72,7 @@ def check_prediction_file_models(headers: T.Sequence[PredictionHeader]) -> None:
 
 def group_models_by_method(
         results: T.Iterable[EvaluationResult]) -> dict[str, tuple[EvaluationResult, ...]]:
-    """Groups results by method name, in the order of `results`.
+    """Group results by method name, in the order of `results`.
 
     Raises:
         ValueError: See `check_method_models`.
@@ -88,7 +88,7 @@ def group_models_by_method(
 # Results ##########################################################################################
 
 def check_results_are_comparable(result_a: EvaluationResult, result_b: EvaluationResult) -> None:
-    """Checks that two results can be averaged or compared: they are scored on the same segments,
+    """Check that two results can be averaged or compared: they are scored on the same segments,
     road sequences and attributes, with the same null policy.
 
     Raises:
@@ -115,14 +115,15 @@ def check_results_are_comparable(result_a: EvaluationResult, result_b: Evaluatio
 
 
 def _values_have_same_metrics(values_a: MetricValues, values_b: MetricValues) -> bool:
-    """Whether the values are of the same metrics and, per metric, of the same attributes."""
+    """Return whether the values are of the same metrics and, per metric, of the same
+    attributes."""
     return values_a.names == values_b.names and all(
         values_a.per_attribute[n].keys() == values_b.per_attribute[n].keys()
         for n in values_a.per_attribute)
 
 
 def check_models_have_same_metrics(model_values: T.Sequence[MetricValues]) -> None:
-    """Checks that the values of the models of a method, e.g. their metrics or resampled values,
+    """Check that the values of the models of a method, e.g. their metrics or resampled values,
     are of the same metrics and attributes.
 
     Raises:
@@ -135,7 +136,7 @@ def check_models_have_same_metrics(model_values: T.Sequence[MetricValues]) -> No
 
 
 def check_method_results(models: T.Sequence[EvaluationResult]) -> None:
-    """Checks that `models` are results of the models of one method that can be averaged.
+    """Check that `models` are results of the models of one method that can be averaged.
 
     Raises:
         ValueError: If `models` is empty, the results are not of the models of one method that
@@ -157,15 +158,15 @@ def check_method_results(models: T.Sequence[EvaluationResult]) -> None:
 # Means over models ################################################################################
 
 def _compute_mean(*values: float) -> float:
-    """The mean, or the value itself if all values are equal, which keeps ints (e.g. `n`) and
-    avoids rounding."""
+    """Return the mean, or the value itself if all values are equal, which keeps ints (e.g. `n`)
+    and avoids rounding."""
     if all(v == values[0] for v in values):
         return values[0]
     return float(np.mean(values))
 
 
 def compute_mean_metrics(model_metrics: T.Sequence[MetricValues[float]]) -> MetricValues[float]:
-    """Computes the mean of each metric over models, e.g. of their metrics over a subset of the
+    """Compute the mean of each metric over models, e.g. of their metrics over a subset of the
     attributes (`metrics.select_metric_attributes`). `compute_method_metrics` also checks the
     models.
 
@@ -177,7 +178,7 @@ def compute_mean_metrics(model_metrics: T.Sequence[MetricValues[float]]) -> Metr
 
 
 def compute_method_metrics(models: T.Sequence[EvaluationResult]) -> MetricValues[float]:
-    """Computes the metrics of a method: the mean of each metric over its models.
+    """Compute the metrics of a method: the mean of each metric over its models.
 
     Args:
         models: The results of the models of the method.

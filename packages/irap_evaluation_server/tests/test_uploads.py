@@ -25,14 +25,14 @@ from irap_evaluation_server.uploads import (
 
 
 def make_model_files(dataset_contexts, splits=(SPLIT, OTHER_SPLIT), **kwargs):
-    """Makes the predictions of the model on each split, by archive member name."""
+    """Make the predictions of the model on each split, by archive member name."""
     predictions = make_model(dataset_contexts, **kwargs)
     return {f"model/m.{split}.predictions.parquet": with_split(predictions, split)
             for split in splits}
 
 
 def write_archive(path, member_name_to_contents, tmp_path, compression=zipfile.ZIP_STORED):
-    """Writes a .zip archive of predictions, or of texts for other files."""
+    """Write a .zip archive of predictions, or of texts for other files."""
     with zipfile.ZipFile(path, "w", compression=compression) as zip_file:
         zip_file.writestr("model/", "")  # A directory entry, which is skipped.
         for member_name, contents in member_name_to_contents.items():

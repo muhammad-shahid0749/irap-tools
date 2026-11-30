@@ -54,7 +54,7 @@ def test_coding_table_equals_irap_evaluation(archive, dataset_contexts, tmp_path
 
 @pytest.fixture
 def disjoint_split_contexts(metadata_dir):
-    """The dataset with the roads 0 and 1 in `SPLIT` and the others in `OTHER_SPLIT`."""
+    """Make the dataset with the roads 0 and 1 in `SPLIT` and the others in `OTHER_SPLIT`."""
     splits_path = metadata_dir / MetaFiles.SPLITS
     road_path = metadata_dir / MetaFiles.ROAD_ID_TO_SEGMENT_ID_SEQUENCE
     sequences = list(json.loads(road_path.read_text(encoding="utf-8")).values())
@@ -67,7 +67,7 @@ def disjoint_split_contexts(metadata_dir):
 
 @pytest.fixture
 def two_split_submissions(archive, disjoint_split_contexts):
-    """The submissions of one model of `SPLIT` and `OTHER_SPLIT`."""
+    """Add the submissions of one model of `SPLIT` and `OTHER_SPLIT`."""
     metadata = disjoint_split_contexts["vietnam"].metadata
     return tuple(
         add_model(archive, disjoint_split_contexts, with_split(make_predictions(

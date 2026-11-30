@@ -18,8 +18,8 @@ SPLITS = (SPLIT, OTHER_SPLIT)
 
 @pytest.fixture
 def submissions(archive, two_split_contexts):
-    """Models a/seed1 and b/seed0 on both splits, c/seed0 only on `SPLIT`, and a deleted model
-    d/seed0, whose `Model` the tests use as a member."""
+    """Add models a/seed1 and b/seed0 on both splits, c/seed0 only on `SPLIT`, and a deleted
+    model d/seed0, whose `Model` the tests use as a member."""
     added = {}
     for name, seed, splits in [("a", 1, SPLITS), ("b", 0, SPLITS), ("c", 0, (SPLIT,)),
                                ("d", 0, SPLITS)]:

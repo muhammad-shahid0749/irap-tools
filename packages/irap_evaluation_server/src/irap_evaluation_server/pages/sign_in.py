@@ -58,14 +58,14 @@ def _make_registration_form_html(next_path: str) -> str:
 
 
 def _to_next_path(url: str) -> str:
-    """Returns the local path to return to after signing in or out (`routes.to_local_path`), by
+    """Return the local path to return to after signing in or out (`routes.to_local_path`), by
     default the Scores page."""
     return to_local_path(url, SCORES_PATH)
 
 
 def _create_form_panel(title: str, intro: str, account: Account | None, error: str | None,
                        form_html: str, other_link: tuple[str, str], next_path: str) -> None:
-    """Creates the panel of the Sign-in or Register page.
+    """Create the panel of the Sign-in or Register page.
 
     Args:
         account: The signed-in account, if any.

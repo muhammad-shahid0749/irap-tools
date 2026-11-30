@@ -545,7 +545,7 @@ END;
 
 
 def _remove_in_split_offsets(connection):
-    """Removes the column of the in-split offsets, which version 4 added
+    """Remove the column of the in-split offsets, which version 4 added
     (`archive._add_in_split_offsets`), so that the submissions table is that of version 3."""
     connection.execute("ALTER TABLE submissions DROP COLUMN in_split_offsets")
 

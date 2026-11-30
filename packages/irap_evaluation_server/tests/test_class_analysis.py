@@ -60,7 +60,7 @@ def test_class_discrimination_of_invalid_and_hard_predictions():
 
 
 def make_class_report(confusion_matrix, f1):
-    """Makes the class scores of an attribute with the classes 'c0', 'c1', … and the iRAP codes
+    """Make the class scores of an attribute with the classes 'c0', 'c1', … and the iRAP codes
     1, 2, …
 
     Args:

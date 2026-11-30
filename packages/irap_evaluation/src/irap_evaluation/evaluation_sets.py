@@ -119,7 +119,7 @@ class EvaluationSet:
 
 def get_evaluation_set(metadata: IRAPMetadata, dataset: str, split: str,
                        context_window: ContextWindow, name: str) -> EvaluationSet:
-    """Selects the segments of a split whose `context_window` is complete, with their labels.
+    """Select the segments of a split whose `context_window` is complete, with their labels.
 
     The segments are selected with `irap_data.select_preset_split_segments`. The window of a
     model gives its model-compatible set (`get_model_compatible_set`), the reference window of
@@ -155,7 +155,7 @@ def get_evaluation_set(metadata: IRAPMetadata, dataset: str, split: str,
 
 
 def get_reference_set(metadata: IRAPMetadata, dataset: str, split: str) -> EvaluationSet:
-    """The reference set of a split, named `REFERENCE_SET_NAME`, the same for every model.
+    """Return the reference set of a split, named `REFERENCE_SET_NAME`, the same for every model.
 
     It is the evaluation set of the reference window of the release
     (`irap_data.DatasetPreset.reference_context_window`).
@@ -166,8 +166,9 @@ def get_reference_set(metadata: IRAPMetadata, dataset: str, split: str) -> Evalu
 
 
 def get_full_set(metadata: IRAPMetadata, dataset: str, split: str) -> EvaluationSet:
-    """The full set of a split, named `FULL_SET_NAME`, the same for every model: every segment of
-    the split that has an image and labels, the evaluation set of the context offsets (0,).
+    """Return the full set of a split, named `FULL_SET_NAME`, the same for every model: every
+    segment of the split that has an image and labels, the evaluation set of the context offsets
+    (0,).
 
     It contains every other evaluation set of the split.
     """
@@ -177,9 +178,9 @@ def get_full_set(metadata: IRAPMetadata, dataset: str, split: str) -> Evaluation
 
 def get_shared_evaluation_sets(metadata: IRAPMetadata, dataset: str,
                                split: str) -> dict[str, EvaluationSet]:
-    """The evaluation sets of a split that are the same for every model, so that models can be
-    compared on them, by name (`SHARED_EVALUATION_SET_NAMES`): the reference set and the full
-    set."""
+    """Return the evaluation sets of a split that are the same for every model, so that models
+    can be compared on them, by name (`SHARED_EVALUATION_SET_NAMES`): the reference set and the
+    full set."""
     return {REFERENCE_SET_NAME: get_reference_set(metadata, dataset, split),
             FULL_SET_NAME: get_full_set(metadata, dataset, split)}
 
@@ -187,8 +188,8 @@ def get_shared_evaluation_sets(metadata: IRAPMetadata, dataset: str,
 def get_model_compatible_set(metadata: IRAPMetadata, dataset: str, split: str,
                              context_offsets: T.Sequence[int],
                              in_split_offsets: T.Sequence[int]) -> EvaluationSet:
-    """The model-compatible set of a split for a model's context offsets and in-split offsets
-    (see `PredictionHeader`), named `MODEL_COMPATIBLE_SET_NAME`.
+    """Return the model-compatible set of a split for a model's context offsets and in-split
+    offsets (see `PredictionHeader`), named `MODEL_COMPATIBLE_SET_NAME`.
 
     The window is `irap_data.ContextWindow.required` of the header fields, which requires the
     span of the context offsets and keeps the span of the in-split offsets in the split group.
@@ -207,7 +208,7 @@ def get_model_compatible_set(metadata: IRAPMetadata, dataset: str, split: str,
 
 def select_evaluation_subset(evaluation_set: EvaluationSet, is_selected: np.ndarray,
                              name: str) -> EvaluationSet:
-    """A subset of an evaluation set, e.g. the segments of one region.
+    """Select a subset of an evaluation set, e.g. the segments of one region.
 
     The segments keep their road sequences, so that the bootstrap resamples them as in the
     whole set.
@@ -257,7 +258,7 @@ def select_evaluation_sets(
     model_compatible_set: EvaluationSet | None,
     missing_segment_policy: MissingSegmentPolicy = "error",
 ) -> EvaluationSetSelection:
-    """Selects the evaluation sets to score a model on: its model-compatible set, if it is known
+    """Select the evaluation sets to score a model on: its model-compatible set, if it is known
     and has other segments than each shared set, and each shared set of which the model predicts
     every segment, or, with `missing_segment_policy='invalid'`, every segment outside the
     model-compatible set.

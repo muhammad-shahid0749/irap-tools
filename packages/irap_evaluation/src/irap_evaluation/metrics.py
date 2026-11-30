@@ -72,7 +72,7 @@ class MetricValues(T.Generic[V]):
         return (*self.aggregates, *self.per_attribute)
 
     def iterate_values(self) -> T.Iterator[V]:
-        """Iterates over the values of the attribute aggregates, then those of each per-attribute
+        """Iterate over the values of the attribute aggregates, then those of each per-attribute
         metric and attribute, in their order."""
         yield from self.aggregates.values()
         for attr_to_value in self.per_attribute.values():
@@ -80,7 +80,7 @@ class MetricValues(T.Generic[V]):
 
 
 def map_metric_values(f: T.Callable[..., U], *values: MetricValues) -> MetricValues[U]:
-    """Applies `f` to the corresponding values of each argument, for the names and attributes of
+    """Apply `f` to the corresponding values of each argument, for the names and attributes of
     the first one."""
     first = values[0]
     return MetricValues(
@@ -148,7 +148,7 @@ def _check_class_indices(indices: np.ndarray, name: str, num_classes: int) -> No
 
 
 def _assign_confidence_bins(confidences: np.ndarray) -> np.ndarray:
-    """Assigns each of (N,) confidences to one of `NUM_CONFIDENCE_BINS` bins in the order of the
+    """Assign each of (N,) confidences to one of `NUM_CONFIDENCE_BINS` bins in the order of the
     confidence, with about the same number of examples in each bin. Equal confidences are in one
     bin, so a bin can have more examples, and others none.
 
@@ -163,7 +163,7 @@ def _assign_confidence_bins(confidences: np.ndarray) -> np.ndarray:
 
 
 def _assign_calibration_bins(confidences: np.ndarray) -> np.ndarray:
-    """Assigns each of (N,) confidences in [0, 1] to its equal-width bin of
+    """Assign each of (N,) confidences in [0, 1] to its equal-width bin of
     `ClassificationStatistics.calibration_gap_sums`.
 
     Returns:
@@ -182,7 +182,7 @@ def compute_classification_statistics(
     group_indices: np.ndarray | None = None,
     num_groups: int | None = None,
 ) -> ClassificationStatistics:
-    """Computes the statistics of one attribute, optionally per group of examples.
+    """Compute the statistics of one attribute, optionally per group of examples.
 
     Args:
         targets: (N,) class indices, with `IGNORE_LABEL_INDEX` for examples to leave out.
@@ -262,7 +262,7 @@ def compute_classification_statistics(
 
 def sum_statistics(statistics: ClassificationStatistics,
                    group_weights: np.ndarray | None = None) -> ClassificationStatistics:
-    """Sums grouped statistics over their first batch dimension (the groups).
+    """Sum grouped statistics over their first batch dimension (the groups).
 
     Args:
         statistics: Statistics with a leading (G,) group dimension.
@@ -307,18 +307,19 @@ def _divide(numerator, denominator):
 
 
 def _compute_masked_mean(values: np.ndarray, mask: np.ndarray, axis: int = -1) -> np.ndarray:
-    """Mean over `axis` of the entries where `mask` is True, NaN if there are none."""
+    """Compute the mean over `axis` of the entries where `mask` is True, NaN if there are none."""
     return _divide(np.where(mask, values, 0).sum(axis), mask.sum(axis))
 
 
 def _compute_mean_over_defined(values: np.ndarray) -> np.ndarray:
-    """Mean over the last axis of the entries that are not NaN, NaN if there are none."""
+    """Compute the mean over the last axis of the entries that are not NaN, NaN if there are
+    none."""
     return _compute_masked_mean(values, ~np.isnan(values))
 
 
 def _aggregate_over_classes(values: np.ndarray, classes: np.ndarray,
                             aggregation: ClassAggregation) -> np.ndarray:
-    """Aggregates (..., K) per-class values over the classes where the (..., K) bool `classes` is
+    """Aggregate (..., K) per-class values over the classes where the (..., K) bool `classes` is
     True: (...,). Where there are none, the sum is 0 and the other aggregations are NaN."""
     if aggregation == "m":
         return _compute_masked_mean(values, classes)
@@ -332,10 +333,11 @@ def _aggregate_over_classes(values: np.ndarray, classes: np.ndarray,
 def _compute_attribute_aggregates(
         aggregate_names: T.Iterable[str],
         per_attribute: T.Mapping[str, T.Mapping[str, T.Any]]) -> dict[str, np.ndarray]:
-    """Attribute aggregates, e.g. 'amF1' and 'totnc_{R>0}', from `per_attribute`: metric name ->
-    attribute -> value, arrays of the same shape. An average is the mean over the attributes where
-    its metric is defined, including infinite values, in float64. A total is the sum over all
-    attributes, of the dtype of the values, e.g. int64 for counts, and NaN if a value is NaN."""
+    """Compute attribute aggregates, e.g. 'amF1' and 'totnc_{R>0}', from `per_attribute`: metric
+    name -> attribute -> value, arrays of the same shape. An average is the mean over the
+    attributes where its metric is defined, including infinite values, in float64. A total is the
+    sum over all attributes, of the dtype of the values, e.g. int64 for counts, and NaN if a value
+    is NaN."""
     def compute_aggregate(name: str) -> np.ndarray:
         parsed = parse_metric_name(name)
         values = per_attribute[parsed.name].values()
@@ -349,7 +351,7 @@ def _compute_attribute_aggregates(
 
 def _select_considered_classes(num_actual: np.ndarray, num_predicted: np.ndarray,
                                ignore_missing_classes: bool) -> np.ndarray:
-    """Selects the classes that aggregations over classes and class counts select from, before
+    """Select the classes that aggregations over classes and class counts select from, before
     their restrictions: (..., K) bool. With `ignore_missing_classes`, a class that is neither in
     the ground truth nor predicted is left out."""
     return (num_actual + num_predicted > 0) if ignore_missing_classes \
@@ -385,7 +387,7 @@ def _compute_confusion_matrix_metrics(confusion_matrix: np.ndarray) -> dict[str,
 
 
 def _compute_probabilistic_metrics(statistics: ClassificationStatistics) -> dict[str, np.ndarray]:
-    """Computes the per-class metrics, NaN for a class without examples, and the scalars of
+    """Compute the per-class metrics, NaN for a class without examples, and the scalars of
     predicted distributions."""
     support = statistics.support
     n = support.sum(-1)
@@ -404,7 +406,7 @@ _COMPARISONS: dict[ComparisonOperator, T.Callable[[np.ndarray, float], np.ndarra
 
 def _select_classes(parsed: ParsedMetricName, considered_classes: np.ndarray,
                     base_metrics: T.Mapping[str, np.ndarray]) -> np.ndarray:
-    """Selects the classes of an aggregation over classes or a class count
+    """Select the classes of an aggregation over classes or a class count
     (`metric_names.CLASS_SELECTION_METRICS`): (..., K) bool.
 
     Args:
@@ -442,7 +444,7 @@ class ReviewCurve:
 
 
 def _count_below_bin_boundaries(counts: np.ndarray) -> np.ndarray:
-    """Sums (..., H) counts per bin over the bins below each boundary: (..., H + 1)."""
+    """Sum (..., H) counts per bin over the bins below each boundary: (..., H + 1)."""
     num_below = np.zeros((*counts.shape[:-1], counts.shape[-1] + 1), dtype=counts.dtype)
     np.cumsum(counts, -1, out=num_below[..., 1:])
     return num_below
@@ -452,7 +454,7 @@ def compute_review_curve(
     statistics: ClassificationStatistics,
     ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES,
 ) -> ReviewCurve:
-    """Simulates a review that corrects the predictions in the order of their confidence, the
+    """Simulate a review that corrects the predictions in the order of their confidence, the
     least confident first: a reviewed example is predicted as its class.
 
     The examples of a confidence bin count as reviewed together, so the curve has a point per bin
@@ -498,7 +500,7 @@ def compute_review_curve(
 
 
 def compute_manual_review_proportion(curve: ReviewCurve, target_macro_f1: float) -> np.ndarray:
-    """Computes the manual review proportion: the smallest reviewed proportion at which the mF1 of
+    """Compute the manual review proportion: the smallest reviewed proportion at which the mF1 of
     a review curve reaches a target, linear between the points of the curve.
 
     Returns:
@@ -528,7 +530,7 @@ def compute_classification_metrics(
     metric_names: T.Sequence[str],
     ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES,
 ) -> dict[str, np.ndarray]:
-    """Computes per-attribute metrics (names without an `a` or `tot` prefix) from the statistics.
+    """Compute per-attribute metrics (names without an `a` or `tot` prefix) from the statistics.
 
     Args:
         statistics: Statistics with batch dimensions `...`.
@@ -578,7 +580,7 @@ def compute_multi_attribute_metrics(
     attribute_to_statistics: T.Mapping[str, ClassificationStatistics],
     metric_names: T.Sequence[str],
 ) -> MetricValues[np.ndarray]:
-    """Computes metrics of several attributes, including aggregates over attributes.
+    """Compute metrics of several attributes, including aggregates over attributes.
 
     Means over classes are those of the iRAP protocol (`IRAP_IGNORE_MISSING_CLASSES`).
 
@@ -620,7 +622,7 @@ def compute_grouped_metrics(
     metric_names: T.Sequence[str],
     group_weights: np.ndarray | None = None,
 ) -> MetricValues[np.ndarray]:
-    """Computes metrics from per-group statistics.
+    """Compute metrics from per-group statistics.
 
     Args:
         statistics: Attribute -> statistics with a leading (G,) group axis.
@@ -635,7 +637,7 @@ def compute_grouped_metrics(
 
 
 def select_metric_names(values: MetricValues[V], names: T.Container[str]) -> MetricValues[V]:
-    """Selects the values of the metrics in `names`."""
+    """Select the values of the metrics in `names`."""
     return MetricValues(
         aggregates={n: v for n, v in values.aggregates.items() if n in names},
         per_attribute={n: v for n, v in values.per_attribute.items() if n in names})
@@ -643,8 +645,8 @@ def select_metric_names(values: MetricValues[V], names: T.Container[str]) -> Met
 
 def select_metric_attributes(values: MetricValues[V],
                              attributes: T.Collection[str]) -> MetricValues[V]:
-    """The metric values of a subset of the attributes, with the attribute aggregates computed
-    again over the subset, as `compute_multi_attribute_metrics` computes them.
+    """Select the metric values of a subset of the attributes, with the attribute aggregates
+    computed again over the subset, as `compute_multi_attribute_metrics` computes them.
 
     The values are numbers, or arrays of the same shape, e.g. resampled values
     (`bootstrap.resample_model_metrics`), whose aggregates are computed elementwise. They must

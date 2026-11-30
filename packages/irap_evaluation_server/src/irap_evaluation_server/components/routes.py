@@ -56,14 +56,14 @@ ATTRIBUTE_SORT_PARAMETER = "attribute_sort"
 
 
 def make_query_path(path: str, query: T.Mapping[str, str | T.Sequence[str]]) -> str:
-    """Adds the query parameters that are not empty to `path`, a sequence as repeated
+    """Add the query parameters that are not empty to `path`, a sequence as repeated
     parameters."""
     query = {k: v for k, v in query.items() if v}
     return f"{path}?{urllib.parse.urlencode(query, doseq=True)}" if query else path
 
 
 def to_local_path(url: str, default: str) -> str:
-    """Returns `url` if it is a path on this server, e.g. a `next` parameter, otherwise
+    """Return `url` if it is a path on this server, e.g. a `next` parameter, otherwise
     `default`, so that a link cannot redirect to another site."""
     parts = urllib.parse.urlsplit(url)
     # Browsers read '/\' as '//', the start of another host, and remove tabs and line breaks.
@@ -73,24 +73,24 @@ def to_local_path(url: str, default: str) -> str:
 
 
 def get_sign_in_path(next_path: str) -> str:
-    """Makes the path of the Sign-in page, which returns to `next_path`."""
+    """Make the path of the Sign-in page, which returns to `next_path`."""
     return make_query_path(SIGN_IN_PATH, {"next": next_path})
 
 
 def get_register_path(next_path: str) -> str:
-    """Makes the path of the Register page, which returns to `next_path`."""
+    """Make the path of the Register page, which returns to `next_path`."""
     return make_query_path(REGISTER_PATH, {"next": next_path})
 
 
 def get_models_path(dataset: str = "", model_pattern: str = "") -> str:
-    """Makes the path of the Models page, with the shown dataset ('' for all) and the regular
+    """Make the path of the Models page, with the shown dataset ('' for all) and the regular
     expression of the shown model labels ('' for all)."""
     return make_query_path(MODELS_PATH, {"dataset": dataset, "models": model_pattern})
 
 
 def get_model_path(model_id: int, split: str = "", attributes: T.Sequence[str] = (),
                    attribute_sort: str = "") -> str:
-    """Makes the path of the Model page, with the split of its scores, an attribute subset
+    """Make the path of the Model page, with the split of its scores, an attribute subset
     (`AttributeSubset.to_query`) and the order of the attribute rows."""
     return make_query_path(MODEL_PATH.format(model_id=model_id),
                            {"split": split, ATTRIBUTE_PARAMETER: attributes,
@@ -99,7 +99,7 @@ def get_model_path(model_id: int, split: str = "", attributes: T.Sequence[str] =
 
 def get_method_path(dataset: str, method_name: str, split: str = "",
                     attributes: T.Sequence[str] = (), attribute_sort: str = "") -> str:
-    """Makes the path of the Method page, with the split of its scores, an attribute subset
+    """Make the path of the Method page, with the split of its scores, an attribute subset
     (`AttributeSubset.to_query`) and the order of the attribute rows."""
     return make_query_path(METHOD_PATH, {"dataset": dataset, "method": method_name,
                                          "split": split, ATTRIBUTE_PARAMETER: attributes,
@@ -107,12 +107,12 @@ def get_method_path(dataset: str, method_name: str, split: str = "",
 
 
 def get_methodology_path(section_id: str) -> str:
-    """Makes the path of a section of the Methodology page (`methodology.MethodologySection`)."""
+    """Make the path of a section of the Methodology page (`methodology.MethodologySection`)."""
     return f"{METHODOLOGY_PATH}#{section_id}"
 
 
 def get_library_path(file: LibraryFile) -> str:
-    """Makes the path of a file of a library (`vendor_libraries`) on the server."""
+    """Make the path of a file of a library (`vendor_libraries`) on the server."""
     return f"{VENDOR_PATH}/{file.path}"
 
 

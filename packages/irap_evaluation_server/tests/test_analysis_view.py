@@ -14,7 +14,7 @@ from irap_evaluation_server.method_scores import get_model_evaluation_set
 
 @pytest.fixture
 def models(archive, dataset_contexts, worker):
-    """Two models scored on the reference set."""
+    """Add two models and score them on the reference set."""
     added = [add_model(archive, dataset_contexts, make_model(dataset_contexts, name))
              for name in ("a", "b")]
     return score_and_get_models(worker, [s.id for s in added])

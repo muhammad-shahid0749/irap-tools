@@ -23,7 +23,7 @@ class RefreshTimer:
         self._timer = ui.timer(interval_s, self._check, active=False)
 
     def watch(self, pending_checks: T.Iterable[T.Callable[[], bool]]) -> None:
-        """Watches the work of the latest render, replacing the work watched before.
+        """Watch the work of the latest render, replacing the work watched before.
 
         Args:
             pending_checks: One per item of work that is pending, true while it is pending.
@@ -32,7 +32,7 @@ class RefreshTimer:
         self._timer.active = bool(self._pending_checks)
 
     def _check(self) -> T.Any:
-        """Returns the result of `on_progress`, if called, so that the timer awaits that of an
+        """Return the result of `on_progress`, if called, so that the timer awaits that of an
         async one."""
         if not all(check() for check in self._pending_checks):
             self._timer.active = False

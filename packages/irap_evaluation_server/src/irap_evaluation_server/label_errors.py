@@ -84,7 +84,7 @@ class LabelErrorRanking:
         return tuple(get_candidate(int(rank)) for rank in ranks)
 
     def find_ranks(self, labels: T.Iterable[tuple[int, str]]) -> np.ndarray:
-        """Finds the candidates among labels, e.g. among the reviewed ones.
+        """Find the candidates among labels, e.g. among the reviewed ones.
 
         Args:
             labels: (segment index, attribute) of labels of the set.
@@ -117,7 +117,7 @@ class LabelErrorRanking:
 def rank_label_errors(labeled_aligned_seq: T.Sequence[tuple[str, AlignedPredictions]],
                       attributes: T.Sequence[str], *,
                       require_all_models: bool) -> LabelErrorRanking:
-    """Ranks the labeled segments that any model disagrees with, or all models with
+    """Rank the labeled segments that any model disagrees with, or all models with
     `require_all_models`, by the mean probability of the label, lowest first. Ties are in the
     order of `attributes`, then of the segments of the set.
 
@@ -168,7 +168,7 @@ def rank_label_errors(labeled_aligned_seq: T.Sequence[tuple[str, AlignedPredicti
 
 
 def find_adjacent_rank(ranks: np.ndarray, rank: int | None, *, is_forward: bool) -> int | None:
-    """Finds the next or the previous of the listed ranks, e.g. of the candidates whose labels
+    """Find the next or the previous of the listed ranks, e.g. of the candidates whose labels
     are not reviewed.
 
     Args:
@@ -189,7 +189,7 @@ def find_adjacent_rank(ranks: np.ndarray, rank: int | None, *, is_forward: bool)
 
 
 def find_listed_position(ranks: np.ndarray, rank: int | None) -> int | None:
-    """Finds the position of `rank` in the (M,) ascending `ranks`, None if it is not listed or
+    """Find the position of `rank` in the (M,) ascending `ranks`, None if it is not listed or
     is None."""
     if rank is None:
         return None

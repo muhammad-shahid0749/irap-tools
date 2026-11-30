@@ -90,7 +90,7 @@ EARTH_RADIUS_KM = 6371.0
 
 
 def choose_image_of_seg_id(image_paths: T.Iterable[Path]) -> Path:
-    """Chooses the image of a seg_id that has several images (an unlabeled segment's)."""
+    """Choose the image of a seg_id that has several images (an unlabeled segment's)."""
     return min(image_paths)
 
 
@@ -99,8 +99,8 @@ def exclude_repeated_images(
     root: Path,
     seg_to_latlon: T.Mapping[str, tuple[float, float]],
 ) -> tuple[dict[str, list[Path]], dict[str, T.Any]]:
-    """Leaves out the seg_ids of the recordings and images that
-    `repeated_images.find_images_to_exclude` finds by equal images, and warns of them.
+    """Leave out the seg_ids of the recordings and images that
+    `repeated_images.find_images_to_exclude` finds by equal images, and warn of them.
 
     The build then treats their images as if the files were missing.
 
@@ -320,7 +320,7 @@ def split_into_runs(sorted_ids: list[int], max_step: int) -> list[list[int]]:
 
 
 def compute_distance_km(latlon_a: T.Any, latlon_b: T.Any) -> T.Any:
-    """Computes the great-circle distance of (latitude, longitude) points in degrees.
+    """Compute the great-circle distance of (latitude, longitude) points in degrees.
 
     Args:
         latlon_a: An array-like of shape ``(..., 2)``, e.g. one point or ``(N, 1, 2)``.
@@ -338,7 +338,7 @@ def compute_distance_km(latlon_a: T.Any, latlon_b: T.Any) -> T.Any:
 def split_run_at_position_jumps(
     run: list[int], seg_to_latlon: T.Mapping[str, tuple[float, float]],
 ) -> list[list[int]]:
-    """Splits a non-empty run of sorted seg_ids before each labeled segment that is too far
+    """Split a non-empty run of sorted seg_ids before each labeled segment that is too far
     from the labeled segment before it.
 
     Too far is more than ``MAX_POSITION_JUMP_WITHIN_RECORDING_KM`` beyond the distance
@@ -401,7 +401,7 @@ def get_recording_to_seg_ids(
     seg_id_to_image_path: T.Mapping[str, Path],
     seg_to_latlon: T.Mapping[str, tuple[float, float]],
 ) -> dict[str, list[str]]:
-    """Returns the seg_ids of each recording (`split_folders_into_recordings`), in seg_id order."""
+    """Return the seg_ids of each recording (`split_folders_into_recordings`), in seg_id order."""
     seg_to_recording = split_folders_into_recordings(
         {sid: path.parent.name for sid, path in seg_id_to_image_path.items()}, seg_to_latlon)
     recording_to_seg_ids: dict[str, list[str]] = defaultdict(list)

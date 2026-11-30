@@ -45,14 +45,15 @@ _CLASS_COLOR_PALETTE = (
 
 
 def get_index_color(idx: int) -> str:
-    """Hex color code for a class index, gray for 0 and negative indices."""
+    """Return the hex color code for a class index, gray for 0 and negative indices."""
     if idx <= 0:
         return _CLASS_COLOR_PALETTE[0]
     return _CLASS_COLOR_PALETTE[1 + (idx - 1) % (len(_CLASS_COLOR_PALETTE) - 1)]
 
 
 def format_class_value(values: T.Sequence[str], class_idx: int) -> str:
-    """'<value> (<class_idx>)', with '(unlabeled)' as the value for `IGNORE_LABEL_INDEX`.
+    """Format a class as '<value> (<class_idx>)', with '(unlabeled)' as the value for
+    `IGNORE_LABEL_INDEX`.
 
     Args:
         values: The values of the attribute, in class-index order.
@@ -68,7 +69,7 @@ def format_class_value(values: T.Sequence[str], class_idx: int) -> str:
 
 
 def tensor_image_to_uint8_np(tensor: torch.Tensor) -> np.ndarray:
-    """(C, H, W) or (S, C, H, W) float tensor in [0, 1] -> uint8 HWC / SHWC array.
+    """Convert a (C, H, W) or (S, C, H, W) float tensor in [0, 1] to a uint8 HWC / SHWC array.
 
     A missing frame (see `irap_data.missing_frames`) is drawn as a gray frame with a white cross.
     """
@@ -84,7 +85,7 @@ def tensor_image_to_uint8_np(tensor: torch.Tensor) -> np.ndarray:
 
 
 def _draw_missing_frame(image: np.ndarray) -> None:
-    """Draws the placeholder of a missing frame into an HWC uint8 image, in place."""
+    """Draw the placeholder of a missing frame into an HWC uint8 image, in place."""
     height, width = image.shape[:2]
     image[...] = 128
     thickness = max(1, width // 100)
@@ -93,7 +94,8 @@ def _draw_missing_frame(image: np.ndarray) -> None:
 
 
 def create_composite_view_strip(images: np.ndarray) -> np.ndarray | None:
-    """The first frame on top of a strip of the other frames, scaled to the width of the first.
+    """Compose the first frame on top of a strip of the other frames, scaled to the width of the
+    first.
 
     Args:
         images: (S, H, W, C) frames.

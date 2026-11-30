@@ -30,5 +30,5 @@ def full_set(metadata):
 
 @pytest.fixture
 def predictions(metadata):
-    """Predictions of model 'm' for every segment of the split."""
+    """Make predictions of model 'm' for every segment of the split."""
     return make_predictions(metadata.vocabulary, list(metadata.splits[SPLIT]), name="m", seed=0)

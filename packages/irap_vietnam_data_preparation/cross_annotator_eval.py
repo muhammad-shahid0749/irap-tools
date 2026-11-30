@@ -73,7 +73,7 @@ from parse_coding_tables import (
 
 
 def macro_prf(y_true: T.Sequence[int], y_pred: T.Sequence[int]) -> dict[str, float]:
-    """Macro precision/recall/F1 over the codes present in ``y_true``/``y_pred``.
+    """Compute macro precision/recall/F1 over the codes present in ``y_true``/``y_pred``.
 
     Averaging only over present classes matches sklearn's ``average='macro'`` on
     the present-label subset.
@@ -90,7 +90,7 @@ def macro_prf(y_true: T.Sequence[int], y_pred: T.Sequence[int]) -> dict[str, flo
 
 
 def agreement_kappa(a: T.Sequence[int], b: T.Sequence[int]) -> dict[str, T.Any]:
-    """Raw percent agreement and Cohen's kappa for paired annotations ``a``/``b``."""
+    """Compute raw percent agreement and Cohen's kappa for paired annotations ``a``/``b``."""
     n = len(a)
     if n == 0:
         return {"pct_agreement": None, "cohen_kappa": None, "n": 0}
@@ -107,7 +107,7 @@ def agreement_kappa(a: T.Sequence[int], b: T.Sequence[int]) -> dict[str, T.Any]:
 
 
 def group_by_segment(all_rows: T.Sequence[dict]) -> dict[str, dict[str, dict]]:
-    """Groups pre-dedup rows into ``{seg_id: {annotator: record}}``.
+    """Group pre-dedup rows into ``{seg_id: {annotator: record}}``.
 
     Every row is an annotation. The annotator of the first row of a seg_id in a
     file (by Excel row) is the file name, and that of its k-th row is
@@ -148,7 +148,7 @@ def compute_attribute_metrics(
     shared: T.Mapping[str, dict[str, dict]],
     attr: str,
 ) -> dict | None:
-    """Per-attribute pooled + per-ordered-pair metrics, or None if uncompared."""
+    """Compute the pooled + per-ordered-pair metrics of `attr`, or None if uncompared."""
     pooled_true: list[int] = []
     pooled_pred: list[int] = []
     unordered_a: list[int] = []
@@ -186,7 +186,7 @@ def find_conflicting_attributes(
     group: T.Sequence[dict],
     attribute_names: T.Sequence[str],
 ) -> dict[str, set[int]]:
-    """Finds the attributes whose genuine values disagree across a duplicate group.
+    """Find the attributes whose genuine values disagree across a duplicate group.
 
     Only genuinely-coded values (not ``None`` and not ``MISSING_ATTR_CODE``) are
     compared. An attribute conflicts when the rows carry two or more distinct
@@ -206,7 +206,7 @@ def collect_conflicts(
     *,
     max_per_attribute: int,
 ) -> tuple[dict[str, list[dict]], Counter]:
-    """Per-attribute listing of disagreeing segments with full provenance.
+    """List the disagreeing segments of each attribute with full provenance.
 
     Returns ``(conflicts_per_attr, counts)`` where each conflict entry is
     ``{seg_id, annotations: [{source_file, source_row, code}, ...]}`` (capped at
@@ -350,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _print_summary(report: dict) -> None:
-    """Compact stdout summary, attributes ordered by worst agreement first."""
+    """Print a compact summary to stdout, attributes ordered by worst agreement first."""
     summary = report["summary"]
     print(f"Annotators (files and copies within files): {len(summary['annotators'])}")
     print(f"Segments total: {summary['num_segments_total']}; shared by >= "

@@ -72,7 +72,7 @@ def compute_split_segment_maps(
     statistics: DatasetStatistics,
     selection: SelectionKind,
 ) -> tuple[SplitSegmentMap, ...]:
-    """Places the segments of each split of `statistics` on a map and marks those in `selection`.
+    """Place the segments of each split of `statistics` on a map and mark those in `selection`.
 
     The segments of an unlabeled split are selected as the loaders select them: all that have
     an image for the 'labeled' selection, and those with a complete context window for the
@@ -139,7 +139,7 @@ def _compose_notes(split_maps: T.Sequence[SplitSegmentMap]) -> list[str]:
 
 def to_segment_map_html(split_maps: T.Sequence[SplitSegmentMap], *, title: str,
                         description: str) -> str:
-    """An HTML page with an interactive map of the segments of `split_maps`.
+    """Render an HTML page with an interactive map of the segments of `split_maps`.
 
     A segment of a labeled split is a filled dot, one of an unlabeled split a ring, in the color
     of its split group. A segment that is not in the selection is faded. Each split is a layer

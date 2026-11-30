@@ -18,7 +18,7 @@ _CachedValue = T.TypeVar("_CachedValue")
 
 
 def format_offsets(offsets: T.Iterable[int]) -> str:
-    """Formats offsets in ascending order, with runs of at least 3 consecutive offsets as ranges,
+    """Format offsets in ascending order, with runs of at least 3 consecutive offsets as ranges,
     e.g. '-4, -1, 0' or '-14 to 10'."""
     # The offsets of a run have the same difference to their index.
     runs = [[o for _, o in run] for _, run in itertools.groupby(
@@ -29,7 +29,7 @@ def format_offsets(offsets: T.Iterable[int]) -> str:
 
 def format_context_window(context_offsets: T.Sequence[int] | None,
                           in_split_offsets: T.Sequence[int]) -> str:
-    """Formats the context offsets and in-split offsets of a model
+    """Format the context offsets and in-split offsets of a model
     (`irap_evaluation.PredictionHeader`), which select its model-compatible set (see
     `format_offsets`), e.g. '-4, -1, 0', '-14 to 10 (in the split: -10 to 10)', or 'unknown' for
     unknown context offsets."""
@@ -72,7 +72,7 @@ class DatasetContext:
 
     def _get_cached(self, cache: dict[T.Any, _CachedValue], key: T.Any, split: str,
                     compute: T.Callable[[], _CachedValue]) -> _CachedValue:
-        """Returns `cache[key]`, computed with `compute` on first use.
+        """Return `cache[key]`, computed with `compute` on first use.
 
         Raises:
             ValueError: If the dataset has no such split.
@@ -88,7 +88,7 @@ class DatasetContext:
             return cache[key]
 
     def get_shared_evaluation_sets(self, split: str) -> dict[str, ie.EvaluationSet]:
-        """Returns `irap_evaluation.get_shared_evaluation_sets` of a split, computed on first use.
+        """Return `irap_evaluation.get_shared_evaluation_sets` of a split, computed on first use.
 
         Raises:
             ValueError: If the dataset has no such split.
@@ -101,12 +101,12 @@ class DatasetContext:
         return self.get_shared_evaluation_sets(split)[ie.REFERENCE_SET_NAME]
 
     def count_shared_evaluation_set_segments(self, split: str) -> dict[str, int]:
-        """Returns the number of segments of each shared evaluation set of a split, by name."""
+        """Return the number of segments of each shared evaluation set of a split, by name."""
         return {n: s.num_segments for n, s in self.get_shared_evaluation_sets(split).items()}
 
     def get_model_compatible_set(self, split: str, context_offsets: T.Sequence[int],
                                  in_split_offsets: T.Sequence[int]) -> ie.EvaluationSet:
-        """Returns `irap_evaluation.get_model_compatible_set` of a split, computed on first use.
+        """Return `irap_evaluation.get_model_compatible_set` of a split, computed on first use.
 
         Raises:
             ValueError: If the dataset has no such split, or an in-split offset is not a context
@@ -121,7 +121,7 @@ class DatasetContext:
     def get_submission_evaluation_sets(
             self, split: str, context_offsets: T.Sequence[int] | None,
             in_split_offsets: T.Sequence[int]) -> dict[str, ie.EvaluationSet]:
-        """Returns the evaluation sets that a submission of a split can be scored on, by name:
+        """Return the evaluation sets that a submission of a split can be scored on, by name:
         the shared sets, and the model-compatible set if the context offsets are known.
 
         Args:
@@ -140,7 +140,7 @@ class DatasetContext:
     def select_evaluation_sets(
             self, predictions: ie.Predictions,
             missing_segment_policy: ie.MissingSegmentPolicy) -> ie.EvaluationSetSelection:
-        """Applies `irap_evaluation.select_evaluation_sets` to predictions, with the shared sets
+        """Apply `irap_evaluation.select_evaluation_sets` to predictions, with the shared sets
         of their split and the model-compatible set of the context offsets and in-split offsets
         in their header.
 
@@ -164,7 +164,7 @@ class DatasetContext:
 
     def check_new_predictions(self, predictions: ie.Predictions,
                               missing_segment_policy: ie.MissingSegmentPolicy) -> tuple[str, ...]:
-        """Checks the contents of predictions that are to be stored: the split names of their
+        """Check the contents of predictions that are to be stored: the split names of their
         model (`irap_evaluation.check_split_names`), their attributes and classes
         (`check_predicted_classes`), and their evaluation sets (`select_evaluation_sets`).
 
@@ -185,7 +185,7 @@ class DatasetContext:
         return self.select_evaluation_sets(predictions, missing_segment_policy).notes
 
     def find_segment_image(self, segment_id: str) -> Path | None:
-        """Finds the RGB image of a segment in `config.dataset_dir`, None if the segment has no
+        """Find the RGB image of a segment in `config.dataset_dir`, None if the segment has no
         image, the file does not exist, or its path in the metadata leads outside the
         directory."""
         dataset_dir = self.config.dataset_dir
@@ -196,7 +196,7 @@ class DatasetContext:
         return path if path.is_relative_to(dataset_dir.resolve()) and path.is_file() else None
 
     def check_predicted_classes(self, predictions: ie.Predictions) -> None:
-        """Checks that the predicted attributes and their iRAP codes are those of the dataset.
+        """Check that the predicted attributes and their iRAP codes are those of the dataset.
 
         Raises:
             irap_evaluation.PredictionFormatError: If an attribute is unknown or its codes differ.
@@ -211,7 +211,7 @@ class DatasetContext:
 
 def load_dataset_contexts(
         datasets: T.Mapping[str, DatasetConfig]) -> dict[str, DatasetContext]:
-    """Loads the metadata of each dataset.
+    """Load the metadata of each dataset.
 
     Raises:
         ValueError: If a dataset directory does not exist, or an analysis split is not in the

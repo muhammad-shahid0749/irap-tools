@@ -52,8 +52,8 @@ def create_split_scores_panel(
             [T.Mapping[str, T.Sequence[ScoredModel]], AttributeSubset, str, str], dict[str, str]],
         show_split_scores: T.Callable[[ShownSplitScores], None]
 ) -> T.Callable[[], T.Awaitable[None]]:
-    """Creates the Scores panel, with a select of the split and an attribute filter, and starts
-    its first update. Returns the update, e.g. for after a change of the files.
+    """Create the Scores panel, with a select of the split and an attribute filter, and start
+    its first update. Return the update, e.g. for after a change of the files.
 
     A click on a header with a `data-sort` attribute in the panel
     (`row_sorting.SORT_CLICK_JS_HANDLER`) sorts the attribute rows of the score tables.
@@ -97,7 +97,7 @@ def create_split_scores_panel(
                                               state["attribute_sort"]))
 
     async def update_scores() -> None:
-        """Loads and computes the scores of the chosen split in threads, and shows them if no
+        """Load and compute the scores of the chosen split in threads, and show them if no
         later update has started meanwhile."""
         is_latest = latest_updates.start()
         split_to_submissions = group_submissions_by_split()

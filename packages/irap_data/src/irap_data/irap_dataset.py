@@ -179,7 +179,7 @@ class IRAPDataset(Dataset):
         return SubDataset(self, [segment_id_to_index[sid] for sid in segment_ids], info=info)
 
     def load_frame(self, segment_id: str, kind: str = "rgb") -> torch.Tensor:
-        """The single transformed `(C, H, W)` frame of a segment.
+        """Load the single transformed `(C, H, W)` frame of a segment.
 
         The same decoding and transform an example's frames go through, for consumers
         that address frames by segment id rather than by example (feature extraction).
@@ -227,7 +227,7 @@ def make_irap_data(
     allow_missing_attributes: bool = False,
     dataset_name: str | None = None,
 ):
-    """Builds iRAP datasets for all splits in a dataset metadata directory.
+    """Build iRAP datasets for all splits in a dataset metadata directory.
 
     Discovers splits from `splits.json` in `metadata_dir` and constructs an
     `IRAPDataset` instance for each split.
@@ -323,7 +323,7 @@ def make_bh_data(
     allow_missing_attributes: bool = DATASET_PRESETS["bh"].allow_missing_attributes,
     **kwargs,
 ):
-    """Builds iRAP-BH dataset splits.
+    """Build iRAP-BH dataset splits.
 
     Convenience wrapper around `make_irap_data` with default directories resolved
     from `IRAP_HOME` (`IRAP_BIH` and `IRAP_BIH_METADATA`) and the defaults of
@@ -366,7 +366,7 @@ def make_vietnam_data(
     ].allow_missing_attributes,
     **kwargs,
 ):
-    """Builds iRAP-Vietnam dataset splits.
+    """Build iRAP-Vietnam dataset splits.
 
     Convenience wrapper around `make_irap_data` with default directory resolved
     from `IRAP_HOME` (`IRAP_Vietnam`), colocated metadata, and the defaults of
@@ -417,7 +417,7 @@ IRAP_DATASET_FACTORIES = {
 
 
 def make_irap_data_by_name(name: str, **kwargs):
-    """Builds an iRAP dataset dict by release name (``"bh"`` / ``"vietnam"``).
+    """Build an iRAP dataset dict by release name (``"bh"`` / ``"vietnam"``).
 
     Thin dispatch over :data:`IRAP_DATASET_FACTORIES`; forwards ``kwargs`` to the
     selected preset. Raises ``ValueError`` for an unknown name.

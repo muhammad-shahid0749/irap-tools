@@ -60,7 +60,7 @@ def make_table(header: T.Sequence[str], rows: T.Iterable[T.Sequence[str]],
 
 
 def get_title(blocks: T.Sequence[Block]) -> str:
-    """The plain text of the first level-1 heading."""
+    """Return the plain text of the first level-1 heading."""
     heading = next(b for b in blocks if isinstance(b, Heading) and b.level == 1)
     return re.sub(r"[`*]", "", heading.text)
 
@@ -151,7 +151,7 @@ for (const table of document.querySelectorAll("table")) {
 
 
 def to_html_inline(text: str) -> str:
-    """Escapes `text` for HTML and converts its inline Markdown (see the module docstring)."""
+    """Escape `text` for HTML and convert its inline Markdown (see the module docstring)."""
     text = html.escape(text, quote=False)
     for pattern, replacement in _INLINE_PATTERNS:
         text = pattern.sub(replacement, text)
@@ -197,8 +197,8 @@ def _to_html_block(block: Block) -> str:
 
 
 def to_html(blocks: T.Sequence[Block]) -> str:
-    """An HTML page with inline styles, titled with `get_title`, with a light and a dark theme and
-    tables that can be sorted by a column (see `_HTML_SCRIPT`)."""
+    """Render `blocks` as an HTML page with inline styles, titled with `get_title`, with a light
+    and a dark theme and tables that can be sorted by a column (see `_HTML_SCRIPT`)."""
     body = "\n\n".join(map(_to_html_block, blocks))
     return (f'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'

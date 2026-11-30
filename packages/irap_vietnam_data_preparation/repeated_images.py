@@ -55,7 +55,7 @@ class RecordingSpan:
 
 
 def get_run_position(start: int, num_run_segments: int, num_segments: int) -> str:
-    """Returns where a run that starts at index `start` lies in its sequence."""
+    """Return where a run that starts at index `start` lies in its sequence."""
     is_at_start = start == 0
     is_at_end = start + num_run_segments == num_segments
     if is_at_start and is_at_end:
@@ -78,7 +78,7 @@ def hash_file(path: Path) -> bytes:
 
 def split_groups(groups: list[list[K]], key: T.Callable[[K], T.Hashable], *, desc: str
                  ) -> list[list[K]]:
-    """Splits each group into groups of items with equal keys, and drops the groups of 1 item."""
+    """Split each group into groups of items with equal keys, and drop the groups of 1 item."""
     result = []
     with tqdm(total=sum(map(len, groups)), desc=desc) as progress:
         for group in groups:
@@ -91,7 +91,7 @@ def split_groups(groups: list[list[K]], key: T.Callable[[K], T.Hashable], *, des
 
 
 def find_equal_file_groups(name_to_path: T.Mapping[str, Path]) -> list[list[str]]:
-    """Finds the groups of 2 or more files with equal content and returns the names of each.
+    """Find the groups of 2 or more files with equal content and return the names of each.
 
     Each step compares only the files that the cheaper steps before it could not tell apart.
     """
@@ -110,7 +110,7 @@ def get_seg_id_to_group_index(groups: list[list[str]]) -> dict[str, int]:
 
 def find_recording_spans(recording_to_seg_ids: T.Mapping[str, T.Sequence[str]],
                          groups: list[list[str]]) -> list[RecordingSpan]:
-    """Finds the recording spans of each group, in the order of the groups.
+    """Find the recording spans of each group, in the order of the groups.
 
     Args:
         recording_to_seg_ids: The seg_ids of each recording, in seg_id order.
@@ -131,7 +131,7 @@ def find_recording_spans(recording_to_seg_ids: T.Mapping[str, T.Sequence[str]],
 
 
 def is_frozen_span(span: RecordingSpan) -> bool:
-    """Says whether a recording span is a frozen frame at the start or end of its recording.
+    """Say whether a recording span is a frozen frame at the start or end of its recording.
 
     Such a span holds at least `MIN_NUM_FROZEN_IMAGES` images of its group, and more than
     twice as many as other images, as a few frames inside a frozen run can differ.
@@ -144,7 +144,7 @@ def is_frozen_span(span: RecordingSpan) -> bool:
 def find_images_to_exclude(recording_to_seg_ids: T.Mapping[str, T.Sequence[str]],
                            groups: list[list[str]]
                            ) -> tuple[dict[str, str], dict[str, str]]:
-    """Finds the recordings and the seg_ids to leave out because of equal images.
+    """Find the recordings and the seg_ids to leave out because of equal images.
 
     1. A recording with a frozen frame at its start or end (`is_frozen_span`) is left out
        whole, as all its images are offset from their labels (see `MIN_NUM_FROZEN_IMAGES`).

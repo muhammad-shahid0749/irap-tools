@@ -65,7 +65,7 @@ def test_label_counts_equal_those_of_the_score_reports(archive, dataset_contexts
 
 
 def _make_per_attribute_table_html(worker, dataset_contexts, evaluation_set, shows_class_counts):
-    """Makes the per-attribute table of mF1 as the Scores page does."""
+    """Make the per-attribute table of mF1 as the Scores page does."""
     view = _ScoresView(dataset="vietnam", split=SPLIT, evaluation_set=evaluation_set,
                        sort_metric="amF1", metric_name="mF1")
     split_scorings = _load_split_scorings(worker, view)

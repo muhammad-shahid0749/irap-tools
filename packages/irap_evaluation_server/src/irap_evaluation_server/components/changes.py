@@ -25,8 +25,8 @@ def _show_internal_error(status_label: ui.label, text: str) -> None:
 
 async def run_in_thread_showing_errors(function: T.Callable[[], R],
                                        status_label: ui.label) -> R | None:
-    """Runs `function` in a thread, e.g. since it may wait for a database lock or take seconds.
-    Shows a refusal or an internal error in `status_label`.
+    """Run `function` in a thread, e.g. since it may wait for a database lock or take seconds.
+    Show a refusal or an internal error in `status_label`.
 
     Args:
         function: Raises `ValueError` or `LookupError` if the work is refused.
@@ -46,8 +46,8 @@ async def run_in_thread_showing_errors(function: T.Callable[[], R],
 
 async def run_in_process_showing_errors(function: T.Callable[[], R],
                                         status_label: ui.label) -> R | None:
-    """Runs `function` in a process of `run.cpu_bound`, e.g. since it takes seconds of CPU time,
-    which would delay the event loop in a thread. Shows an internal error in `status_label`.
+    """Run `function` in a process of `run.cpu_bound`, e.g. since it takes seconds of CPU time,
+    which would delay the event loop in a thread. Show an internal error in `status_label`.
 
     Args:
         function: Pickled for the process, e.g. a `functools.partial` of a module-level
@@ -67,7 +67,7 @@ async def run_in_process_showing_errors(function: T.Callable[[], R],
 
 async def run_change_in_thread(change: T.Callable[[str], T.Any], get_actor: T.Callable[[], str],
                                status_label: ui.label) -> bool:
-    """Runs a change with `run_in_thread_showing_errors`. Returns whether it was done.
+    """Run a change with `run_in_thread_showing_errors`. Return whether it was done.
 
     Args:
         change: Gets the actor. It returns something other than None, and raises `ValueError`
@@ -88,9 +88,9 @@ async def run_change_in_thread(change: T.Callable[[str], T.Any], get_actor: T.Ca
 async def run_admin_change(change: T.Callable[[str], T.Any], sessions: AccountSessions,
                            status_label: ui.label, done_text: str,
                            refresh: T.Callable[[], T.Any]) -> None:
-    """Runs a change that only admins may make, whose store checks that the signed-in account is
-    still an admin when it runs (`run_change_in_thread`). Then shows what it changed as it is
-    (`refresh`), also after a refused change, or reloads the page if the user is no longer an
+    """Run a change that only admins may make, whose store checks that the signed-in account is
+    still an admin when it runs (`run_change_in_thread`). Then show what it changed as it is
+    (`refresh`), also after a refused change, or reload the page if the user is no longer an
     admin.
 
     Args:
@@ -109,8 +109,8 @@ async def run_admin_change(change: T.Callable[[str], T.Any], sessions: AccountSe
 
 async def load_after_change(load: T.Callable[[], R], missing_path: str,
                             client: Client) -> R | None:
-    """Loads what a page shows again in a thread after a change, also after a refused one, e.g.
-    of something that another user has changed. Goes to `missing_path` if it no longer exists.
+    """Load what a page shows again in a thread after a change, also after a refused one, e.g.
+    of something that another user has changed. Go to `missing_path` if it no longer exists.
 
     Args:
         load: Raises `LookupError` if what the page shows no longer exists.
@@ -130,7 +130,7 @@ async def load_after_change(load: T.Callable[[], R], missing_path: str,
 
 
 async def run_refreshes(refreshes: T.Iterable[T.Callable[[], T.Any]]) -> None:
-    """Runs the refreshes of the panels of a page in order, awaiting those that return an
+    """Run the refreshes of the panels of a page in order, awaiting those that return an
     awaitable."""
     for refresh in refreshes:
         if inspect.isawaitable(result := refresh()):

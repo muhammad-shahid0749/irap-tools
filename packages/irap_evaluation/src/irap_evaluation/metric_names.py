@@ -114,7 +114,7 @@ IRAP_CLASS_SUPPORT_THRESHOLDS = (5, 10)
 
 def get_irap_metric_names(min_class_supports: T.Sequence[int] = IRAP_CLASS_SUPPORT_THRESHOLDS,
                           output_kind: OutputKind = "probs") -> tuple[str, ...]:
-    """The metric names of the iRAP protocol, attribute averages first.
+    """Return the metric names of the iRAP protocol, attribute averages first.
 
     Args:
         min_class_supports: Support thresholds of the restricted versions of the main metric.
@@ -202,12 +202,12 @@ def _parse_class_condition(name: str, condition: str) -> ClassCondition:
 
 
 def _find_attribute_aggregation(head: str) -> AttributeAggregation | None:
-    """Returns the aggregation over attributes that a name starts with, or None."""
+    """Return the aggregation over attributes that a name starts with, or None."""
     return next((p for p in T.get_args(AttributeAggregation) if head.startswith(p)), None)
 
 
 def parse_metric_name(name: str) -> ParsedMetricName:
-    """Parses an `[a|tot]<base>[_suppN][_{<condition>}]` metric name (see the module
+    """Parse an `[a|tot]<base>[_suppN][_{<condition>}]` metric name (see the module
     docstring).
 
     Raises:
@@ -254,7 +254,7 @@ def parse_metric_name(name: str) -> ParsedMetricName:
 
 
 def get_attribute_aggregate_name(name: str, aggregation: AttributeAggregation) -> str:
-    """Returns the name of an aggregate over attributes of a per-attribute metric, e.g. 'amF1'
+    """Return the name of an aggregate over attributes of a per-attribute metric, e.g. 'amF1'
     for ('mF1', 'a') and 'totnc_{R>0}' for ('nc_{R>0}', 'tot').
 
     Raises:
@@ -271,37 +271,37 @@ def get_attribute_aggregate_name(name: str, aggregation: AttributeAggregation) -
 
 
 def get_attribute_average_name(name: str) -> str:
-    """Returns the name of the attribute average of a per-attribute metric, e.g. 'amF1' for
+    """Return the name of the attribute average of a per-attribute metric, e.g. 'amF1' for
     'mF1' (see `get_attribute_aggregate_name`)."""
     return get_attribute_aggregate_name(name, "a")
 
 
 def is_count_metric(name: str) -> bool:
-    """Whether the metric is a count (`COUNT_METRICS`) or a total or average of counts over
-    attributes, e.g. 'nc_supp10' and 'totnc_{R>0}'."""
+    """Return whether the metric is a count (`COUNT_METRICS`) or a total or average of counts
+    over attributes, e.g. 'nc_supp10' and 'totnc_{R>0}'."""
     return parse_metric_name(name).base in COUNT_METRICS
 
 
 def is_per_class_metric(name: str) -> bool:
-    """Whether the metric is a per-class array, e.g. 'F1'."""
+    """Return whether the metric is a per-class array, e.g. 'F1'."""
     return parse_metric_name(name).base in PER_CLASS_METRICS
 
 
 def is_lower_better(name: str) -> bool:
-    """Whether lower values of the metric are better (`LOWER_IS_BETTER_METRICS`), e.g. for
-    sorting methods."""
+    """Return whether lower values of the metric are better (`LOWER_IS_BETTER_METRICS`), e.g.
+    for sorting methods."""
     return parse_metric_name(name).base in LOWER_IS_BETTER_METRICS
 
 
 def can_compute_metric(name: str, output_kind: OutputKind) -> bool:
-    """Whether predictions of an output kind have the metric: hard predictions lack those of
-    predicted distributions (`ParsedMetricName.needs_distributions`)."""
+    """Return whether predictions of an output kind have the metric: hard predictions lack those
+    of predicted distributions (`ParsedMetricName.needs_distributions`)."""
     return output_kind == "probs" or not parse_metric_name(name).needs_distributions
 
 
 def add_per_attribute_metric_names(metric_names: T.Sequence[str]) -> tuple[str, ...]:
-    """`metric_names` followed by the per-attribute name of each attribute aggregate that they
-    lack, e.g. 'NLL' for 'aNLL' and 'nc_{R>0}' for 'totnc_{R>0}', so that
+    """Return `metric_names` followed by the per-attribute name of each attribute aggregate that
+    they lack, e.g. 'NLL' for 'aNLL' and 'nc_{R>0}' for 'totnc_{R>0}', so that
     `metrics.select_metric_attributes` can aggregate the results over a subset of the
     attributes."""
     names = dict.fromkeys(metric_names)
@@ -326,7 +326,7 @@ _PER_CLASS_METRIC_WORDS = {
 
 
 def _describe_class_aggregation(aggregation: ClassAggregation, per_class: str) -> str:
-    """Describes an aggregation of a per-class metric over classes, as a value of
+    """Describe an aggregation of a per-class metric over classes, as a value of
     `_BASE_METRIC_DESCRIPTIONS`."""
     words, mean_title = _PER_CLASS_METRIC_WORDS[per_class]
     if aggregation == "m":
@@ -386,7 +386,7 @@ _COMPARISON_SYMBOLS: dict[ComparisonOperator, str] = {
 
 def describe_metric(name: str,
                     ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES) -> str:
-    """Describes a metric in words, e.g. 'Macro F1 (mF1): the mean of F1 over …', for a tooltip. An
+    """Describe a metric in words, e.g. 'Macro F1 (mF1): the mean of F1 over …', for a tooltip. An
     attribute aggregate gets a sentence about the aggregation (`describe_attribute_aggregate`),
     then a line break and the description of its per-attribute metric.
 
@@ -418,7 +418,7 @@ def describe_metric(name: str,
 
 
 def describe_attribute_aggregate(name: str, aggregation: AttributeAggregation) -> str:
-    """Describes an aggregate of a metric over attributes in a sentence, e.g. 'The mean over
+    """Describe an aggregate of a metric over attributes in a sentence, e.g. 'The mean over
     attributes of mF1, …' for `name='mF1'` and `aggregation='a'`.
 
     Args:

@@ -78,7 +78,7 @@ class LabelReview:
         return self.segment_id, self.attribute
 
     def is_outdated(self, label_irap_code: int | None) -> bool:
-        """Returns whether the label has changed since the correction, e.g. by a metadata update,
+        """Return whether the label has changed since the correction, e.g. by a metadata update,
         given the current label."""
         return label_irap_code != self.label_irap_code
 
@@ -108,7 +108,7 @@ class LabelReviewStore:
     def set_review(self, dataset: str, segment_id: str, attribute: str, correction: LabelCorrection,
                    irap_code: int | None, label_irap_code: int | None, comment: str,
                    reviewer: str) -> LabelReview:
-        """Stores a correction of a label, which replaces its correction, if any. The caller checks
+        """Store a correction of a label, which replaces its correction, if any. The caller checks
         that the segment, the attribute and the codes are of the dataset (`review_label`).
 
         Raises:
@@ -132,14 +132,14 @@ class LabelReviewStore:
         return review
 
     def remove_review(self, dataset: str, segment_id: str, attribute: str) -> None:
-        """Withdraws the correction of a label, if it has one."""
+        """Withdraw the correction of a label, if it has one."""
         with begin_write(self.database_path) as connection:
             connection.execute(
                 "DELETE FROM label_reviews WHERE dataset = ? AND segment_id = ? AND attribute = ?",
                 (dataset, segment_id, attribute))
 
     def get_reviews(self, dataset: str) -> dict[LabelKey, LabelReview]:
-        """Returns the corrections of the labels of a dataset."""
+        """Return the corrections of the labels of a dataset."""
         with connect(self.database_path) as connection:
             rows = connection.execute("SELECT * FROM label_reviews WHERE dataset = ?",
                                       (dataset,)).fetchall()
@@ -148,7 +148,7 @@ class LabelReviewStore:
 
 def get_label_irap_code(evaluation_set: ie.EvaluationSet, attribute: str,
                         segment_index: int) -> int | None:
-    """Returns the label of a segment of a set for an attribute, None if it has none."""
+    """Return the label of a segment of a set for an attribute, None if it has none."""
     label_index = int(evaluation_set.class_indices[attribute][segment_index])
     if label_index == IGNORE_LABEL_INDEX:
         return None
@@ -158,7 +158,7 @@ def get_label_irap_code(evaluation_set: ie.EvaluationSet, attribute: str,
 def review_label(store: LabelReviewStore, evaluation_set: ie.EvaluationSet, segment_index: int,
                  attribute: str, correction: LabelCorrection, irap_code: int | None, comment: str,
                  reviewer: str) -> LabelReview:
-    """Stores a correction of the label of a segment of a set for an attribute
+    """Store a correction of the label of a segment of a set for an attribute
     (`LabelReviewStore.set_review`), as one of the label that the segment has in the set.
 
     Args:
@@ -180,7 +180,7 @@ def review_label(store: LabelReviewStore, evaluation_set: ie.EvaluationSet, segm
 
 def list_reviewed_labels(reviews: T.Mapping[LabelKey, LabelReview],
                          evaluation_set: ie.EvaluationSet) -> list[tuple[int, str]]:
-    """Lists the labels of a set whose correction is on the current label
+    """List the labels of a set whose correction is on the current label
     (`LabelReview.is_outdated`), as (segment index, attribute).
 
     Args:
@@ -196,7 +196,7 @@ def list_reviewed_labels(reviews: T.Mapping[LabelKey, LabelReview],
 def make_review_predictions(reviews: T.Mapping[LabelKey, LabelReview],
                             evaluation_set: ie.EvaluationSet,
                             exported_at: datetime) -> ie.Predictions:
-    """Makes hard predictions of the corrections of the labels of the segments of a set, e.g. the
+    """Make hard predictions of the corrections of the labels of the segments of a set, e.g. the
     full set of a split, to export them as a prediction file.
 
     The predictions have the segments and the attributes with corrections, in the order of the set
@@ -249,7 +249,7 @@ def make_review_predictions(reviews: T.Mapping[LabelKey, LabelReview],
 
 
 def _fits_vocabulary(review: LabelReview, vocabulary: ClassVocabulary) -> bool:
-    """Returns whether the attribute of a correction, and its class if it has one, are in the
+    """Return whether the attribute of a correction, and its class if it has one, are in the
     vocabulary."""
     return (review.attribute in vocabulary.attribute_names
             and (review.correction != "class"
@@ -257,7 +257,7 @@ def _fits_vocabulary(review: LabelReview, vocabulary: ClassVocabulary) -> bool:
 
 
 def _group_segment_ids(reviews: T.Iterable[LabelReview]) -> dict[str, list[str]]:
-    """Groups the segments of corrections by attribute, in the order of the corrections."""
+    """Group the segments of corrections by attribute, in the order of the corrections."""
     attribute_to_segment_ids: dict[str, list[str]] = {}
     for review in reviews:
         attribute_to_segment_ids.setdefault(review.attribute, []).append(review.segment_id)

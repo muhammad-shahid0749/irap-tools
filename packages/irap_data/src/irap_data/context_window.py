@@ -7,7 +7,7 @@ import typing as T
 
 
 def _get_span(offsets: T.Collection[int]) -> range:
-    """The contiguous range from the smallest to the largest of `offsets`, empty for none."""
+    """Return the contiguous range from the smallest to the largest of `offsets`, empty for none."""
     return range(min(offsets), max(offsets) + 1) if offsets else range(0)
 
 
@@ -71,7 +71,7 @@ class ContextWindow:
     @classmethod
     def required(cls, offsets: T.Iterable[int], *,
                  in_split_offsets: T.Iterable[int] = ()) -> "ContextWindow":
-        """Makes a window that requires the span of its offsets, so that no frame is optional.
+        """Make a window that requires the span of its offsets, so that no frame is optional.
 
         Args:
             offsets: The context offsets, in the order of the frames of an example.
@@ -93,7 +93,7 @@ class ContextWindow:
 
     @classmethod
     def optional_except_zero(cls, offsets: T.Iterable[int]) -> "ContextWindow":
-        """Makes a window that requires only the segment itself: offset 0 is required and the
+        """Make a window that requires only the segment itself: offset 0 is required and the
         other offsets are optional.
 
         Args:

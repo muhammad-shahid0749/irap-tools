@@ -17,13 +17,13 @@ from .method_scores import MethodScores, are_scored_on_same_set
 
 
 def list_comparable_methods(rows: T.Iterable[MethodScores]) -> list[MethodScores]:
-    """Lists the methods that can be compared, those without `MethodScores.error`, in their
+    """List the methods that can be compared, those without `MethodScores.error`, in their
     order."""
     return [r for r in rows if r.error is None]
 
 
 def get_comparison_error(row: MethodScores, reference: MethodScores) -> str | None:
-    """Returns why a method cannot be compared with the reference method, or None if it can.
+    """Return why a method cannot be compared with the reference method, or None if it can.
 
     Both are means over the same attributes (`method_scores.compute_method_scores`) without an
     error.
@@ -38,7 +38,7 @@ def compare_with_reference(
         method_to_resamples: T.Mapping[str, ie.MetricValues[np.ndarray] | None],
         reference: MethodScores, confidence: float
 ) -> tuple[dict[str, ie.MetricValues[ie.MetricDifference]], list[str]]:
-    """Computes the differences of the methods minus the reference method
+    """Compute the differences of the methods minus the reference method
     (`irap_evaluation.compute_resampled_differences`), for the metrics that both have, e.g.
     without the probabilistic ones if one has hard predictions.
 
@@ -73,7 +73,7 @@ def compare_with_reference(
 
 def get_better_method(interval: ie.BootstrapInterval | None,
                       metric_name: str) -> T.Literal["A", "B"] | None:
-    """Determines which method is clearly better by the interval of a difference A − B: the one
+    """Determine which method is clearly better by the interval of a difference A − B: the one
     that it favours if it excludes 0, otherwise None (also for an undefined interval). There are
     no p-values (`irap_evaluation/docs/evaluation.md`, "Comparing methods")."""
     if interval is None or not interval.low <= interval.high:  # Also NaN bounds.

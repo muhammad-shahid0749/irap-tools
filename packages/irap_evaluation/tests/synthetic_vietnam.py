@@ -30,7 +30,7 @@ def _write_json(path: Path, obj) -> None:
 
 
 def write_metadata_dir(path: Path) -> Path:
-    """Writes metadata of NUM_ROADS roads of ROAD_LENGTH segments, all in the 'val' split.
+    """Write metadata of NUM_ROADS roads of ROAD_LENGTH segments, all in the 'val' split.
 
     'Curvature' is missing (-1) in every fifth segment.
     """
@@ -65,7 +65,7 @@ def write_metadata_dir(path: Path) -> Path:
 def make_predictions(vocabulary: ClassVocabulary, segment_ids, *, name: str, seed: int,
                      model_seed: int | None = None, training_splits=(), early_stopping_splits=(),
                      context_offsets=(0, -1), reverse_classes: bool = False):
-    """Random predictions of every attribute, optionally with the class order reversed.
+    """Make random predictions of every attribute, optionally with the class order reversed.
 
     Args:
         name: `ModelInfo.method_name`.
@@ -87,13 +87,14 @@ def make_predictions(vocabulary: ClassVocabulary, segment_ids, *, name: str, see
 
 def invalidate_attribute_predictions(predictions: Predictions, attr: str,
                                      is_valid: np.ndarray) -> Predictions:
-    """`predictions` with the predictions of `attr` invalid (NaN) where `is_valid` is False."""
+    """Return `predictions` with the predictions of `attr` invalid (NaN) where `is_valid` is
+    False."""
     probs = np.where(is_valid[:, None], predictions.probs[attr], np.nan).astype(np.float32)
     return dc.replace(predictions, probs={**predictions.probs, attr: probs})
 
 
 def to_hard_predictions(predictions: Predictions) -> Predictions:
-    """Hard predictions of the predicted classes of `predictions`."""
+    """Convert `predictions` to hard predictions of the predicted classes."""
     return Predictions.from_class_indices(
         predictions.header, predictions.attribute_to_irap_codes, predictions.segment_ids,
         to_class_indices(predictions))
@@ -101,7 +102,7 @@ def to_hard_predictions(predictions: Predictions) -> Predictions:
 
 def evaluate_models(metadata: IRAPMetadata, evaluation_set: EvaluationSet, name: str,
                     prediction_seeds) -> list[EvaluationResult]:
-    """Results of models with seeds 0, 1, ... of random predictions with `prediction_seeds`."""
+    """Evaluate models with seeds 0, 1, ... of random predictions with `prediction_seeds`."""
     segments = list(metadata.splits[SPLIT])
     return [evaluate_predictions(make_predictions(metadata.vocabulary, segments, name=name,
                                                   seed=s, model_seed=i), evaluation_set)

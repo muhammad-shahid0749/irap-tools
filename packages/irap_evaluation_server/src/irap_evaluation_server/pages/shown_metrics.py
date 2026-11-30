@@ -17,7 +17,7 @@ from ..method_ranking import HIDEABLE_METRIC_NAMES, RANKING_METRIC_NAMES, is_sho
 
 
 def make_metric_label_html(metric_name: str) -> str:
-    """Makes the name of an attribute aggregate with the description of its per-attribute
+    """Make the name of an attribute aggregate with the description of its per-attribute
     metric, which the per-attribute view shows too, and whether it is shown by default."""
     parsed = ie.parse_metric_name(metric_name)
     description = ie.describe_metric(
@@ -31,7 +31,7 @@ def make_metric_label_html(metric_name: str) -> str:
 
 
 def _create_metric_checkboxes(store: DisplaySettingsStore, sessions: AccountSessions) -> None:
-    """Creates a checkbox per attribute aggregate, which shows or hides it at once. The store
+    """Create a checkbox per attribute aggregate, which shows or hides it at once. The store
     checks that the signed-in account is still an admin when a change runs."""
     @ui.refreshable
     def show_checkboxes() -> None:

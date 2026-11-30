@@ -23,7 +23,7 @@ class Frame(str):
         return super().__new__(cls, value)
 
     def __instancecheck__(cls, value) -> bool:
-        """Checks if a string is a valid coordinate convention."""
+        """Check if a string is a valid coordinate convention."""
         if not isinstance(value, str):
             return False
         try:
@@ -34,13 +34,13 @@ class Frame(str):
 
     @classmethod
     def multiply_axis(cls, axis: str, sign: Literal[1, -1]) -> str:
-        """Multiplies the axis by the sign."""
+        """Multiply the axis by the sign."""
         axes = list(cls.AXES.keys())
         return axes[axes.index(axis) ^ int(sign < 0)]  # even <-> odd
 
     @classmethod
     def negate_axis(cls, axis: str) -> str:
-        """Returns the opposite axis."""
+        """Return the opposite axis."""
         return cls.multiply_axis(axis, -1)
 
     def get_axis(self, axis: int | str, sign: Literal[1, -1]) -> str:

@@ -60,7 +60,7 @@ class AnalysisView:
     is_reviewed_label_hidden: bool = True
 
     def to_path(self, attributes: T.Sequence[str] = ()) -> str:
-        """Makes the URL path of the view, without its default values.
+        """Make the URL path of the view, without its default values.
 
         Args:
             attributes: The attribute subset (`AttributeSubset.to_query`).
@@ -82,7 +82,7 @@ class AnalysisView:
     @classmethod
     def from_query(cls, query: T.Mapping[str, str],
                    dataset_contexts: T.Mapping[str, DatasetContext]) -> T.Self:
-        """Parses the query parameters of `to_path`, and fills in the default dataset and split
+        """Parse the query parameters of `to_path`, and fill in the default dataset and split
         (`view_queries.select_default_split` of the analysis splits).
 
         Raises:
@@ -122,7 +122,7 @@ _REVIEWED_SHOWN_TEXT = "shown"
 
 
 def _parse_flag(query: T.Mapping[str, str], name: str, set_text: str) -> bool:
-    """Returns whether the query parameter `name` is `set_text`, and not missing or empty.
+    """Return whether the query parameter `name` is `set_text`, and not missing or empty.
 
     Raises:
         ValueError: If it is another text.
@@ -148,14 +148,14 @@ _MISSED_CELL_TEXT = "missed"
 
 
 def format_cell(cell: tuple[int, int | None]) -> str:
-    """Formats `AnalysisView.cell` as in the URL, e.g. '2,3', or '2,missed' for the missed
+    """Format `AnalysisView.cell` as in the URL, e.g. '2,3', or '2,missed' for the missed
     segments of a class."""
     label_index, predicted_index = cell
     return f"{label_index},{_MISSED_CELL_TEXT if predicted_index is None else predicted_index}"
 
 
 def parse_cell(text: str) -> tuple[int, int | None] | None:
-    """Parses the cell of `format_cell`, and '' as None.
+    """Parse the cell of `format_cell`, and '' as None.
 
     Raises:
         ValueError: If it is not two integers, or an integer and 'missed'.
@@ -172,13 +172,13 @@ def parse_cell(text: str) -> tuple[int, int | None] | None:
 
 
 def list_analysis_datasets(dataset_contexts: T.Mapping[str, DatasetContext]) -> list[str]:
-    """Lists the datasets that have analysis splits."""
+    """List the datasets that have analysis splits."""
     return [name for name, c in dataset_contexts.items() if c.config.analysis_splits]
 
 
 def list_compared_models(models: T.Iterable[ScoredModel],
                          scored_model: ScoredModel) -> list[ScoredModel]:
-    """Lists the models that can be compared with `scored_model`: the others scored on the same
+    """List the models that can be compared with `scored_model`: the others scored on the same
     evaluation set."""
     fingerprint = scored_model.scores.evaluation_set_fingerprint
     return [m for m in models if m.submission.id != scored_model.submission.id
@@ -186,7 +186,7 @@ def list_compared_models(models: T.Iterable[ScoredModel],
 
 
 def select_attribute_options(subset: AttributeSubset, scored_model: ScoredModel) -> list[str]:
-    """Selects the attributes that can be analysed: those of the subset that the model is scored
+    """Select the attributes that can be analysed: those of the subset that the model is scored
     on."""
     return [a for a in subset.selected if a in scored_model.scores.attributes]
 
@@ -209,7 +209,7 @@ class ResolvedView:
 def resolve_view(view: AnalysisView, models: T.Sequence[ScoredModel], subset: AttributeSubset,
                  get_evaluation_set: T.Callable[[ScoredModel], ie.EvaluationSet]
                  ) -> ResolvedView:
-    """Chooses the defaults of a view and checks it against the models.
+    """Choose the defaults of a view and check it against the models.
 
     Args:
         models: The scored models of the dataset split on the evaluation set of the view, at

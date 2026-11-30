@@ -110,7 +110,7 @@ class _ScoresView:
 
 def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, DatasetContext],
                 shown_metrics: ShownMetrics) -> _ScoresView:
-    """Parses the view from the query parameters of `_ScoresView.to_path`. The page checks the
+    """Parse the view from the query parameters of `_ScoresView.to_path`. The page checks the
     method pattern and the reference method against the scored models, and the per-attribute
     table ignores an attribute sort by a column that it lacks.
 
@@ -204,7 +204,7 @@ class _MethodTable:
 
 def _count_shown_labels(context: DatasetContext, shown: T.Sequence[MethodScores],
                         attributes: T.Sequence[str]) -> dict[str, AttributeLabelCounts] | None:
-    """Counts the labels of the attributes in the evaluation set of the shown methods, or returns
+    """Count the labels of the attributes in the evaluation set of the shown methods, or return
     None if their models are scored on different sets."""
     evaluation_set = find_common_evaluation_set(context,
                                                 [m for r in shown for m in r.scored_models])
@@ -216,7 +216,7 @@ def _compute_method_table(worker: ScoringWorker, context: DatasetContext,
                           models: T.Sequence[ScoredModel], subset: AttributeSubset,
                           matching_method_names: T.AbstractSet[str],
                           shows_class_counts: bool) -> _MethodTable:
-    """Ranks the methods of a view over the attributes of `subset` and makes their table, with
+    """Rank the methods of a view over the attributes of `subset` and make their table, with
     the comparisons with the reference method, if any.
 
     Args:
@@ -285,7 +285,7 @@ def _compute_scores_content(worker: ScoringWorker, context: DatasetContext,
                             shown_metrics: ShownMetrics, view: _ScoresView,
                             split_scorings: _SplitScorings, subset: AttributeSubset,
                             shows_class_counts: bool) -> _ScoresContent:
-    """Computes what the table panel of the page shows.
+    """Compute what the table panel of the page shows.
 
     Args: See `_compute_method_table`.
     """
@@ -311,7 +311,7 @@ def _compute_scores_content(worker: ScoringWorker, context: DatasetContext,
 async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worker: ScoringWorker,
                          shown_metrics: ShownMetrics, view: _ScoresView,
                          attribute_query: T.Sequence[str], shows_class_counts: bool) -> None:
-    """Creates the page. The scores are loaded and computed in threads (`update_table`), so that
+    """Create the page. The scores are loaded and computed in threads (`update_table`), so that
     a large table does not hold up the event loop, e.g. for other users.
 
     Args:
@@ -335,7 +335,7 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
         await update_table()
 
     async def update_table(split_scorings: _SplitScorings | None = None) -> None:
-        """Loads and computes the table of the view in threads, and shows it if no later update
+        """Load and compute the table of the view in threads, and show it if no later update
         has started meanwhile.
 
         Args:

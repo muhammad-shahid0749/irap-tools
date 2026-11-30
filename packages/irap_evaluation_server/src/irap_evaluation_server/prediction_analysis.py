@@ -125,12 +125,12 @@ class AttributeOutcomes:
 
 
 def _get_num_classes(evaluation_set: ie.EvaluationSet, attribute: str) -> int:
-    """Returns K, the number of classes of an attribute, also of the aligned predictions."""
+    """Return K, the number of classes of an attribute, also of the aligned predictions."""
     return len(evaluation_set.vocabulary.get_irap_codes(attribute))
 
 
 def get_predicted_columns(aligned: AlignedPredictions, attribute: str) -> np.ndarray:
-    """Returns (N,) the confusion-matrix column of each segment: the predicted class index, or K
+    """Return (N,) the confusion-matrix column of each segment: the predicted class index, or K
     for an invalid prediction."""
     num_classes = _get_num_classes(aligned.evaluation_set, attribute)
     predicted = aligned.predicted_indices[attribute]
@@ -175,7 +175,7 @@ def compute_attribute_outcomes(aligned_a: AlignedPredictions, attribute: str,
 
 def select_cell_segments(aligned: AlignedPredictions, attribute: str, label_index: int,
                          predicted_index: int | None) -> np.ndarray:
-    """Selects the segments of the set in a cell of the confusion matrix
+    """Select the segments of the set in a cell of the confusion matrix
     (`AttributeOutcomes.confusion_matrix`), whose `predicted_index` K is the invalid column, or,
     for `predicted_index` None, the missed segments of a class: those in its row but not in its
     correct predictions.
@@ -243,7 +243,7 @@ def compute_map_points(metadata: IRAPMetadata, evaluation_set: ie.EvaluationSet)
 
 def get_context_segment_ids(metadata: IRAPMetadata, segment_id: str,
                             context_offsets: T.Sequence[int]) -> list[str | None]:
-    """Returns the ids of the segments at the context offsets in the road sequence of a segment,
+    """Return the ids of the segments at the context offsets in the road sequence of a segment,
     None outside the sequence."""
     if segment_id not in metadata.sequence_index:
         return [segment_id if offset == 0 else None for offset in context_offsets]
@@ -256,8 +256,8 @@ def get_context_segment_ids(metadata: IRAPMetadata, segment_id: str,
 def find_adjacent_road_segment(metadata: IRAPMetadata, segment_id: str,
                                segment_ids: T.Container[str], *,
                                is_forward: bool) -> str | None:
-    """Finds the nearest segment after a segment in its road sequence, or before it, that is
-    among `segment_ids`, e.g. those of an evaluation set. Returns None if there is none, or the
+    """Find the nearest segment after a segment in its road sequence, or before it, that is
+    among `segment_ids`, e.g. those of an evaluation set. Return None if there is none, or the
     segment is in no road sequence."""
     if segment_id not in metadata.sequence_index:
         return None
@@ -286,7 +286,7 @@ class ModelPrediction:
 
 def get_model_predictions(labeled_aligned_seq: T.Sequence[tuple[str, AlignedPredictions]],
                           attribute: str, segment_index: int) -> tuple[ModelPrediction, ...]:
-    """Returns the predictions of models for an attribute of a segment of their evaluation set.
+    """Return the predictions of models for an attribute of a segment of their evaluation set.
 
     Args:
         labeled_aligned_seq: (`ModelPrediction.label`, predictions) of the models.

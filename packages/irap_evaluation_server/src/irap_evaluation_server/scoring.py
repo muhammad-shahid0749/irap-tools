@@ -51,7 +51,7 @@ ADDED_AGGREGATE_METRIC_NAMES = ("amF1_supp1", "amF1_supp100", "totnc_{R>0}", "am
 
 
 def get_scored_metric_names(output_kind: ie.OutputKind) -> tuple[str, ...]:
-    """Returns the metrics that are scored for predictions of an output kind: the defaults of
+    """Return the metrics that are scored for predictions of an output kind: the defaults of
     irap_evaluation and those of `ADDED_AGGREGATE_METRIC_NAMES` that the kind has, with the
     per-attribute value of each aggregate."""
     added = [n for n in ADDED_AGGREGATE_METRIC_NAMES if ie.can_compute_metric(n, output_kind)]
@@ -107,7 +107,7 @@ CREATE TABLE submission_scores (
 
 
 def compute_json_sha256(value: T.Any) -> str:
-    """Computes the SHA-256 of a JSON-compatible value, independent of the order of dict keys,
+    """Compute the SHA-256 of a JSON-compatible value, independent of the order of dict keys,
     e.g. for a fingerprint or a cache key."""
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -154,7 +154,7 @@ def select_scored_attributes(evaluation_set: ie.EvaluationSet,
 
 def score_predictions(predictions: ie.Predictions, evaluation_set: ie.EvaluationSet,
                       settings: ScoringSettings) -> ie.EvaluationResult:
-    """Scores predictions on the metrics of their output kind (`get_scored_metric_names`)."""
+    """Score predictions on the metrics of their output kind (`get_scored_metric_names`)."""
     return ie.evaluate_predictions(
         predictions, evaluation_set, attributes=select_scored_attributes(evaluation_set, settings),
         null_policy=settings.null_policy,
@@ -165,7 +165,7 @@ def score_predictions(predictions: ie.Predictions, evaluation_set: ie.Evaluation
 
 def resample_result(result: ie.EvaluationResult,
                     settings: ScoringSettings) -> ie.MetricValues[np.ndarray]:
-    """Computes the metrics of `RESAMPLED_METRIC_NAMES` that a result has in each bootstrap
+    """Compute the metrics of `RESAMPLED_METRIC_NAMES` that a result has in each bootstrap
     resample (`irap_evaluation.resample_model_metrics`): (num_resamples,) float32 arrays, which
     are half the size of float64 ones and precise enough for intervals and differences."""
     names = [n for n in RESAMPLED_METRIC_NAMES if n in result.metrics.names]
@@ -174,13 +174,13 @@ def resample_result(result: ie.EvaluationResult,
 
 
 def metric_values_to_float32(values: ie.MetricValues[np.ndarray]) -> ie.MetricValues[np.ndarray]:
-    """Converts resampled values to float32, in which they are stored (`resample_result`)."""
+    """Convert resampled values to float32, in which they are stored (`resample_result`)."""
     return ie.map_metric_values(lambda v: v.astype(np.float32), values)
 
 
 def _make_code_probe_predictions(
         evaluation_set: ie.EvaluationSet) -> tuple[ie.Predictions, ie.Predictions]:
-    """Makes random probabilistic and hard predictions of a method for the segments of
+    """Make random probabilistic and hard predictions of a method for the segments of
     `evaluation_set` (`compute_scoring_code_fingerprint`)."""
     rng = np.random.default_rng(0)
     header = ie.PredictionHeader(
@@ -201,7 +201,7 @@ def _make_code_probe_predictions(
 
 @functools.cache
 def compute_scoring_code_fingerprint(settings: ScoringSettings) -> str:
-    """Computes a SHA-256 of the scores and resampled values (`resample_result`, with 20
+    """Compute a SHA-256 of the scores and resampled values (`resample_result`, with 20
     resamples) of random predictions on a small synthetic evaluation set, which changes if the
     code of scoring or resampling, e.g. of irap_evaluation or of NumPy's random generator, gives
     other values.
@@ -242,7 +242,7 @@ def _combine_evaluation_set_fingerprints(evaluation_sets: T.Iterable[ie.Evaluati
 def get_evaluation_sets_fingerprint(context: DatasetContext, split: str,
                                     context_offsets: T.Sequence[int] | None,
                                     in_split_offsets: T.Sequence[int]) -> str:
-    """Computes a SHA-256 of the fingerprints of the evaluation sets that a submission can be
+    """Compute a SHA-256 of the fingerprints of the evaluation sets that a submission can be
     scored on (see `DatasetContext.get_submission_evaluation_sets`).
 
     Raises:
@@ -322,7 +322,7 @@ class SubmissionScoring:
     evaluation_set_scores: tuple[EvaluationSetScores, ...] = ()
 
     def get_scores(self, evaluation_set: str) -> EvaluationSetScores | None:
-        """Returns the scores on the evaluation set with this name, None if it is not scored on
+        """Return the scores on the evaluation set with this name, None if it is not scored on
         it. The scores on the model-compatible set (`irap_evaluation.MODEL_COMPATIBLE_SET_NAME`)
         are those of `model_compatible_set`, so they can be of a shared set."""
         name = (self.model_compatible_set if evaluation_set == ie.MODEL_COMPATIBLE_SET_NAME
@@ -341,19 +341,19 @@ def make_unscored_scoring(submission_id: int, status: T.Literal["failed", "error
 
 
 def metric_values_to_json(values: ie.MetricValues[float]) -> str:
-    """Encodes metric values as the JSON of the cache, which keeps NaN and infinite values,
+    """Encode metric values as the JSON of the cache, which keeps NaN and infinite values,
     unlike standard JSON and `evaluation_report.to_json_dict`."""
     return json.dumps(dc.asdict(values))
 
 
 def metric_values_from_json(text: str) -> ie.MetricValues[float]:
-    """Decodes the JSON of `metric_values_to_json`."""
+    """Decode the JSON of `metric_values_to_json`."""
     values = json.loads(text)
     return ie.MetricValues(aggregates=values["aggregates"], per_attribute=values["per_attribute"])
 
 
 def resamples_to_bytes(resamples: ie.MetricValues[np.ndarray]) -> bytes:
-    """Encodes resampled values (`resample_result`) as a line of JSON with the metric names and
+    """Encode resampled values (`resample_result`) as a line of JSON with the metric names and
     attributes, followed by the (K, B) little-endian float32 values in their order."""
     names = {"aggregates": list(resamples.aggregates),
              "per_attribute": {n: list(a) for n, a in resamples.per_attribute.items()}}
@@ -362,7 +362,7 @@ def resamples_to_bytes(resamples: ie.MetricValues[np.ndarray]) -> bytes:
 
 
 def resamples_from_bytes(data: bytes) -> ie.MetricValues[np.ndarray]:
-    """Decodes `resamples_to_bytes` to read-only float32 arrays."""
+    """Decode `resamples_to_bytes` to read-only float32 arrays."""
     header, values_data = data.split(b"\n", 1)
     names = json.loads(header)
     num_values = len(names["aggregates"]) + sum(len(a) for a in names["per_attribute"].values())
@@ -435,7 +435,7 @@ class ScoreStore:
         initialize_schema(self.database_path, _SCHEMA, SCORE_CACHE_VERSION, "score cache", {})
 
     def delete_scorings_of_deleted_submissions(self) -> None:
-        """Deletes the scorings of the submissions that are no longer in the archive, with their
+        """Delete the scorings of the submissions that are no longer in the archive, with their
         scores.
 
         One statement reads the archive and deletes, so a scoring that is stored before a
@@ -447,7 +447,7 @@ class ScoreStore:
                                " (SELECT id FROM archive.submissions)")
 
     def get_scorings(self, submission_ids: T.Iterable[int]) -> dict[int, SubmissionScoring]:
-        """Returns submission id -> its stored scoring, for those of `submission_ids` that have
+        """Return submission id -> its stored scoring, for those of `submission_ids` that have
         one."""
         where = "WHERE submission_id IN (SELECT value FROM json_each(?))"
         parameters = (json.dumps(list(submission_ids)),)
@@ -474,7 +474,7 @@ class ScoreStore:
     def set_scoring(self, scoring: SubmissionScoring,
                     reports: T.Mapping[str, T.Mapping[str, T.Any]],
                     resamples: T.Mapping[str, ie.MetricValues[np.ndarray]]) -> None:
-        """Stores a scoring, replacing the previous one of the submission. If the submission has
+        """Store a scoring, replacing the previous one of the submission. If the submission has
         been deleted, e.g. while it was scored, the scoring is deleted again
         (`delete_scorings_of_deleted_submissions`).
 
@@ -514,7 +514,7 @@ class ScoreStore:
 
     def get_score_report(self, submission_id: int,
                          evaluation_set: str) -> dict[str, T.Any] | None:
-        """Returns the `evaluation_report.to_json_dict` document of a submission on an evaluation
+        """Return the `evaluation_report.to_json_dict` document of a submission on an evaluation
         set, None if it is not scored on it."""
         with connect(self.database_path) as connection:
             row = connection.execute(
@@ -524,7 +524,7 @@ class ScoreStore:
 
     def get_resamples(self, submission_id: int, evaluation_set: str,
                       evaluation_set_fingerprint: str) -> ie.MetricValues[np.ndarray]:
-        """Returns the resampled values (`resample_result`) of a submission on an evaluation set.
+        """Return the resampled values (`resample_result`) of a submission on an evaluation set.
 
         Raises:
             LookupError: If they are not stored for the set with this fingerprint, e.g. since the
@@ -542,7 +542,7 @@ class ScoreStore:
 
 
 def remove_class_scores(report: T.Mapping[str, T.Any]) -> dict[str, T.Any]:
-    """Returns a copy of a score report (`ScoreStore.get_score_report`) with its per-class scores
+    """Return a copy of a score report (`ScoreStore.get_score_report`) with its per-class scores
     and confusion matrices (`classes`) set to None, e.g. for a protected split
     (`config.DatasetConfig.is_protected_split`)."""
     return {**report, "classes": None}
@@ -550,7 +550,7 @@ def remove_class_scores(report: T.Mapping[str, T.Any]) -> dict[str, T.Any]:
 
 def is_scoring_current(scoring: SubmissionScoring, submission: Submission,
                        context: DatasetContext, settings: ScoringSettings) -> bool:
-    """Checks whether a scoring holds for the current settings and evaluation sets, so that the
+    """Check whether a scoring holds for the current settings and evaluation sets, so that the
     submission need not be scored again. An 'error' scoring is not current."""
     if scoring.status == "error" or scoring.settings_fingerprint != settings.fingerprint:
         return False
@@ -564,7 +564,7 @@ def is_scoring_current(scoring: SubmissionScoring, submission: Submission,
 
 def get_unscored_reason(scoring: SubmissionScoring | None, is_current: bool,
                         is_pending: bool) -> str | None:
-    """Explains why a submission has no current scores. Returns None if it has them.
+    """Explain why a submission has no current scores. Return None if it has them.
 
     Args:
         scoring: Its stored scoring, or None.
@@ -586,7 +586,7 @@ def score_submission(
         archive: ModelArchive, context: DatasetContext, submission: Submission,
         settings: ScoringSettings
 ) -> tuple[SubmissionScoring, dict[str, dict[str, T.Any]], dict[str, ie.MetricValues[np.ndarray]]]:
-    """Scores a stored submission on its evaluation sets.
+    """Score a stored submission on its evaluation sets.
 
     A `ValueError`, e.g. of a file without context offsets that lacks segments of a new metadata
     build or of a split that is not in the metadata, gives a 'failed' scoring with its message.

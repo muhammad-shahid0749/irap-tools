@@ -20,7 +20,7 @@ from irap_evaluation_server.scoring import RESAMPLED_METRIC_NAMES
 
 
 def get_method_intervals(worker, row):
-    """Computes the intervals of a method from its stored resampled values, as the pages do."""
+    """Compute the intervals of a method from its stored resampled values, as the pages do."""
     return ie.map_metric_values(
         lambda v: ie.compute_percentile_interval(v, worker.settings.confidence),
         worker.get_method_resamples(row, RESAMPLED_METRIC_NAMES))

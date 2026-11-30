@@ -23,7 +23,7 @@ def _write_json(path: Path, obj) -> None:
 
 
 def write_dataset(root: Path, coded_attrs=ATTRS) -> tuple[Path, Path]:
-    """Writes one road of labeled segments L0..L3 interleaved with unlabeled U0..U3.
+    """Write one road of labeled segments L0..L3 interleaved with unlabeled U0..U3.
 
     The road sequence mirrors `interleave_unlabeled_into_road_sequences` of the Vietnam data
     preparation. Labeled segments have the first code of each attribute in `coded_attrs`.

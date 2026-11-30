@@ -44,17 +44,17 @@ class MethodologySection:
 
 
 def _format_percent(fraction: float) -> str:
-    """Formats a fraction as a percentage without trailing zeros, e.g. '2.5%' or '95%'."""
+    """Format a fraction as a percentage without trailing zeros, e.g. '2.5%' or '95%'."""
     return f"{fraction * 100:g}%"
 
 
 def _format_offsets_as_text(offsets: T.Iterable[int]) -> str:
-    """`format_offsets` with the minus signs of running text, e.g. '−4 to 0'."""
+    """Return `format_offsets` with the minus signs of running text, e.g. '−4 to 0'."""
     return format_offsets(offsets).replace("-", "−")
 
 
 def _format_reference_window(preset: DatasetPreset) -> str:
-    """Formats the reference context offsets and in-split offsets of a release, e.g. '−14 to 10,
+    """Format the reference context offsets and in-split offsets of a release, e.g. '−14 to 10,
     with −10 to 10 in the split'."""
     window = _format_offsets_as_text(preset.reference_context_offsets)
     if not preset.reference_in_split_offsets:
@@ -64,14 +64,14 @@ def _format_reference_window(preset: DatasetPreset) -> str:
 
 
 def _get_interval_probabilities(confidence: float) -> tuple[float, float]:
-    """Returns the probabilities of the quantiles that bound a central interval with this
+    """Return the probabilities of the quantiles that bound a central interval with this
     confidence, e.g. (0.025, 0.975)."""
     upper_probability = (1 + confidence) / 2
     return 1 - upper_probability, upper_probability
 
 
 def compute_t_quantile(probability: float, degrees_of_freedom: T.Literal[1, 2]) -> float:
-    """Computes a quantile of Student's t-distribution with 1 or 2 degrees of freedom, which have
+    """Compute a quantile of Student's t-distribution with 1 or 2 degrees of freedom, which have
     closed forms."""
     if degrees_of_freedom == 1:
         return math.tan(math.pi * (probability - 0.5))
@@ -177,12 +177,12 @@ predictions only, mF1 here is computed over all segments, with the reviewed ones
 
 
 def _join_words(words: T.Sequence[str]) -> str:
-    """Joins words as in a sentence, e.g. 'a, b and c'."""
+    """Join words as in a sentence, e.g. 'a, b and c'."""
     return ", ".join(words[:-1]) + " and " + words[-1] if len(words) > 1 else "".join(words)
 
 
 def _make_metrics_markdown(shown_metrics: ShownMetrics) -> str:
-    """Makes the text of the metrics section.
+    """Make the text of the metrics section.
 
     Args:
         shown_metrics: The shown attribute aggregates, whose per-attribute metrics the text
@@ -393,7 +393,7 @@ whose models used the shown split:
 
 
 def check_described_settings(settings: ScoringSettings) -> None:
-    """Checks that the text describes how the settings score invalid attribute predictions,
+    """Check that the text describes how the settings score invalid attribute predictions,
     missing attributes and missing segments.
 
     Raises:
@@ -409,7 +409,7 @@ def check_described_settings(settings: ScoringSettings) -> None:
 
 def make_methodology_sections(settings: ScoringSettings, dataset_names: T.Sequence[str],
                               shown_metrics: ShownMetrics) -> list[MethodologySection]:
-    """Makes the sections of the Methodology page.
+    """Make the sections of the Methodology page.
 
     Args:
         dataset_names: The configured datasets, whose reference windows the text gives.

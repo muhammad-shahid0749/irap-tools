@@ -48,13 +48,13 @@ def is_unlabeled_split(split: str) -> bool:
 
 
 def seg_id_from_image_name(file_name: str) -> str | None:
-    """Returns the seg_id of a segment image file name without leading zeros, or None."""
+    """Return the seg_id of a segment image file name without leading zeros, or None."""
     m = SEG_IMAGE_NAME_RE.match(file_name)
     return str(int(m["seg_id"])) if m else None
 
 
 def video_dir_from_image_name(file_name: str) -> str | None:
-    """Returns the video_dir of a segment image file name, or None.
+    """Return the video_dir of a segment image file name, or None.
 
     The video folder an image belongs in is recoverable from its name alone,
     independent of how deeply the image was wrapped inside its source archive.
@@ -64,7 +64,7 @@ def video_dir_from_image_name(file_name: str) -> str | None:
 
 
 def index_images_by_seg_id(images_dir: Path) -> dict[str, list[Path]]:
-    """Indexes the segment images under *images_dir*, at any depth, by seg_id."""
+    """Index the segment images under *images_dir*, at any depth, by seg_id."""
     index: dict[str, list[Path]] = {}
     for path in sorted(images_dir.rglob("*.png")):
         seg_id = seg_id_from_image_name(path.name)

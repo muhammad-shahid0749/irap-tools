@@ -46,7 +46,7 @@ ROW_LOCATION_COLUMNS = ["source_file", "source_row"]
 
 
 def load_coding_tables(inputs: ParseInputs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Concatenates the rows of the coding tables that parse_coding_tables.py reads.
+    """Concatenate the rows of the coding tables that parse_coding_tables.py reads.
 
     Returns:
         The rows, and for each row its file name, Excel row number and seg_id (None if it has
@@ -72,7 +72,7 @@ def load_coding_tables(inputs: ParseInputs) -> tuple[pd.DataFrame, pd.DataFrame]
 
 def select_split_rows(table: pd.DataFrame, row_seg_ids: pd.Series,
                       split_to_seg_ids: T.Mapping[str, T.Sequence[str]]) -> pd.DataFrame:
-    """Selects the rows of `table` whose seg_id is in a split, and adds the column SPLIT_COLUMN.
+    """Select the rows of `table` whose seg_id is in a split, and add the column SPLIT_COLUMN.
 
     Args:
         table: The rows of coding tables.
@@ -92,7 +92,7 @@ def select_split_rows(table: pd.DataFrame, row_seg_ids: pd.Series,
 
 def write_split_coding_table(path: Path, table: pd.DataFrame, row_seg_ids: pd.Series,
                              split_to_seg_ids: T.Mapping[str, T.Sequence[str]]) -> None:
-    """Writes the rows that :func:`select_split_rows` selects to an .xlsx file."""
+    """Write the rows that :func:`select_split_rows` selects to an .xlsx file."""
     split_table = select_split_rows(table, row_seg_ids, split_to_seg_ids)
     split_table.to_excel(path, index=False, engine="openpyxl")
     print(f"Wrote {path} ({len(split_table)} rows: "

@@ -60,7 +60,7 @@ class NearestSplit:
 
 def find_nearest_split(points: np.ndarray, split_to_points: T.Mapping[str, np.ndarray]
                        ) -> NearestSplit:
-    """Finds the split with the reference point nearest to one of `points`.
+    """Find the split with the reference point nearest to one of `points`.
 
     Args:
         points: The (latitude, longitude) of the points of a sequence in degrees, shape (N, 2).
@@ -81,7 +81,7 @@ def find_nearest_split(points: np.ndarray, split_to_points: T.Mapping[str, np.nd
 
 def get_split_to_points(sequence_to_points: T.Mapping[str, np.ndarray],
                         sequence_to_split: T.Mapping[str, str]) -> dict[str, np.ndarray]:
-    """Returns the points, shape (M, 2), of the sequences of each split in `sequence_to_split`."""
+    """Return the points, shape (M, 2), of the sequences of each split in `sequence_to_split`."""
     split_to_point_arrays = defaultdict(list)
     for seq, split in sequence_to_split.items():
         split_to_point_arrays[split].append(sequence_to_points[seq])
@@ -93,7 +93,7 @@ def assign_nearest_splits(
     sequence_to_split: T.Mapping[str, str],
     split_to_reference_points: T.Mapping[str, np.ndarray],
 ) -> tuple[dict[str, str], dict[str, NearestSplit]]:
-    """Assigns each unassigned sequence that is clearly nearest to one split to that split.
+    """Assign each unassigned sequence that is clearly nearest to one split to that split.
 
     Args:
         sequence_to_points: The (latitude, longitude) of the points of each sequence in
@@ -119,7 +119,7 @@ def assign_nearest_splits(
 
 def print_assignment_report(layer: split_editor.Layer,
                             sequence_to_nearest_split: T.Mapping[str, NearestSplit]) -> None:
-    """Prints the nearest split of each sequence that was unassigned, the least clear first."""
+    """Print the nearest split of each sequence that was unassigned, the least clear first."""
 
     def format_split(split: str) -> str:
         return "unassigned labeled sequence" if split == UNASSIGNED else layer.split_key(split)

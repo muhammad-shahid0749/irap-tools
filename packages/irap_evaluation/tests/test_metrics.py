@@ -58,7 +58,7 @@ _CONFUSION_MATRIX_WITH_UNLABELED_CLASSES = np.array(
 
 
 def _compute_statistics_with_unlabeled_class():
-    """Computes statistics of 3 classes with the class NLL [ln(2) / 2, -ln(0.75), NaN]."""
+    """Compute statistics of 3 classes with the class NLL [ln(2) / 2, -ln(0.75), NaN]."""
     targets = np.array([0, 0, 1])
     probs = np.array([[0.5, 0.5, 0], [1.0, 0.0, 0], [0.25, 0.75, 0]])
     return compute_classification_statistics(targets, probs.argmax(1), 3, probs=probs)
@@ -185,7 +185,7 @@ def test_hard_statistics_refuse_metrics_of_distributions():
 
 
 def _compute_statistics_of_confidences(targets, predicted_indices, confidences, num_classes=2):
-    """Computes the statistics of predictions with the given confidences."""
+    """Compute the statistics of predictions with the given confidences."""
     targets, predicted_indices = np.array(targets), np.array(predicted_indices)
     probs = np.zeros((len(targets), num_classes))
     probs[np.arange(len(targets)), predicted_indices] = confidences

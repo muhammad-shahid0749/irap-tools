@@ -17,7 +17,7 @@ ATTRIBUTES = ["Lane width", "Curvature", "Number of lanes"]
 
 
 def _align_models(archive, dataset_contexts, evaluation_set, is_hard=False):
-    """Aligns two models, of which A has invalid predictions of 'Lane width'."""
+    """Align two models, of which A has invalid predictions of 'Lane width'."""
     model_a = make_model(dataset_contexts, "a", is_hard=is_hard)
     predictions_seq = [
         invalidate_attribute_predictions(model_a, "Lane width",
@@ -29,7 +29,7 @@ def _align_models(archive, dataset_contexts, evaluation_set, is_hard=False):
 
 
 def _list_expected(labeled_aligned_seq, attributes, require_all_models):
-    """Lists (attribute, segment index, mean label probability) of the candidates, in their
+    """List (attribute, segment index, mean label probability) of the candidates, in their
     order, segment by segment."""
     evaluation_set = labeled_aligned_seq[0][1].evaluation_set
     expected = []
@@ -58,7 +58,7 @@ def _to_tuples(candidates):
 
 
 def _assert_tuples_match(tuples, expected):
-    """Compares (attribute, segment index, mean label probability) tuples. Attributes and segment
+    """Compare (attribute, segment index, mean label probability) tuples. Attributes and segment
     indices have to be equal, mean label probabilities approximately equal."""
     assert [(attribute, i) for attribute, i, _ in tuples] == [
         (attribute, i) for attribute, i, _ in expected]

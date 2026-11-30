@@ -83,7 +83,7 @@ class Account:
 
 
 def can_write(account: Account | None) -> bool:
-    """Returns whether an account, or a visitor (None), may change the archive."""
+    """Return whether an account, or a visitor (None), may change the archive."""
     return account is not None and account.permission in ("write", "admin")
 
 
@@ -92,13 +92,13 @@ def is_admin(account: Account | None) -> bool:
 
 
 def can_see_class_scores(account: Account | None, config: DatasetConfig, split: str) -> bool:
-    """Returns whether an account, or a visitor (None), can see the per-class scores of a split,
+    """Return whether an account, or a visitor (None), can see the per-class scores of a split,
     which are only for admins on a protected split (`DatasetConfig.is_protected_split`)."""
     return is_admin(account) or not config.is_protected_split(split)
 
 
 def hash_password(password: str) -> str:
-    """Hashes a password with a new salt, as 'scrypt$N$r$p$<salt hex>$<hash hex>'."""
+    """Hash a password with a new salt, as 'scrypt$N$r$p$<salt hex>$<hash hex>'."""
     salt = secrets.token_bytes(16)
     password_hash = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R,
                                    p=_SCRYPT_P, maxmem=_SCRYPT_MAX_MEMORY, dklen=_HASH_LENGTH)
@@ -125,7 +125,7 @@ def is_password_correct(password: str, password_hash: str) -> bool:
 
 
 def check_account_name(name: str) -> str:
-    """Strips an account name.
+    """Strip an account name.
 
     Raises:
         ValueError: If it is empty, longer than `MAX_ACCOUNT_NAME_LENGTH`, or has characters
@@ -169,7 +169,7 @@ def _check_name_is_free(connection: sqlite3.Connection, name: str) -> None:
 
 def _get_account_changed_by_admin(connection: sqlite3.Connection, name: str,
                                   actor: str) -> Account:
-    """Returns the account that the admin `actor` changes.
+    """Return the account that the admin `actor` changes.
 
     Raises:
         ValueError: If `actor` is not an admin, e.g. after another admin changed it.
@@ -214,7 +214,7 @@ class AccountStore:
         initialize_schema(self.database_path, _SCHEMA, SCHEMA_VERSION, "accounts", _MIGRATIONS)
 
     def list_accounts(self) -> list[Account]:
-        """Returns the accounts in the order of registration."""
+        """Return the accounts in the order of registration."""
         with connect(self.database_path) as connection:
             rows = connection.execute("SELECT * FROM accounts ORDER BY rowid").fetchall()
         return [_to_account(row) for row in rows]
@@ -228,7 +228,7 @@ class AccountStore:
             return _find_account(connection, name)
 
     def verify(self, name: str, password: str) -> Account | None:
-        """Returns the account if the password is correct, otherwise None. Takes about as long
+        """Return the account if the password is correct, otherwise None. Take about as long
         for an unknown name, so that the time does not reveal which names exist."""
         account = self.find_account(name)
         if account is None:
@@ -237,7 +237,7 @@ class AccountStore:
         return account if is_password_correct(password, account.password_hash) else None
 
     def register(self, name: str, password: str) -> Account:
-        """Adds an account: an admin if it is the first one, otherwise one that can view.
+        """Add an account: an admin if it is the first one, otherwise one that can view.
 
         Raises:
             ValueError: See `check_account_name` and `check_new_password`, or if the name is
@@ -261,7 +261,7 @@ class AccountStore:
         return account
 
     def set_permission(self, name: str, permission: Permission, actor: str) -> Account:
-        """Changes the permission of an account. Its sessions get it on their next check.
+        """Change the permission of an account. Its sessions get it on their next check.
 
         Args:
             actor: The name of the admin who changes it.
@@ -284,7 +284,7 @@ class AccountStore:
         return dc.replace(account, permission=permission)
 
     def remove_account(self, name: str, actor: str) -> Account:
-        """Removes an account, which ends its sessions. The action log keeps its name.
+        """Remove an account, which ends its sessions. The action log keeps its name.
 
         Args:
             actor: The name of the admin who removes it.

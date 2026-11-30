@@ -42,7 +42,7 @@ class EnsemblePlan:
     split_to_missing: T.Mapping[str, tuple[str, ...]]
 
     def make_model_info(self) -> ie.ModelInfo:
-        """Makes the model of the ensemble, with the default method name and its training and
+        """Make the model of the ensemble, with the default method name and its training and
         early stopping splits (`irap_evaluation.make_composite_model_info`). The files of a
         member have the same training and early stopping splits, so those of any split are
         used."""
@@ -103,8 +103,8 @@ def prepare_ensemble(
     description: str | None,
     missing_segment_policy: ie.MissingSegmentPolicy,
 ) -> ModelUpdate:
-    """Makes the ensemble of each split of a plan, checks each as an upload
-    (`DatasetContext.check_new_predictions`), and plans storing them as the submissions of their
+    """Make the ensemble of each split of a plan, check each as an upload
+    (`DatasetContext.check_new_predictions`), and plan storing them as the submissions of their
     model (`ModelArchive.plan_model_update`). They replace all files of the model, so that its
     files are of the same members, and the update is refused if a member's file changes before
     it is applied.

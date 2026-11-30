@@ -36,7 +36,7 @@ def reference_set(dataset_contexts):
 
 @pytest.fixture
 def two_split_contexts(metadata_dir):
-    """The dataset with the split `OTHER_SPLIT`, which has the segments of `SPLIT`."""
+    """Make the dataset with the split `OTHER_SPLIT`, which has the segments of `SPLIT`."""
     splits_path = metadata_dir / MetaFiles.SPLITS
     splits = json.loads(splits_path.read_text(encoding="utf-8"))
     splits[OTHER_SPLIT] = splits[SPLIT]
@@ -47,7 +47,7 @@ def two_split_contexts(metadata_dir):
 
 @pytest.fixture
 def split_boundary_contexts(metadata_dir):
-    """The dataset with the second segment of the first road, '0001', in the split 'train'
+    """Make the dataset with the second segment of the first road, '0001', in the split 'train'
     instead of `SPLIT`, so that the previous segment of '0002' is in another split."""
     splits_path = metadata_dir / MetaFiles.SPLITS
     splits = json.loads(splits_path.read_text(encoding="utf-8"))

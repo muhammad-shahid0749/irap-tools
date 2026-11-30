@@ -32,7 +32,7 @@ class ScoredModel:
 
 def get_model_evaluation_set(context: DatasetContext,
                              scored_model: ScoredModel) -> ie.EvaluationSet:
-    """Returns the evaluation set that the scores of a model are of.
+    """Return the evaluation set that the scores of a model are of.
 
     Raises:
         ValueError: If the submission no longer has the set, or the set has changed since the
@@ -109,7 +109,7 @@ class MethodScores:
 def select_scored_models(submissions: T.Iterable[Submission],
                          submission_id_to_scoring: T.Mapping[int, SubmissionScoring],
                          evaluation_set: str) -> list[ScoredModel]:
-    """Selects the submissions that are scored on the evaluation set with this name, with those
+    """Select the submissions that are scored on the evaluation set with this name, with those
     scores (`scoring.SubmissionScoring.get_scores`). On the model-compatible set, these are the
     scores of a shared set for a model whose context offsets and in-split offsets select the
     segments of that set.
@@ -128,7 +128,7 @@ def select_scored_models(submissions: T.Iterable[Submission],
 
 def group_scored_models_by_method(
         models: T.Iterable[ScoredModel]) -> dict[str, list[ScoredModel]]:
-    """Groups models by method name, in the order of their submission ids."""
+    """Group models by method name, in the order of their submission ids."""
     method_to_models: dict[str, list[ScoredModel]] = {}
     for model in sorted(models, key=lambda m: m.submission.id):
         method_to_models.setdefault(model.submission.model.method_name, []).append(model)
@@ -136,14 +136,14 @@ def group_scored_models_by_method(
 
 
 def are_scored_on_same_set(models: T.Iterable[ScoredModel]) -> bool:
-    """Checks whether models are scored on the same evaluation set (the same fingerprint), so
+    """Check whether models are scored on the same evaluation set (the same fingerprint), so
     that their resampled values are paired: of the same resamples of the same road sequences."""
     return len({m.scores.evaluation_set_fingerprint for m in models}) <= 1
 
 
 def find_common_evaluation_set(context: DatasetContext,
                                models: T.Sequence[ScoredModel]) -> ie.EvaluationSet | None:
-    """Returns the evaluation set that all models are scored on (`are_scored_on_same_set`), or
+    """Return the evaluation set that all models are scored on (`are_scored_on_same_set`), or
     None if they are scored on different sets, e.g. model-compatible sets of different context
     offsets or in-split offsets.
 
@@ -156,7 +156,7 @@ def find_common_evaluation_set(context: DatasetContext,
 
 
 def get_combination_error(models: T.Sequence[ScoredModel]) -> str | None:
-    """Returns why the models cannot be combined in means (`compute_method_scores`) or resampled
+    """Return why the models cannot be combined in means (`compute_method_scores`) or resampled
     values (`combine_method_resamples`), or None if they can."""
     if not models:
         return "At least one model is required."
@@ -175,7 +175,7 @@ def get_combination_error(models: T.Sequence[ScoredModel]) -> str | None:
 
 def compute_method_scores(method_name: str, models: T.Sequence[ScoredModel],
                           attributes: T.Sequence[str]) -> MethodScores:
-    """Computes the means over the models of a method of their metrics over `attributes`.
+    """Compute the means over the models of a method of their metrics over `attributes`.
 
     Errors of combining the models, and attributes that they are not scored on, are in
     `MethodScores.error`, so that a page can show them next to the other methods.
@@ -203,7 +203,7 @@ def combine_method_resamples(method_name: str,
                              model_resamples: T.Sequence[ie.MetricValues[np.ndarray]],
                              attributes: T.Sequence[str], metric_names: T.Collection[str],
                              seed: int) -> ie.MetricValues[np.ndarray]:
-    """Computes the resampled values of a method over `attributes` from those of its models
+    """Compute the resampled values of a method over `attributes` from those of its models
     (`scoring.ScoreStore.get_resamples`): their aggregates over the attributes
     (`irap_evaluation.select_metric_attributes`), combined with the variation between the models
     (`irap_evaluation.combine_model_resamples`). The values are float32, like the stored ones.

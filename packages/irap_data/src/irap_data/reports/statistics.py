@@ -56,7 +56,7 @@ def select_segments(
     selection: SelectionKind,
     context_offsets: T.Sequence[int] | None = None,
 ) -> dict[str, list[int]]:
-    """Selects the segments of `split` that `selection` counts (see `SELECTION_DESCRIPTIONS`).
+    """Select the segments of `split` that `selection` counts (see `SELECTION_DESCRIPTIONS`).
 
     Args:
         dataset_name: A key of `DATASET_PRESETS`.
@@ -92,7 +92,7 @@ def compute_sequence_indices(
     sequence_index: T.Mapping[str, tuple[str, int]],
     segment_ids: T.Sequence[str],
 ) -> np.ndarray:
-    """Numbers the road sequences of segments in the order of their first segment.
+    """Number the road sequences of segments in the order of their first segment.
 
     Args:
         sequence_index: Segment ID -> (road ID, position), e.g. `IRAPMetadata.sequence_index`.
@@ -115,7 +115,7 @@ def compute_num_sequences_per_class(
     sequence_indices: np.ndarray,
     num_classes: int,
 ) -> np.ndarray:
-    """Counts the road sequences that contain each class of one attribute.
+    """Count the road sequences that contain each class of one attribute.
 
     Args:
         class_indices: (N,) class indices, `IGNORE_LABEL_INDEX` where a segment has no label.
@@ -216,7 +216,7 @@ def compute_attribute_distributions(
     labels: np.ndarray,
     sequence_indices: np.ndarray,
 ) -> tuple[AttributeDistribution, ...]:
-    """Computes the class distribution of each attribute.
+    """Compute the class distribution of each attribute.
 
     Args:
         labels: (N, A) class indices in `vocabulary` order, `IGNORE_LABEL_INDEX` for no label.
@@ -238,16 +238,16 @@ def compute_attribute_distributions(
 
 
 def compute_total_variation_distance(a: AttributeDistribution, b: AttributeDistribution) -> float:
-    """The total variation distance between the class distributions of two segment sets: the
-    share of labels that would have to change class for the distributions to match. NaN if one
-    of them has no label."""
+    """Compute the total variation distance between the class distributions of two segment sets:
+    the share of labels that would have to change class for the distributions to match. NaN if
+    one of them has no label."""
     return float(0.5 * np.abs(a.labeled_shares - b.labeled_shares).sum())
 
 
 def compute_majority_accuracy(train: AttributeDistribution,
                               evaluated: AttributeDistribution) -> float:
-    """The accuracy on `evaluated` of predicting the most frequent class of `train`. NaN if one
-    of them has no label."""
+    """Compute the accuracy on `evaluated` of predicting the most frequent class of `train`. NaN
+    if one of them has no label."""
     if not (train.is_labeled and evaluated.is_labeled):
         return np.nan
     return float(evaluated.labeled_shares[np.argmax(train.num_segments)])
@@ -278,7 +278,7 @@ def sort_distributions(
     attribute_order: str = "schema",
     class_order: str = "schema",
 ) -> list[AttributeDistribution]:
-    """Reorders attributes and the classes of each attribute. The sort is stable, so ties keep
+    """Reorder attributes and the classes of each attribute. The sort is stable, so ties keep
     the schema order.
 
     Args:
@@ -340,7 +340,7 @@ def compute_selection_statistics(
     metadata: IRAPMetadata,
     segment_id_to_labels: T.Mapping[str, T.Sequence[int]],
 ) -> SelectionStatistics:
-    """Computes the statistics of the segments that `select_segments` selects."""
+    """Compute the statistics of the segments that `select_segments` selects."""
     segment_ids = tuple(segment_id_to_labels)
     vocabulary = metadata.vocabulary
     labels = compute_label_matrix(segment_id_to_labels, segment_ids,
@@ -406,7 +406,7 @@ class DatasetStatistics:
         return _get_selections(self.model_context_offsets)
 
     def get_context_offsets(self, selection: SelectionKind) -> tuple[int, ...] | None:
-        """The context offsets that `selection` requires a complete window for, if any."""
+        """Return the context offsets that `selection` requires a complete window for, if any."""
         return {"labeled": None, "with_context": tuple(self.preset.reference_context_offsets),
                 "model": self.model_context_offsets}[selection]
 
@@ -422,7 +422,8 @@ class DatasetStatistics:
     def get_split_distributions(
         self, selection: SelectionKind,
     ) -> dict[str, tuple[AttributeDistribution, ...]]:
-        """Split -> attribute distributions, for the splits with segments in `selection`."""
+        """Map each split to its attribute distributions, for the splits with segments in
+        `selection`."""
         return {s.split: s.selections[selection].distributions for s in self.splits
                 if s.selections and s.selections[selection].num_segments}
 
@@ -434,7 +435,7 @@ def compute_dataset_statistics(
     splits: T.Sequence[str] | None = None,
     model_context_offsets: T.Sequence[int] | None = None,
 ) -> DatasetStatistics:
-    """Computes the statistics of the splits of a release in the 'labeled' and
+    """Compute the statistics of the splits of a release in the 'labeled' and
     'with_context' selections, and in the 'model' selection if `model_context_offsets` are given.
 
     Args:

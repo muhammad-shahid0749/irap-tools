@@ -95,7 +95,7 @@ def test_compare_methods(metadata, reference_set, predictions):
 
 
 def _to_bounds(intervals):
-    """(num_intervals, 2) the bounds of `MetricValues` of intervals."""
+    """Return the (num_intervals, 2) bounds of `MetricValues` of intervals."""
     per_attribute = [i for attr_to_interval in intervals.per_attribute.values()
                      for i in attr_to_interval.values()]
     return np.array([(i.low, i.high) for i in [*intervals.aggregates.values(), *per_attribute]])

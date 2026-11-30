@@ -35,7 +35,7 @@ _SPLIT_USE_MARKS: dict[ie.SplitUse, str] = {"training": "training", "early_stopp
 
 
 def _make_submission_cell_html(summary: ModelSummary, split: str) -> str:
-    """Makes the cell of a split: a link to the model page with the scores of its submission,
+    """Make the cell of a split: a link to the model page with the scores of its submission,
     the submission details in the title, and a mark if the model used the split, with
     the explanation in its title."""
     submission = summary.split_to_submission.get(split)
@@ -69,7 +69,7 @@ def _make_summary_cells_html(summary: ModelSummary, has_description_column: bool
 
 
 def _make_method_row_html(group: MethodGroup, num_columns: int) -> str:
-    """Makes the row of a method above its models: its shown name as a link to the Method page,
+    """Make the row of a method above its models: its shown name as a link to the Method page,
     its method name if it differs, both cut off at the end of the row if long, the method name
     first, and its training and early stopping splits."""
     info = group.model_info
@@ -91,7 +91,7 @@ def _make_method_row_html(group: MethodGroup, num_columns: int) -> str:
 def make_models_table_html(groups: T.Sequence[MethodGroup], split_names: T.Sequence[str], *,
                            has_method_rows: bool = True, has_description_column: bool = True,
                            selected_model_ids: T.Collection[int] | None = None) -> str:
-    """Makes the table of the models of methods of a dataset
+    """Make the table of the models of methods of a dataset
     (`model_listing.summarize_models_by_method`), with a column per split. A model is labeled by
     its seed, with its full label as the tooltip, since the method row above it or the page names
     its method.
@@ -131,7 +131,7 @@ def make_models_table_html(groups: T.Sequence[MethodGroup], split_names: T.Seque
 
 
 def make_check_models_js(selected_model_ids: T.Collection[int]) -> str:
-    """Makes JavaScript that checks the checkboxes of the selected models in the tables of the
+    """Make JavaScript that checks the checkboxes of the selected models in the tables of the
     page (`make_models_table_html`) and unchecks the others, e.g. after a selection by the
     server. Unlike new table HTML, this is not ignored by a `ui.html` whose content is
     unchanged, which it may be after a click on a checkbox."""

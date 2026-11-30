@@ -11,7 +11,7 @@ PARQUET_MEDIA_TYPE = "application/vnd.apache.parquet"
 
 def make_prepared_download_response(path: Path, write_file: T.Callable[[Path], None], *,
                                     file_name: str, media_type: str) -> FileResponse:
-    """Writes a file for a download, and makes the response that sends it and then removes it.
+    """Write a file for a download, and make the response that sends it and then removes it.
 
     The file is also removed if writing fails.
 

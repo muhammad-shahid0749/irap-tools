@@ -61,7 +61,7 @@ _UPLOAD_TOO_LARGE_MESSAGE = f"A file can have at most {MAX_UPLOAD_SIZE_TEXT}."
 _UPLOAD_FORM_TITLE = "Upload predictions"
 
 async def _write_upload(request: Request, path: Path) -> None:
-    """Writes the body of an upload request to `path`. Removes `path` if that fails, also if the
+    """Write the body of an upload request to `path`. Remove `path` if that fails, also if the
     client disconnects.
 
     Raises:
@@ -104,7 +104,7 @@ class _UploadFormState:
 
 def _make_method_display_name_placeholder(archive: ModelArchive, upload_path: Path,
                                           file_name: str) -> str:
-    """Makes the placeholder of the method display name input for an upload, with the display
+    """Make the placeholder of the method display name input for an upload, with the display
     name that a blank input keeps (`ModelArchive.get_inherited_method_display_name`)."""
     headers = read_upload_headers(upload_path, file_name=file_name)
     return f"blank: {archive.get_inherited_method_display_name(headers) or 'none'}"
@@ -113,7 +113,7 @@ def _make_method_display_name_placeholder(archive: ModelArchive, upload_path: Pa
 def _create_upload_form(archive: ModelArchive,
                         dataset_contexts: T.Mapping[str, DatasetContext],
                         worker: ScoringWorker, get_actor: T.Callable[[], str]) -> None:
-    """Creates the form for uploading a prediction file or a .zip archive of the files of one
+    """Create the form for uploading a prediction file or a .zip archive of the files of one
     model.
 
     The upload is checked and planned (`uploads.plan_upload`), and the user confirms its changes,
@@ -132,7 +132,7 @@ def _create_upload_form(archive: ModelArchive,
 
     async def show_inherited_method_display_name(upload_path: Path, upload_id: int,
                                                  file_name: str) -> None:
-        """Shows the method display name that a blank input keeps as the input's placeholder.
+        """Show the method display name that a blank input keeps as the input's placeholder.
         It shows none if the headers cannot be read, e.g. of an invalid file, since Add then
         reports why."""
         client = ui.context.client
@@ -274,7 +274,7 @@ async def _check_and_store(archive: ModelArchive,
                            file_name: str, missing_segment_policy: ie.MissingSegmentPolicy,
                            seed: int | None, description: str,
                            method_display_name: str, actor: str) -> list[Submission]:
-    """Plans an upload, asks the user to confirm its changes, if any, and applies it.
+    """Plan an upload, ask the user to confirm its changes, if any, and apply it.
 
     Args:
         file_name, missing_segment_policy, seed: See `uploads.plan_upload`.
@@ -327,7 +327,7 @@ class _ModelsView:
 
 def _load_groups(archive: ModelArchive,
                  dataset_names: T.Iterable[str]) -> dict[str, list[MethodGroup]]:
-    """Loads the models of each dataset by method (`summarize_models_by_method`)."""
+    """Load the models of each dataset by method (`summarize_models_by_method`)."""
     models = archive.list_models()
     submissions = archive.list_submissions()
     return {d: summarize_models_by_method([m for m in models if m.dataset == d], submissions)
@@ -341,7 +341,7 @@ def _list_group_models(dataset_to_groups: T.Mapping[str, T.Iterable[MethodGroup]
 
 def _filter_groups(groups: T.Iterable[MethodGroup],
                    shown_labels: T.Collection[str]) -> list[MethodGroup]:
-    """Leaves out the models whose shown label is not in `shown_labels`, and the methods without
+    """Leave out the models whose shown label is not in `shown_labels`, and the methods without
     models left."""
     filtered = (dc.replace(g, models=tuple(m for m in g.models
                                            if m.model.shown_label in shown_labels))
@@ -403,7 +403,7 @@ def register_models_pages(archive: ModelArchive,
             await reload()
 
         async def reload() -> None:
-            """Loads the models again, e.g. with a new ensemble, and shows them."""
+            """Load the models again, e.g. with a new ensemble, and show them."""
             nonlocal dataset_to_all_groups
             client = ui.context.client
             loaded = await run.io_bound(_load_groups, archive, dataset_contexts)
@@ -415,7 +415,7 @@ def register_models_pages(archive: ModelArchive,
             show_tables.refresh()
 
         def list_shown_groups() -> dict[str, list[MethodGroup]]:
-            """Lists the models of the shown datasets that the filter matches, by method, without
+            """List the models of the shown datasets that the filter matches, by method, without
             the datasets without such models.
 
             Raises:
@@ -430,7 +430,7 @@ def register_models_pages(archive: ModelArchive,
 
         # Only with a form.
         def check_selected_models() -> None:
-            """Shows the form's selection in the checkboxes of the tables, after a selection by
+            """Show the form's selection in the checkboxes of the tables, after a selection by
             the server."""
             ui.run_javascript(make_check_models_js(form.selected_model_ids))
 
@@ -445,7 +445,7 @@ def register_models_pages(archive: ModelArchive,
 
         @ui.refreshable
         def show_tables() -> None:
-            """Shows the tables, with checkboxes if there is an ensemble form. A click on a
+            """Show the tables, with checkboxes if there is an ensemble form. A click on a
             checkbox only selects its model in the form, since the checkbox shows it."""
             try:
                 dataset_to_groups = list_shown_groups()

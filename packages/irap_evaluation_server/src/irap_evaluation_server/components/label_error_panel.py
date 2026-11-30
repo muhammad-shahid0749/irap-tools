@@ -65,7 +65,7 @@ class LabelErrorPanel:
 
     def show(self, ranking: LabelErrorRanking, listed_ranks: np.ndarray,
              selected_rank: int | None, reviews: T.Mapping[LabelKey, LabelReview]) -> None:
-        """Shows the page of the selected candidate, or the page that was shown if it is not
+        """Show the page of the selected candidate, or the page that was shown if it is not
         listed. The choice between the disagreement of all models and of any is shown if the
         ranking is of several models.
 
@@ -104,7 +104,7 @@ class LabelErrorPanel:
             evaluation_set.vocabulary, reviews, selected_rank))
 
     def _find_adjacent_page(self, is_forward: bool) -> int | None:
-        """Returns the next or the previous page, None if there is none."""
+        """Return the next or the previous page, None if there is none."""
         page = self._page + (1 if is_forward else -1)
         return page if self._shown is not None and 0 <= page < self._get_num_pages() else None
 

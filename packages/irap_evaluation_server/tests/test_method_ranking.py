@@ -59,7 +59,7 @@ def make_submission(submission_id, method_name="m", seed=None, training_splits=(
 
 def make_scored_model(submission_id, attribute_to_value, method_name="m",
                       missing_attributes=(), training_splits=()):
-    """Makes a scored model whose iRAP metrics of each attribute equal the given value."""
+    """Make a scored model whose iRAP metrics of each attribute equal the given value."""
     metrics = ie.MetricValues(
         aggregates={ie.get_attribute_average_name(n): math.nan
                   for n in ie.IRAP_ATTRIBUTE_METRIC_NAMES},

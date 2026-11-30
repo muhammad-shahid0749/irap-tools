@@ -33,13 +33,13 @@ _STYLES = Path(__file__).with_name("styles.css").read_text(encoding="utf-8")
 
 
 def _get_page_url() -> str:
-    """Returns the path and query of the current page, as it was opened."""
+    """Return the path and query of the current page, as it was opened."""
     url = ui.context.client.request.url
     return f"{url.path}?{url.query}" if url.query else url.path
 
 
 def make_post_form_html(action: str, content_html: str, next_path: str, submit_text: str) -> str:
-    """Makes a plain form that posts to the endpoint `action` with the field `next`, e.g. to
+    """Make a plain form that posts to the endpoint `action` with the field `next`, e.g. to
     sign in, so that browsers can save the password.
 
     Args:
@@ -51,7 +51,7 @@ def make_post_form_html(action: str, content_html: str, next_path: str, submit_t
 
 
 def _make_sign_in_html(account: Account | None) -> str:
-    """Makes the sign-in and registration links, or the account's name and permission with a
+    """Make the sign-in and registration links, or the account's name and permission with a
     sign-out button, all of which return to the current page."""
     page_url = _get_page_url()
     if account is None:
@@ -64,7 +64,7 @@ def _make_sign_in_html(account: Account | None) -> str:
 
 
 def _create_admin_menu(current_path: str) -> None:
-    """Creates the Admin menu of the navigation, whose links `styles.css` shows while the pointer
+    """Create the Admin menu of the navigation, whose links `styles.css` shows while the pointer
     is over its title or the title has the focus, e.g. after a tap, without state that a render of
     the page would reset."""
     is_current = any(path == current_path for _, path in ADMIN_PAGES)
@@ -79,7 +79,7 @@ def _create_admin_menu(current_path: str) -> None:
 @contextlib.contextmanager
 def create_page_frame(current_path: str, account: Account | None,
                       fills_window: bool = False) -> T.Iterator[ui.element]:
-    """Creates the top bar and the content container, in which the page creates its content.
+    """Create the top bar and the content container, in which the page creates its content.
 
     Args:
         current_path: The path of the navigation entry to mark as current.
@@ -104,7 +104,7 @@ def create_page_frame(current_path: str, account: Account | None,
 
 
 def create_write_permission_panel(account: Account | None, title: str, action: str) -> None:
-    """Creates the panel of a form that the user cannot use, with why: a link to the Sign-in
+    """Create the panel of a form that the user cannot use, with why: a link to the Sign-in
     page, or that the account can only view.
 
     Args:
@@ -122,7 +122,7 @@ def create_write_permission_panel(account: Account | None, title: str, action: s
 
 @contextlib.contextmanager
 def create_collapsible_panel(title: str, classes: str = "") -> T.Iterator[ui.element]:
-    """Creates a panel that is collapsed at first, with `title` as its summary, in which the
+    """Create a panel that is collapsed at first, with `title` as its summary, in which the
     caller creates the content. A refresh of the content does not close it.
 
     Args:
@@ -135,7 +135,7 @@ def create_collapsible_panel(title: str, classes: str = "") -> T.Iterator[ui.ele
 
 
 def create_key_values(rows: T.Mapping[str, str | tuple[str, str]]) -> None:
-    """Creates a grid of keys and their values, a text, or the text and the path of a link."""
+    """Create a grid of keys and their values, a text, or the text and the path of a link."""
     with ui.element("div").classes("key-values"):
         for key, value in rows.items():
             ui.label(key).classes("key")
@@ -152,7 +152,7 @@ _MARKDOWN_EXTRAS = ["fenced-code-blocks", "tables", "code-friendly"]
 
 
 def create_markdown_text(markdown: str, *, sanitize: bool) -> ui.markdown:
-    """Shows Markdown with the styles of a text (`.markdown-text`).
+    """Show Markdown with the styles of a text (`.markdown-text`).
 
     Args:
         sanitize: Whether the browser sanitizes the HTML (DOMPurify), which the Markdown that
@@ -163,7 +163,7 @@ def create_markdown_text(markdown: str, *, sanitize: bool) -> ui.markdown:
 
 
 def create_description(description: str) -> None:
-    """Shows the description of a model or method, which is Markdown, under a title, unless it is
+    """Show the description of a model or method, which is Markdown, under a title, unless it is
     empty."""
     if description:
         ui.label("Description").classes("subsection-title")
@@ -171,7 +171,7 @@ def create_description(description: str) -> None:
 
 
 def show_view_error(message: str, page_path: str) -> None:
-    """Shows why the URL of a page has no view, e.g. an unknown dataset, with a link to the page
+    """Show why the URL of a page has no view, e.g. an unknown dataset, with a link to the page
     without parameters.
 
     Args:

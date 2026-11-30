@@ -77,7 +77,7 @@ def select_evaluated_attributes(
     evaluation_set: EvaluationSet,
     attributes: AttributeSelection | T.Sequence[str] = "canonical",
 ) -> tuple[str, ...]:
-    """The attributes to score: the candidates that have a label in `evaluation_set`.
+    """Select the attributes to score: the candidates that have a label in `evaluation_set`.
 
     Args:
         attributes: The candidates, an `AttributeSelection` or attribute names. The 'canonical'
@@ -98,7 +98,7 @@ def select_evaluated_attributes(
 
 
 def get_default_metric_names(output_kind: OutputKind) -> tuple[str, ...]:
-    """The metrics that `evaluate_predictions` computes by default: the iRAP protocol
+    """Return the metrics that `evaluate_predictions` computes by default: the iRAP protocol
     (`metric_names.get_irap_metric_names`) for the output kind, and for 'probs' also the
     attribute average of the manual review proportion
     (`metric_names.MANUAL_REVIEW_PROPORTION_METRIC`). Each average is followed by its per-attribute
@@ -113,7 +113,7 @@ def get_default_metric_names(output_kind: OutputKind) -> tuple[str, ...]:
 
 
 def check_metric_names(metric_names: T.Iterable[str], output_kind: OutputKind) -> None:
-    """Checks that `evaluate_predictions` can compute the metrics for predictions of an output
+    """Check that `evaluate_predictions` can compute the metrics for predictions of an output
     kind.
 
     Raises:
@@ -179,7 +179,7 @@ def align_to_evaluation_set(
     missing_attribute_policy: MissingAttributePolicy = "error",
     missing_segment_policy: MissingSegmentPolicy = "error",
 ) -> Predictions:
-    """Selects and orders the predictions to match the labels of `evaluation_set`: its segments
+    """Select and order the predictions to match the labels of `evaluation_set`: its segments
     in its order, `attributes`, and the classes of each attribute in the order of its
     vocabulary.
 
@@ -230,7 +230,7 @@ def evaluate_predictions(
     missing_segment_policy: MissingSegmentPolicy = "error",
     metric_names: T.Sequence[str] | None = None,
 ) -> EvaluationResult:
-    """Scores predictions on every segment of an evaluation set.
+    """Score predictions on every segment of an evaluation set.
 
     Predictions of other segments, e.g. outside the reference set, are not used.
 
@@ -307,15 +307,15 @@ def evaluate_predictions(
 
 def _compute_result_metrics(statistics: T.Mapping[str, ClassificationStatistics],
                             metric_names: T.Sequence[str]) -> MetricValues[float]:
-    """`EvaluationResult.metrics` from its statistics."""
+    """Compute `EvaluationResult.metrics` from its statistics."""
     return map_metric_values(lambda v: np.asarray(v).item(),
                              compute_grouped_metrics(statistics, metric_names))
 
 
 def select_result_attributes(result: EvaluationResult,
                              attributes: T.Collection[str]) -> EvaluationResult:
-    """The result of a subset of its attributes, with the same metrics computed again from the
-    statistics, e.g. for intervals of attribute aggregates over the subset.
+    """Select a subset of the attributes of a result, with the same metrics computed again from
+    the statistics, e.g. for intervals of attribute aggregates over the subset.
 
     The attributes keep the order of `result.attributes`, so that the metrics equal those of
     scoring only the subset. The intervals are None.
@@ -356,7 +356,7 @@ class ClassMetrics:
 
 def compute_class_metrics(result: EvaluationResult,
                           metric_names: T.Sequence[str] | None = None) -> dict[str, ClassMetrics]:
-    """Attribute -> the per-class metrics of `result`, from its statistics.
+    """Compute the per-class metrics of each attribute of `result` from its statistics.
 
     Args:
         metric_names: Per-class metric names. None means 'supp', 'P', 'R', 'F1' and 'IoU', and also
@@ -384,8 +384,8 @@ def compute_class_metrics(result: EvaluationResult,
 
 
 def compute_review_curves(result: EvaluationResult) -> dict[str, ReviewCurve]:
-    """Attribute -> the review curve of `result` (`metrics.compute_review_curve`), from its
-    statistics.
+    """Compute the review curve of each attribute of `result` (`metrics.compute_review_curve`)
+    from its statistics.
 
     Raises:
         ValueError: For hard predictions.

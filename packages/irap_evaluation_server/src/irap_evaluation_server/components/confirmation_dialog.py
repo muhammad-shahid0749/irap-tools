@@ -10,7 +10,7 @@ from .native_controls import create_native_button
 
 async def confirm_changes(title: str, items: T.Sequence[str],
                           confirm_text: str = "Confirm") -> bool:
-    """Asks the user to confirm changes. Returns whether they confirmed. Escape and a click
+    """Ask the user to confirm changes. Return whether they confirmed. Escape and a click
     outside the dialog cancel.
 
     Args:

@@ -36,7 +36,7 @@ _COPY_CHUNK_NUM_BYTES = 2 ** 20
 
 
 def parse_seed(text: str) -> int | None:
-    """Parses the seed that a user entered, None for a blank text.
+    """Parse the seed that a user entered, None for a blank text.
 
     Raises:
         ValueError: If it is not an integer.
@@ -50,18 +50,18 @@ def parse_seed(text: str) -> int | None:
 
 
 def parse_optional_text(text: str) -> str | None:
-    """Parses an optional text that a user entered, e.g. a description or a method display name
+    """Parse an optional text that a user entered, e.g. a description or a method display name
     with an upload, None for a blank text, which keeps the stored one."""
     return text.strip() or None
 
 
 def is_archive_upload(uploaded_path: Path) -> bool:
-    """Returns whether an upload at `ModelArchive.make_upload_path` is a .zip archive."""
+    """Return whether an upload at `ModelArchive.make_upload_path` is a .zip archive."""
     return uploaded_path.name.endswith(ARCHIVE_SUFFIX)
 
 
 def _override_seed(model: ie.ModelInfo, seed: int | None) -> ie.ModelInfo:
-    """Returns the model with the seed given at the upload, if it is not None."""
+    """Return the model with the seed given at the upload, if it is not None."""
     return model if seed is None else dc.replace(model, seed=seed)
 
 
@@ -70,7 +70,7 @@ def _replace_model(predictions: ie.Predictions, model: ie.ModelInfo) -> ie.Predi
 
 
 def _get_rewritten_path(uploaded_path: Path) -> Path:
-    """Returns where `_prepare_file` writes an uploaded file with a replaced seed."""
+    """Return where `_prepare_file` writes an uploaded file with a replaced seed."""
     return uploaded_path.with_name(f"{uploaded_path.name}.rewritten")
 
 
@@ -83,7 +83,7 @@ def _prepare_file(
     details: T.Mapping[str, T.Any],
     missing_segment_policy: ie.MissingSegmentPolicy,
 ) -> NewSubmission:
-    """Checks the contents of an uploaded prediction file, read from `uploaded_path`, and makes
+    """Check the contents of an uploaded prediction file, read from `uploaded_path`, and make
     its new submission. The dataset must be configured, and `DatasetContext.check_new_predictions`
     must accept the contents.
 
@@ -118,7 +118,7 @@ def _prepare_file(
 
 
 def _is_macos_metadata(info: zipfile.ZipInfo) -> bool:
-    """Returns whether a member is metadata that macOS adds to archives (AppleDouble files)."""
+    """Return whether a member is metadata that macOS adds to archives (AppleDouble files)."""
     return (info.filename.startswith("__MACOSX/")
             or PurePosixPath(info.filename).name.startswith("._"))
 
@@ -135,7 +135,7 @@ def _list_archive_members(zip_file: zipfile.ZipFile, file_name: str) -> list[zip
 
 
 def _check_same_model(new: NewSubmission, first: NewSubmission, first_member_name: str) -> None:
-    """Checks that two files of an archive are of one model, with the same `MODEL_FILE_FIELDS`.
+    """Check that two files of an archive are of one model, with the same `MODEL_FILE_FIELDS`.
 
     Raises:
         ValueError: If they are not.
@@ -166,7 +166,7 @@ def _open_archive(uploaded_path: Path, file_name: str) -> zipfile.ZipFile:
 
 def _extract_archive_member(zip_file: zipfile.ZipFile, member: zipfile.ZipInfo, path: Path,
                             max_num_bytes: int) -> int:
-    """Extracts a member to `path`. Returns its size.
+    """Extract a member to `path`. Return its size.
 
     Raises:
         ValueError: If the member cannot be extracted, e.g. it is encrypted, corrupt, or
@@ -191,7 +191,7 @@ def _prepare_archive(archive: ModelArchive, dataset_contexts: T.Mapping[str, Dat
                      uploaded_path: Path, *, file_name: str, seed: int | None,
                      missing_segment_policy: ie.MissingSegmentPolicy,
                      new_paths: list[Path]) -> list[NewSubmission]:
-    """Extracts and checks the files of an uploaded .zip archive (see `plan_upload`).
+    """Extract and check the files of an uploaded .zip archive (see `plan_upload`).
 
     Args:
         new_paths: Receives the paths of the extracted and rewritten files, which the caller
@@ -227,7 +227,7 @@ def _prepare_archive(archive: ModelArchive, dataset_contexts: T.Mapping[str, Dat
 
 
 def read_upload_headers(uploaded_path: Path, *, file_name: str) -> list[ie.PredictionHeader]:
-    """Reads the headers of an uploaded prediction file or of the files of a .zip archive
+    """Read the headers of an uploaded prediction file or of the files of a .zip archive
     (`irap_evaluation.read_prediction_header`), without checking the files (see `plan_upload`),
     e.g. to show what the upload will set.
 
@@ -281,7 +281,7 @@ class PlannedUpload:
                 for note in new.notes]
 
     def discard(self) -> None:
-        """Removes the temporary files, but not the uploaded file, so that the upload can be
+        """Remove the temporary files, but not the uploaded file, so that the upload can be
         tried again. The file of each new submission is the uploaded file or a temporary one."""
         for path in self.temporary_paths:
             path.unlink(missing_ok=True)
@@ -298,7 +298,7 @@ def plan_upload(
     description: str | None = None,
     method_display_name: str | None = None,
 ) -> PlannedUpload:
-    """Checks an uploaded prediction file or .zip archive and plans storing its files as
+    """Check an uploaded prediction file or .zip archive and plan storing its files as
     submissions of their model (`ModelArchive.plan_model_update`).
 
     A file must be of a configured dataset, name splits of the dataset, predict attributes of its
@@ -353,7 +353,7 @@ def plan_upload(
 
 def apply_upload(archive: ModelArchive, planned: PlannedUpload, *,
                  submitter: str) -> list[Submission]:
-    """Applies a planned upload (`ModelArchive.apply_model_update`) and removes its files that
+    """Apply a planned upload (`ModelArchive.apply_model_update`) and remove its files that
     are not stored. If the upload is refused, the uploaded file is kept, so that the upload can
     be planned and tried again.
 

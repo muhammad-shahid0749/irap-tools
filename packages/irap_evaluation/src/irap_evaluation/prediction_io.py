@@ -57,7 +57,7 @@ def _is_string_list(value: T.Any) -> bool:
 
 
 def _from_model_json_dict(d: T.Any) -> ModelInfo:
-    """Parses the object of `ModelInfo.to_json_dict`, ignoring unknown fields.
+    """Parse the object of `ModelInfo.to_json_dict`, ignoring unknown fields.
 
     Raises:
         PredictionFormatError: If it is malformed.
@@ -80,7 +80,7 @@ def _from_model_json_dict(d: T.Any) -> ModelInfo:
 
 
 def _from_header_json_dict(d: T.Any) -> tuple[PredictionHeader, dict[str, list]]:
-    """Parses the header written by `_to_header_json_dict`, ignoring unknown fields.
+    """Parse the header written by `_to_header_json_dict`, ignoring unknown fields.
 
     Returns:
         The header and `attribute_to_irap_codes`, whose codes `Predictions` validates.
@@ -120,7 +120,7 @@ def _from_header_json_dict(d: T.Any) -> tuple[PredictionHeader, dict[str, list]]
 
 def _parse_header_metadata(
         metadata: T.Mapping[bytes, bytes]) -> tuple[PredictionHeader, dict[str, list]]:
-    """Parses the header in the key-value metadata of a table or a Parquet file (see
+    """Parse the header in the key-value metadata of a table or a Parquet file (see
     `_from_header_json_dict`).
 
     Raises:
@@ -146,7 +146,7 @@ def _to_probability_column(probs: np.ndarray, is_valid: np.ndarray) -> pa.ListAr
 
 
 def _get_output_kind(attr: str, data_type: pa.DataType) -> OutputKind | None:
-    """The output kind that a column type stores, None for the null type, which dataframe
+    """Return the output kind that a column type stores, None for the null type, which dataframe
     libraries give to a column with only null values."""
     if pa.types.is_null(data_type):
         return None
@@ -162,7 +162,7 @@ def _get_output_kind(attr: str, data_type: pa.DataType) -> OutputKind | None:
 
 def _read_probabilities(attr: str, column: pa.Array, num_classes: int,
                         is_valid: np.ndarray) -> np.ndarray:
-    """(N, K) float32 distributions of a list column, NaN in the rows of null values."""
+    """Read the (N, K) float32 distributions of a list column, NaN in the rows of null values."""
     column = column.cast(pa.list_(pa.float32()))
     lengths = column.value_lengths().to_numpy(zero_copy_only=False)
     if not (lengths[is_valid] == num_classes).all():
@@ -174,7 +174,8 @@ def _read_probabilities(attr: str, column: pa.Array, num_classes: int,
 
 
 def _read_class_indices(attr: str, column: pa.Array, is_valid: np.ndarray) -> np.ndarray:
-    """(N,) int64 class indices of an integer column, `IGNORE_LABEL_INDEX` for null values."""
+    """Read the (N,) int64 class indices of an integer column, `IGNORE_LABEL_INDEX` for null
+    values."""
     indices = column.cast(pa.int64()).fill_null(IGNORE_LABEL_INDEX).to_numpy(zero_copy_only=False)
     if (indices[is_valid] == IGNORE_LABEL_INDEX).any():
         raise PredictionFormatError(f"{attr!r}: a non-null value is {IGNORE_LABEL_INDEX}. An"
@@ -185,8 +186,8 @@ def _read_class_indices(attr: str, column: pa.Array, is_valid: np.ndarray) -> np
 # Tables and files #################################################################################
 
 def to_arrow_table(predictions: Predictions) -> pa.Table:
-    """The table of `predictions`: list columns of probabilities, or integer columns of class
-    indices for hard predictions, null for invalid attribute predictions."""
+    """Convert `predictions` to a table: list columns of probabilities, or integer columns of
+    class indices for hard predictions, null for invalid attribute predictions."""
     attributes, is_valid = predictions.attributes, predictions.is_valid
     if SEGMENT_ID_COLUMN in attributes:
         raise PredictionFormatError(f"An attribute cannot be named {SEGMENT_ID_COLUMN!r}.")
@@ -210,7 +211,7 @@ def to_arrow_table(predictions: Predictions) -> pa.Table:
 
 def from_arrow_table(table: pa.Table,
                      metadata: T.Mapping[bytes, bytes] | None = None) -> Predictions:
-    """Parses a table written by `to_arrow_table`.
+    """Parse a table written by `to_arrow_table`.
 
     The column types give the output kind. The other column types that
     `docs/prediction_format.md` allows, e.g. those of Polars, are converted.
@@ -255,9 +256,9 @@ def from_arrow_table(table: pa.Table,
 
 
 def make_model_file_name(method_name: str, seed: int | None, kept_suffix: str = "") -> str:
-    """The name of a model in file and directory names, followed by `kept_suffix`: `<method>`, or
-    `<method>_seed<seed>` for a model with a seed, i.e. its label (`ModelInfo.label`) made valid
-    by `to_valid_file_name`.
+    """Make the name of a model in file and directory names, followed by `kept_suffix`:
+    `<method>`, or `<method>_seed<seed>` for a model with a seed, i.e. its label
+    (`ModelInfo.label`) made valid by `to_valid_file_name`.
 
     A method name that would make the name longer than `MAX_FILE_NAME_BYTES` is cut by
     `shorten_file_name`, so it ends with the same hash whatever `kept_suffix` is, e.g. in the
@@ -272,8 +273,8 @@ def make_model_file_name(method_name: str, seed: int | None, kept_suffix: str = 
 
 
 def make_prediction_file_name(method_name: str, seed: int | None, split: str) -> str:
-    """The conventional name of a prediction file: `<method>.<split>.predictions.parquet`, or
-    `<method>_seed<seed>.<split>.predictions.parquet` for a model with a seed (see
+    """Make the conventional name of a prediction file: `<method>.<split>.predictions.parquet`,
+    or `<method>_seed<seed>.<split>.predictions.parquet` for a model with a seed (see
     `make_model_file_name`). The split is made valid by `to_valid_file_name`. The full method
     name is in the file's header.
 
@@ -285,7 +286,7 @@ def make_prediction_file_name(method_name: str, seed: int | None, split: str) ->
 
 
 def write_predictions(path: str | Path, predictions: Predictions) -> None:
-    """Writes `predictions` to a Parquet file, conventionally named by
+    """Write `predictions` to a Parquet file, conventionally named by
     `make_prediction_file_name`."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -294,7 +295,7 @@ def write_predictions(path: str | Path, predictions: Predictions) -> None:
 
 
 def read_predictions(path: str | Path) -> Predictions:
-    """Reads and validates a prediction file, e.g. one written by `write_predictions`.
+    """Read and validate a prediction file, e.g. one written by `write_predictions`.
 
     Raises:
         PredictionFormatError: If the file does not match the format.
@@ -306,7 +307,7 @@ def read_predictions(path: str | Path) -> Predictions:
 
 
 def read_prediction_header(source: str | Path | T.BinaryIO) -> PredictionHeader:
-    """Reads the header of a prediction file without its columns, e.g. to show the model of a
+    """Read the header of a prediction file without its columns, e.g. to show the model of a
     file before it is read. The attributes and the columns are not checked, so `read_predictions`
     may still refuse the file.
 

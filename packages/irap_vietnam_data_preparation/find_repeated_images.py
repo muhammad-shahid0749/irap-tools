@@ -60,7 +60,7 @@ class Run:
 
 def find_runs(road_to_seg_ids: T.Mapping[str, T.Sequence[str]], groups: list[list[str]]
               ) -> list[Run]:
-    """Finds the runs of each road sequence, in the order of the road sequences.
+    """Find the runs of each road sequence, in the order of the road sequences.
 
     A segment that is in no group ends a run. A run can be a single segment, if its group has
     other segments elsewhere.
@@ -84,7 +84,7 @@ def find_repeated_images(road_to_seg_ids: T.Mapping[str, T.Sequence[str]],
                          seg_to_latlon: T.Mapping[str, tuple[float, float]], *,
                          skip_missing_images: bool
                          ) -> tuple[list[list[str]], list[Run], list[RecordingSpan], list[str]]:
-    """Returns the groups of equal images, their runs and recording spans, and the seg_ids
+    """Return the groups of equal images, their runs and recording spans, and the seg_ids
     without an image file.
 
     Args:
