@@ -8,7 +8,7 @@ Parquet file
   key-value metadata:
     "irap_predictions": JSON header
       format_version: 1
-      dataset: Literal["bh", "vietnam"]
+      dataset: str   # a key of irap_data.DATASET_PRESETS
       split: str
       context_offsets?: list[int] | None
       in_split_offsets?: list[int]
@@ -53,7 +53,7 @@ Pandas cannot write key-value metadata. Pandas, Polars, and DuckDB drop it when 
 | Field | Type | Content |
 |---|---|---|
 | `format_version` | `int` | `1`. |
-| `dataset` | `str` | Dataset identifier: `"bh"` or `"vietnam"`. |
+| `dataset` | `str` | Dataset name, a key of `irap_data.DATASET_PRESETS`: `"iRAP-BH"`, or the iRAP-Vietnam build that the model predicted, e.g. `"iRAP-Vietnam-2026-11-26"`. Files of the old name `"vietnam"` get the name of their build with `irap-eval set-dataset`. |
 | `split` | `str` | Segment split, e.g. `"val"`. |
 | `context_offsets` | `list[int] \| None` | Relative positions of the sequence segments whose images the model needs, e.g. `[0, -1, -4]`. The evaluation set requires the images of their whole span, e.g. also of −3 and −2. A model that accepts missing context frames, e.g. with padding, needs only the image of the predicted segment, `[0]`. Absent or `null` if unknown. Optional. |
 | `in_split_offsets` | `list[int]` | The context offsets whose segments must be in the split of the predicted segment or its unlabeled split, e.g. for a sequential model that reads base-model outputs. The evaluation set keeps their whole span in the split. Absent or `[]` for none. Optional, since irap_evaluation 0.3.0. |
@@ -96,7 +96,7 @@ import irap_evaluation as ie
 
 # Write predictions
 header = ie.PredictionHeader(
-  dataset="vietnam",
+  dataset="iRAP-Vietnam-2026-11-26",
   split="val",
   context_offsets=(0, -1, -4),
   model=ie.ModelInfo(method_name="resnet-seq", training_splits=("train",),
@@ -125,7 +125,7 @@ import polars as pl
 
 header = dict(
   format_version=1,
-  dataset="vietnam",
+  dataset="iRAP-Vietnam-2026-11-26",
   split="val",
   model=dict(method_name="resnet-seq", training_splits=["train"], early_stopping_splits=[],
              seed=3, method_display_name="ResNet-seq", details={"commit": "4f2a9c1"}),

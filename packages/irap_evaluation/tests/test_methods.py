@@ -13,7 +13,7 @@ from irap_evaluation.methods import (
 from irap_evaluation.metrics import select_metric_attributes
 from irap_evaluation.predictions import ModelInfo, PredictionHeader
 
-from synthetic_vietnam import SPLIT, evaluate_models, make_predictions, with_model
+from synthetic_vietnam import DATASET, SPLIT, evaluate_models, make_predictions, with_model
 
 
 def test_compute_mean_metrics_equals_the_method_metrics(metadata, reference_set):
@@ -54,7 +54,7 @@ def test_models_must_be_distinct_comparable_models_of_one_method(metadata, refer
 
 
 def _header(split, seed=None, training_splits=("train",), method_name="m"):
-    return PredictionHeader("vietnam", split, ModelInfo(method_name, training_splits, (), seed))
+    return PredictionHeader(DATASET, split, ModelInfo(method_name, training_splits, (), seed))
 
 
 def test_files_of_one_model_on_several_splits():
@@ -62,10 +62,10 @@ def test_files_of_one_model_on_several_splits():
     check_prediction_file_models([_header("val", 0), _header("val", 1), _header("test", 0)])
     for headers, message in [
         ([_header("val"), _header("test", training_splits=("train", "val"))],
-         r"models \['m'\] on vietnam differ"),
+         rf"models \['m'\] on {DATASET} differ"),
         ([_header("val", 0), _header("test", 1, training_splits=None)],
          "different training or early stopping splits"),
-        ([_header("val"), _header("val")], "vietnam/val: Method 'm' has 2 models"),
+        ([_header("val"), _header("val")], f"{DATASET}/val: Method 'm' has 2 models"),
     ]:
         with pytest.raises(ValueError, match=message):
             check_prediction_file_models(headers)

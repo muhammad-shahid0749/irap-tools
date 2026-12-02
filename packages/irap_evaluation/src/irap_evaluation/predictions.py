@@ -180,7 +180,9 @@ class PredictionHeader:
     """The origin of a set of predictions: the model and the segments it was run on.
 
     Attributes:
-        dataset: The iRAP release, a key of `irap_data.DATASET_PRESETS` ('bh', 'vietnam').
+        dataset: The iRAP dataset, a key of `irap_data.DATASET_PRESETS`, e.g. 'iRAP-BH' or
+            'iRAP-Vietnam-2026-11-26'. An iRAP-Vietnam name stands for one build of its
+            metadata.
         split: The split the segments come from, e.g. 'val'.
         model: See `ModelInfo`.
         context_offsets: The distinct positions of the segments whose images the model needs,

@@ -31,11 +31,12 @@ from ..evaluation import (
     select_evaluated_attributes,
 )
 from ..evaluation_sets import (
+    FULL_SET_NAME,
     MISSING_SEGMENT_POLICIES,
+    SHARED_EVALUATION_SET_NAMES,
     EvaluationSet,
     MissingSegmentPolicy,
     get_model_compatible_set,
-    get_reference_set,
     get_shared_evaluation_sets,
     select_evaluation_sets,
 )
@@ -46,7 +47,7 @@ from ..metric_names import (
     parse_metric_name,
 )
 from ..metrics import MetricValues, map_metric_values
-from ..prediction_io import read_predictions, write_predictions
+from ..prediction_io import copy_predictions_with_dataset, read_predictions, write_predictions
 from ..predictions import (
     ModelInfo,
     Predictions,
@@ -328,11 +329,18 @@ def run_compare(args: argparse.Namespace) -> None:
     metadata = load_irap_metadata(args.metadata_dir)
     for predictions in predictions_seq:
         check_split_names(predictions.header.model, metadata.splits)
-    reference_set = get_reference_set(metadata, dataset, split)
-    attributes = select_evaluated_attributes(reference_set, args.attributes)
+    evaluation_set = get_shared_evaluation_sets(metadata, dataset, split)[args.set]
+    for predictions in predictions_seq:
+        if missing := set(evaluation_set.segment_ids) - set(predictions.segment_ids):
+            hint = (", e.g. since it requires context frames. Compare on the reference set with"
+                    " --set reference" if args.set == FULL_SET_NAME else "")
+            raise ValueError(f"Model {predictions.header.model.label!r} has no predictions for"
+                             f" {len(missing)} of the {evaluation_set.num_segments} segments of"
+                             f" the {args.set} set{hint}.")
+    attributes = select_evaluated_attributes(evaluation_set, args.attributes)
 
     def evaluate_models(method_name: str) -> list[EvaluationResult]:
-        return [evaluate_predictions(p, reference_set, attributes=attributes,
+        return [evaluate_predictions(p, evaluation_set, attributes=attributes,
                                      null_policy="first_class")
                 for p in predictions_seq if p.header.model.method_name == method_name]
 
@@ -340,8 +348,8 @@ def run_compare(args: argparse.Namespace) -> None:
     differences = compare_methods(models_a, models_b, args.metrics, num_resamples=args.bootstrap,
                                   seed=args.seed, confidence=args.confidence)
     _print_table(f"a = {args.a} ({len(models_a)} models), b = {args.b} ({len(models_b)} models),"
-                 f" {dataset}/{split}, reference set, {reference_set.num_segments} segments,"
-                 f" {len(reference_set.sequence_ids)} road sequences, {args.bootstrap} resamples,"
+                 f" {dataset}/{split}, {args.set} set, {evaluation_set.num_segments} segments,"
+                 f" {len(evaluation_set.sequence_ids)} road sequences, {args.bootstrap} resamples,"
                  f" {args.confidence:.0%} intervals",
                  evaluation_report.to_comparison_table(models_a, models_b, differences))
     for result in (models_a[0], models_b[0]):  # The models of a method use the same splits.
@@ -362,6 +370,15 @@ def run_ensemble(args: argparse.Namespace) -> None:
           f" {ensemble.header.model.method_name!r}"
           f" ({ensemble.num_segments} segments, trained on"
           f" {_format_training_splits(ensemble.header.model)}) to {args.output}.")
+
+
+def run_set_dataset(args: argparse.Namespace) -> None:
+    if len({path.name for path in args.files}) < len(args.files):
+        raise ValueError("Two files have the same name, so their copies would collide.")
+    for path in args.files:
+        target = args.output_dir / path.name
+        copy_predictions_with_dataset(path, target, args.to, expected_dataset=args.from_)
+        print(f"Wrote {target}.")
 
 
 def run_export_coding_table(args: argparse.Namespace) -> None:
@@ -465,15 +482,21 @@ def make_argument_parser() -> argparse.ArgumentParser:
     evaluate.set_defaults(run=run_evaluate)
 
     compare = commands.add_parser(
-        "compare", help="Compare two methods, each with one or more models, on the reference set,"
-                        " with a bootstrap over road sequences and the spread of the models."
-                        " Invalid attribute predictions are scored with the null policy"
-                        " first_class.")
+        "compare", help="Compare two methods, each with one or more models, on the full set or"
+                        " the reference set, with a bootstrap over road sequences and the spread"
+                        " of the models. Invalid attribute predictions are scored with the null"
+                        " policy first_class.")
     compare.add_argument("metadata_dir", type=Path)
     compare.add_argument("files", nargs="+", type=Path,
                          help="The prediction files of the models of both methods.")
     compare.add_argument("--a", required=True, metavar="METHOD", help="Name of method a.")
     compare.add_argument("--b", required=True, metavar="METHOD", help="Name of method b.")
+    compare.add_argument("--set", choices=SHARED_EVALUATION_SET_NAMES, default=FULL_SET_NAME,
+                         help=f"The evaluation set, the same for all models. Every file must"
+                              f" predict all its segments. A model that requires context frames"
+                              f" lacks the first segments of the roads of the full set, so it can"
+                              f" only be compared on the reference set. Default:"
+                              f" {FULL_SET_NAME}.")
     compare.add_argument("--metrics", nargs="+", default=None,
                          help="Metrics to compare, e.g. amF1 or the per-attribute mF1."
                               " Default: all attribute averages.")
@@ -525,6 +548,20 @@ def make_argument_parser() -> argparse.ArgumentParser:
     export.add_argument("--template", type=Path, default=None,
                         help="A coding-table template JSON. Default: the packaged iRAP layout.")
     export.set_defaults(run=run_export_coding_table)
+
+    set_dataset = commands.add_parser(
+        "set-dataset", help="Copy prediction files with another dataset in their headers, e.g."
+                            " from the old name 'vietnam' to the build that the files were"
+                            " predicted on. Only the dataset changes.")
+    set_dataset.add_argument("files", nargs="+", type=Path)
+    set_dataset.add_argument("--from", dest="from_", required=True, metavar="DATASET",
+                             help="The dataset of the files. A file of another dataset is"
+                                  " refused.")
+    set_dataset.add_argument("--to", required=True, metavar="DATASET", help="The new dataset.")
+    set_dataset.add_argument("-o", "--output-dir", type=Path, required=True,
+                             help="The directory of the copies, which keep the file names."
+                                  " Existing files are not overwritten.")
+    set_dataset.set_defaults(run=run_set_dataset)
     return parser
 
 
@@ -532,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
     args = make_argument_parser().parse_args(argv)
     try:
         args.run(args)
-    except (ValueError, FileNotFoundError) as e:  # including PredictionFormatError
+    except (ValueError, FileNotFoundError, FileExistsError) as e:  # incl. PredictionFormatError
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     return 0

@@ -9,6 +9,7 @@ import pytest
 from irap_data.metadata import IGNORE_LABEL_INDEX
 from irap_evaluation.prediction_io import (
     HEADER_METADATA_KEY,
+    copy_predictions_with_dataset,
     from_arrow_table,
     read_prediction_header,
     read_predictions,
@@ -257,6 +258,41 @@ def test_read_prediction_header(tmp_path):
         for header in (read_prediction_header(path), read_prediction_header(file)):
             assert header == HEADER
             assert header.model.details == HEADER.model.details
+
+
+@pytest.mark.parametrize("make_predictions", [_predictions, _hard_predictions])
+def test_copy_with_dataset_changes_only_the_dataset(tmp_path, make_predictions):
+    predictions = make_predictions()
+    table = to_arrow_table(predictions)
+    header = json.loads(table.schema.metadata[HEADER_METADATA_KEY])
+    header["future_field"] = {"x": [1, 2]}  # A field that this version does not know.
+    source, target = tmp_path / "old.parquet", tmp_path / "new" / "old.parquet"
+    pq.write_table(table.replace_schema_metadata({HEADER_METADATA_KEY: json.dumps(header).encode(),
+                                                  b"other": b"kept"}), source)
+
+    copy_predictions_with_dataset(source, target, "iRAP-Vietnam-2026-10-09",
+                                  expected_dataset="vietnam")
+
+    copied = read_predictions(target)
+    _assert_equal(copied, dc.replace(predictions, header=dc.replace(
+        predictions.header, dataset="iRAP-Vietnam-2026-10-09")))
+    metadata = pq.read_metadata(target).metadata
+    assert json.loads(metadata[HEADER_METADATA_KEY]) == {**header,
+                                                         "dataset": "iRAP-Vietnam-2026-10-09"}
+    assert metadata[b"other"] == b"kept"
+    assert pq.read_table(target).equals(pq.read_table(source))
+
+
+def test_copy_with_dataset_refuses_another_dataset_and_an_existing_target(tmp_path):
+    source, target = tmp_path / "m.parquet", tmp_path / "copy.parquet"
+    write_predictions(source, _predictions())
+    with pytest.raises(PredictionFormatError, match="the dataset is 'vietnam', not 'iRAP-BH'"):
+        copy_predictions_with_dataset(source, target, "x", expected_dataset="iRAP-BH")
+    assert not target.exists()
+    target.write_bytes(b"")
+    with pytest.raises(FileExistsError):
+        copy_predictions_with_dataset(source, target, "x", expected_dataset="vietnam")
+    assert target.read_bytes() == b""
 
 
 @pytest.mark.parametrize("read", [read_predictions, read_prediction_header])

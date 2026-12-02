@@ -10,8 +10,8 @@ Typical use::
     import irap_evaluation as ie
 
     predictions = ie.read_predictions("resnet.predictions.parquet")
-    metadata = load_irap_metadata("/data/IRAP_Vietnam")
-    reference_set = ie.get_reference_set(metadata, "vietnam", "val")
+    metadata = load_irap_metadata("/data/iRAP-Vietnam-2026-11-26")
+    reference_set = ie.get_reference_set(metadata, "iRAP-Vietnam-2026-11-26", "val")
     result = ie.evaluate_predictions(predictions, reference_set)
     print(result.metrics.aggregates["amF1"])
 """
@@ -114,6 +114,7 @@ from .metrics import (
     sum_statistics,
 )
 from .prediction_io import (
+    copy_predictions_with_dataset,
     make_model_file_name,
     make_prediction_file_name,
     read_prediction_header,

@@ -30,7 +30,7 @@ The `xlsx` extra (xlsxwriter) is needed only for `.xlsx` coding tables.
 ## Command-line use
 
 ```bash
-DATA=/data/IRAP_Vietnam   # the metadata directory of the release, e.g. IRAP_BIH_METADATA for BH
+DATA=/data/iRAP-Vietnam-2026-11-26   # the directory of the dataset, with its metadata
 
 # Check files.
 irap-eval validate resnet.val.predictions.parquet vit.val.predictions.parquet
@@ -50,8 +50,10 @@ irap-eval evaluate $DATA resnet.val.predictions.parquet vit.val.predictions.parq
 irap-eval evaluate $DATA resnet.val.predictions.parquet --out results/ \
     --metric-names amF1 amR amP amF1_supp1 'totnc_{R>0}' aminR aECE aNLL --table-metrics 'nc_{R>0}'
 
-# Compare two methods on the reference set. Each method has several models: files with the same
-# model.method_name in the header and distinct model.seed values.
+# Compare two methods on the full set (the default), or with --set reference on the reference
+# set, e.g. if a model requires context frames and so lacks the first segments of each road. Each
+# method has several models: files with the same model.method_name in the header and distinct
+# model.seed values.
 irap-eval compare $DATA resnet_seed*.val.predictions.parquet vit_seed*.val.predictions.parquet \
     --a resnet --b vit
 
@@ -59,6 +61,9 @@ irap-eval compare $DATA resnet_seed*.val.predictions.parquet vit_seed*.val.predi
 # code on a second sheet.
 irap-eval export-coding-table $DATA resnet+vit.val.predictions.parquet \
     resnet+vit.test.predictions.parquet -o resnet+vit.xlsx --confidence-table
+
+# Copy files of the old dataset name 'vietnam' with the name of the build they were predicted on.
+irap-eval set-dataset *.predictions.parquet --from vietnam --to iRAP-Vietnam-2026-10-09 -o renamed/
 ```
 
 Run `irap-eval <command> --help` for all options.
@@ -85,9 +90,9 @@ See [`docs/prediction_format.md`](docs/prediction_format.md#examples) for writin
 from irap_data import load_irap_metadata
 import irap_evaluation as ie
 
-metadata = load_irap_metadata("/data/IRAP_Vietnam")
+metadata = load_irap_metadata("/data/iRAP-Vietnam-2026-11-26")
 predictions = ie.read_predictions("resnet.predictions.parquet")
-reference_set = ie.get_reference_set(metadata, "vietnam", "val")
+reference_set = ie.get_reference_set(metadata, "iRAP-Vietnam-2026-11-26", "val")
 result = ie.evaluate_predictions(predictions, reference_set)
 intervals = ie.compute_bootstrap_intervals([result], num_resamples=1000)
 print(result.metrics.aggregates["amF1"], intervals.aggregates["amF1"])
@@ -104,8 +109,9 @@ print(differences.aggregates["amF1"])  # MetricDifference(difference, interval)
 
 # Other evaluation sets: the full set, the model-compatible set of some context offsets and
 # in-split offsets (here none), and a subset, e.g. one region.
-full_set = ie.get_full_set(metadata, "vietnam", "val")
-model_compatible_set = ie.get_model_compatible_set(metadata, "vietnam", "val", (0, -1, -4), ())
+full_set = ie.get_full_set(metadata, "iRAP-Vietnam-2026-11-26", "val")
+model_compatible_set = ie.get_model_compatible_set(metadata, "iRAP-Vietnam-2026-11-26", "val",
+                                                   (0, -1, -4), ())
 north_set = ie.select_evaluation_subset(reference_set, is_north, name="north")
 ```
 

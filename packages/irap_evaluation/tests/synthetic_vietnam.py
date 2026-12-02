@@ -23,6 +23,8 @@ ATTRIBUTE_CODES = {"Carriageway label": [1, 2, 3], "Number of lanes": [1, 2, 3, 
                    "Lane width": [3, 2, 1], "Curvature": [1, 2], "Shoulder rumble strips": [1, 2]}
 NUM_ROADS, ROAD_LENGTH = 4, 15
 SPLIT = "val"
+#: The dataset of the synthetic metadata, a Vietnam build for its preset.
+DATASET = "iRAP-Vietnam-2026-11-26"
 
 
 def _write_json(path: Path, obj) -> None:
@@ -78,7 +80,7 @@ def make_predictions(vocabulary: ClassVocabulary, segment_ids, *, name: str, see
         attribute_to_irap_codes = {a: codes[::-1] for a, codes in attribute_to_irap_codes.items()}
     model = ModelInfo(method_name=name, training_splits=training_splits,
                       early_stopping_splits=early_stopping_splits, seed=model_seed)
-    header = PredictionHeader(dataset="vietnam", split=SPLIT, model=model,
+    header = PredictionHeader(dataset=DATASET, split=SPLIT, model=model,
                               context_offsets=context_offsets)
     logits = {a: 3 * rng.normal(size=(len(segment_ids), len(codes)))
               for a, codes in attribute_to_irap_codes.items()}

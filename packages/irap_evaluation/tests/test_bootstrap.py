@@ -25,6 +25,7 @@ from irap_evaluation.metrics import (
 )
 
 from synthetic_vietnam import (
+    DATASET,
     SPLIT,
     evaluate_models,
     invalidate_attribute_predictions,
@@ -34,7 +35,7 @@ from synthetic_vietnam import (
 
 
 def test_bootstrap_intervals_contain_the_point_estimate(metadata, predictions):
-    evaluation_set = get_evaluation_set(metadata, "vietnam", SPLIT, ContextWindow.required((0,)),
+    evaluation_set = get_evaluation_set(metadata, DATASET, SPLIT, ContextWindow.required((0,)),
                                         "all")
     result = evaluate_predictions(predictions, evaluation_set)
     intervals = compute_bootstrap_intervals([result], num_resamples=200, seed=1)
@@ -56,7 +57,7 @@ def test_bootstrap_argument_errors(metadata, reference_set, predictions):
     with pytest.raises(ValueError, match="at least one model"):
         compute_bootstrap_intervals([], num_resamples=10)
     # No segment has a context window of 100 segments.
-    empty_set = get_evaluation_set(metadata, "vietnam", SPLIT,
+    empty_set = get_evaluation_set(metadata, DATASET, SPLIT,
                                    ContextWindow.required((0, -100)), "empty")
     empty_result = evaluate_predictions(predictions, empty_set, attributes=["Lane width"])
     with pytest.raises(ValueError, match="no road sequences"):
@@ -80,7 +81,7 @@ def test_compare_methods(metadata, reference_set, predictions):
         compare_methods([result_a], [result_b], ["amIoU"], num_resamples=20)
     other_set = evaluate_predictions(
         predictions_b,
-        get_evaluation_set(metadata, "vietnam", SPLIT, ContextWindow.required((0,)), "all"))
+        get_evaluation_set(metadata, DATASET, SPLIT, ContextWindow.required((0,)), "all"))
     with pytest.raises(ValueError, match="different segments"):
         compare_methods([result_a], [other_set])
     with pytest.raises(ValueError, match="null policies"):

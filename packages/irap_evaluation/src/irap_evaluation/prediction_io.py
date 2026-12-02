@@ -306,6 +306,62 @@ def read_predictions(path: str | Path) -> Predictions:
         return from_arrow_table(file.read(), file.metadata.metadata)
 
 
+def copy_predictions_with_dataset(source: str | Path, target: str | Path, dataset: str, *,
+                                  expected_dataset: str) -> None:
+    """Copy a prediction file with another `dataset` in its header, e.g. after a dataset was
+    renamed.
+
+    Only the dataset changes: the columns, the other header fields, also those that this version
+    does not know, and the other key-value metadata are kept. The copy is read back and compared
+    with the source.
+
+    Args:
+        expected_dataset: The dataset of the source, e.g. the old name, so that a file of another
+            dataset is not renamed by mistake.
+
+    Raises:
+        PredictionFormatError: If the source does not match the format, or its dataset is not
+            `expected_dataset`.
+        FileExistsError: If `target` exists.
+        RuntimeError: If the copy differs from the source in more than the dataset. The copy is
+            then removed.
+    """
+    target = Path(target)
+    if target.exists():
+        raise FileExistsError(f"{target} exists.")
+    with pq.ParquetFile(source) as file:
+        metadata = dict(file.metadata.metadata or {})
+        table = file.read()
+    predictions = from_arrow_table(table, metadata)  # Validates the whole file.
+    if predictions.header.dataset != expected_dataset:
+        raise PredictionFormatError(f"{source}: the dataset is {predictions.header.dataset!r},"
+                                    f" not {expected_dataset!r}.")
+    header_json = {**json.loads(metadata[HEADER_METADATA_KEY].decode("utf-8")),
+                   "dataset": dataset}
+    # pyarrow writes the Arrow schema again.
+    new_metadata = {key: value for key, value in metadata.items() if key != b"ARROW:schema"}
+    new_metadata[HEADER_METADATA_KEY] = json.dumps(header_json, ensure_ascii=False,
+                                                   allow_nan=False).encode("utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table.replace_schema_metadata(new_metadata), target,
+                   use_dictionary=predictions.output_kind == "hard")
+    try:
+        with pq.ParquetFile(target) as file:
+            written_metadata = dict(file.metadata.metadata or {})
+            written_table = file.read()
+        written_metadata.pop(b"ARROW:schema", None)
+        written_header_json = json.loads(written_metadata.pop(HEADER_METADATA_KEY))
+        new_metadata.pop(HEADER_METADATA_KEY)
+        if not (written_header_json == header_json and written_metadata == new_metadata
+                and written_table.equals(table)):
+            raise RuntimeError(f"The copy {target} of {source} differs in more than the"
+                               f" dataset.")
+        read_predictions(target)
+    except BaseException:
+        target.unlink()
+        raise
+
+
 def read_prediction_header(source: str | Path | T.BinaryIO) -> PredictionHeader:
     """Read the header of a prediction file without its columns, e.g. to show the model of a
     file before it is read. The attributes and the columns are not checked, so `read_predictions`

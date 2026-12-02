@@ -199,7 +199,7 @@ Intervals are computed for every metric of a result. Per-class metrics have no i
 
 ## Comparing methods
 
-`compare_methods(models_a, models_b)` (`irap-eval compare --a A --b B`, on the reference set, default $B = 1000$) recomputes the models of both methods on the same resamples, which pairs the comparison over road sequences (`compute_resampled_differences`):
+`compare_methods(models_a, models_b)` (`irap-eval compare --a A --b B`, on the full set or, with `--set reference`, on the reference set, default $B = 1000$) recomputes the models of both methods on the same resamples, which pairs the comparison over road sequences (`compute_resampled_differences`):
 
 - The point difference is $\Delta = \bar m_a - \bar m_b$.
 - Its interval is the percentile interval of the resampled differences $v^*_a - v^*_b$. The model terms of $a$ and $b$ use independent t draws (step 3 above).

@@ -18,7 +18,7 @@ def _header(method_name, offsets=None, training_splits=("train",), early_stoppin
             seed=None):
     model = ModelInfo(method_name=method_name, training_splits=training_splits,
                       early_stopping_splits=early_stopping_splits, seed=seed)
-    return PredictionHeader("vietnam", "val", model, context_offsets=offsets)
+    return PredictionHeader("iRAP-Vietnam-2026-11-26", "val", model, context_offsets=offsets)
 
 
 def _probs(attribute_to_irap_codes, values, header, is_valid=None):
