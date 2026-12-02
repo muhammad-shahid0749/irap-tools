@@ -19,8 +19,10 @@ from .attrs import (
 from .context_window import ContextWindow
 from .lazy_dict import Lazy, LazyDict
 from .metadata import (
+    BH_DATASET_NAME,
     DATASET_PRESETS,
     IGNORE_LABEL_INDEX,
+    VIETNAM_DATASET_NAMES,
     ClassVocabulary,
     DatasetPreset,
     IRAPMetadata,
@@ -35,7 +37,7 @@ from .metadata import (
     get_bih_class_counts,
     get_class_counts,
     get_dataset_preset,
-    get_default_irap_paths,
+    get_default_dataset_dir,
     get_segment_location,
     get_split_group,
     is_unlabeled_split,

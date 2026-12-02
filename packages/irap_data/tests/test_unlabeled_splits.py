@@ -88,11 +88,16 @@ def test_vietnam_data_reads_the_metadata_from_the_dataset_directory(tmp_path):
     data_dir, meta_dir = write_dataset(tmp_path)
     for path in meta_dir.iterdir():
         shutil.copy(path, data_dir)
-    kwargs = dict(context_window=ContextWindow.required((0,)), input_dim_rgb=(16, 12, 3))
-    assert len(make_vietnam_data(dataset_dir=data_dir, **kwargs)["train"]) == 2
+    kwargs = dict(dataset_name="iRAP-Vietnam-2026-11-26",
+                  context_window=ContextWindow.required((0,)), input_dim_rgb=(16, 12, 3))
+    train = make_vietnam_data(dataset_dir=data_dir, **kwargs)["train"]
+    assert len(train) == 2
+    assert train.info.dataset_name == "iRAP-Vietnam-2026-11-26"
     assert len(make_vietnam_data(dataset_dir=data_dir, metadata_dir=data_dir, **kwargs)) > 0
     with pytest.raises(ValueError, match="metadata_dir"):
         make_vietnam_data(dataset_dir=data_dir, metadata_dir=meta_dir, **kwargs)
+    with pytest.raises(ValueError, match="Unknown iRAP-Vietnam dataset 'iRAP-BH'"):
+        make_vietnam_data(dataset_dir=data_dir, **{**kwargs, "dataset_name": "iRAP-BH"})
 
 
 # With every attribute coded, as in iRAP-BH, filtering keeps every attribute. An attribute that

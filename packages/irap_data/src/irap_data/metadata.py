@@ -72,25 +72,34 @@ class DatasetPreset:
                              in_split_range=self.reference_in_split_offsets)
 
 
-#: Presets by release name, the same names as `irap_dataset.IRAP_DATASET_FACTORIES`. They do not
+#: The name of the iRAP-BH dataset.
+BH_DATASET_NAME = "iRAP-BH"
+#: The names of the iRAP-Vietnam datasets, one per build, named by the date of its metadata. A
+#: dataset name stands for one build, so that predictions and scores of different builds are not
+#: mixed.
+VIETNAM_DATASET_NAMES: tuple[str, ...] = ("iRAP-Vietnam-2026-10-09", "iRAP-Vietnam-2026-11-26")
+
+# The segments that the sequential enhancement of Kačan et al. can predict: its window of 10
+# segments on each side must lie in the split, since the base model's outputs on training segments
+# are optimistic, and each segment of the window needs the base model's context frames at -1 and
+# -4, in any split. Their code scores the base model on the same segments (its N-context filter).
+_BH_PRESET = DatasetPreset(allow_missing_attributes=False,
+                           reference_context_offsets=range(-14, 11),
+                           reference_in_split_offsets=range(-10, 11))
+# Vietnam road sequences are short (median 29 segments in the 2026-07-31 metadata), so the window
+# holds only the past context that the default model offsets (0, -1, -4) need. No offset is
+# in-split: no window leaves the split group of its segment (`get_split_group`, 2026-11-11
+# metadata), so in-split offsets would select the same segments.
+_VIETNAM_PRESET = DatasetPreset(allow_missing_attributes=True,
+                                reference_context_offsets=range(-4, 1),
+                                reference_in_split_offsets=range(0))
+
+#: Presets by dataset name, the same names as `irap_dataset.IRAP_DATASET_FACTORIES`. They do not
 #: apply the N-context filter of iRAP-BH (`load_ncontext_segment_ids`), so neither do the
 #: evaluation sets.
 DATASET_PRESETS: dict[str, DatasetPreset] = {
-    # The segments that the sequential enhancement of Kačan et al. can predict: its window of 10
-    # segments on each side must lie in the split, since the base model's outputs on training
-    # segments are optimistic, and each segment of the window needs the base model's context
-    # frames at -1 and -4, in any split. Their code scores the base model on the same segments
-    # (its N-context filter).
-    "bh": DatasetPreset(allow_missing_attributes=False,
-                        reference_context_offsets=range(-14, 11),
-                        reference_in_split_offsets=range(-10, 11)),
-    # Vietnam road sequences are short (median 29 segments in the 2026-07-31 metadata), so the
-    # window holds only the past context that the default model offsets (0, -1, -4) need. No
-    # offset is in-split: no window leaves the split group of its segment (`get_split_group`,
-    # 2026-11-11 metadata), so in-split offsets would select the same segments.
-    "vietnam": DatasetPreset(allow_missing_attributes=True,
-                             reference_context_offsets=range(-4, 1),
-                             reference_in_split_offsets=range(0)),
+    BH_DATASET_NAME: _BH_PRESET,
+    **{name: _VIETNAM_PRESET for name in VIETNAM_DATASET_NAMES},
 }
 
 
@@ -115,25 +124,15 @@ def resolve_datasets_root() -> Path:
             " environment variable.")
 
 
-#: Release name -> (dataset directory, metadata directory) under `resolve_datasets_root()`.
-#: The Vietnam images and metadata share a directory.
-_RELEASE_SUBDIRS: dict[str, tuple[str, str]] = {
-    "bh": ("IRAP_BIH", "IRAP_BIH_METADATA"),
-    "vietnam": ("IRAP_Vietnam", "IRAP_Vietnam"),
-}
-
-
-def get_default_irap_paths(dataset_name: str) -> tuple[Path, Path]:
-    """Return the (dataset directory, metadata directory) of a release under
-    `resolve_datasets_root()`.
+def get_default_dataset_dir(dataset_name: str) -> Path:
+    """Return the default directory of a dataset, `resolve_datasets_root() / dataset_name`. It
+    holds the images and the metadata.
 
     Raises:
         ValueError: If `dataset_name` is not a key of `DATASET_PRESETS`.
     """
     get_dataset_preset(dataset_name)
-    root = resolve_datasets_root()
-    dataset_subdir, metadata_subdir = _RELEASE_SUBDIRS[dataset_name]
-    return root / dataset_subdir, root / metadata_subdir
+    return resolve_datasets_root() / dataset_name
 
 
 def resolve_irap_paths(
@@ -141,17 +140,18 @@ def resolve_irap_paths(
     dataset_dir: str | Path | None = None,
     metadata_dir: str | Path | None = None,
 ) -> tuple[Path, Path]:
-    """Resolve iRAP-BH dataset and metadata directories.
+    """Resolve the iRAP-BH dataset and metadata directories.
 
-    A directory that is not given is resolved with `get_default_irap_paths`.
+    The dataset directory defaults to `get_default_dataset_dir(BH_DATASET_NAME)`, and the
+    metadata directory to the dataset directory.
 
     Returns:
         Tuple of (dataset_dir, metadata_dir) as Path objects.
     """
     if dataset_dir is None:
-        dataset_dir = get_default_irap_paths("bh")[0]
+        dataset_dir = get_default_dataset_dir(BH_DATASET_NAME)
     if metadata_dir is None:
-        metadata_dir = get_default_irap_paths("bh")[1]
+        metadata_dir = dataset_dir
     return Path(dataset_dir), Path(metadata_dir)
 
 

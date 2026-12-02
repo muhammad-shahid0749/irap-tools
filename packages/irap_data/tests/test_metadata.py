@@ -219,7 +219,7 @@ def test_dataset_presets_have_in_split_offsets_within_the_context_offsets():
     with pytest.raises(ValueError, match="do not contain 0"):
         DatasetPreset(allow_missing_attributes=True, reference_context_offsets=range(-4, 0),
                       reference_in_split_offsets=range(0))
-    bh = DATASET_PRESETS["bh"]
+    bh = DATASET_PRESETS["iRAP-BH"]
     assert (bh.reference_context_offsets, bh.reference_in_split_offsets) == (range(-14, 11),
                                                                            range(-10, 11))
     assert bh.reference_context_window == ContextWindow.required(
@@ -229,14 +229,15 @@ def test_dataset_presets_have_in_split_offsets_within_the_context_offsets():
 def test_select_reference_split_segments_uses_reference_offsets(metadata):
     # The -4..0 Vietnam reference window of S4 and S5 includes S3, which has no image, and r1 is
     # too short.
-    assert select_reference_split_segments(metadata, "vietnam", "val").segment_ids == ()
+    assert select_reference_split_segments(metadata, "iRAP-Vietnam-2026-11-26",
+                                           "val").segment_ids == ()
     with pytest.raises(ValueError, match="Unknown iRAP dataset"):
         select_reference_split_segments(metadata, "atlantis", "val")
 
 
 def test_select_preset_split_segments_uses_the_given_offsets(metadata):
     window = ContextWindow.required((0,))
-    model = select_preset_split_segments(metadata, "vietnam", "val", window)
+    model = select_preset_split_segments(metadata, "iRAP-Vietnam-2026-11-26", "val", window)
     assert model.segment_ids == ("S0", "S1", "S2", "S4", "S5", "T0", "T1")
     with pytest.raises(ValueError, match="Unknown iRAP dataset"):
         select_preset_split_segments(metadata, "atlantis", "val", window)

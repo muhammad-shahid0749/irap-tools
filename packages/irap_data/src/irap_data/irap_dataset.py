@@ -19,11 +19,13 @@ from .image_utils import (
     load_image_cv2,
 )
 from .metadata import (
+    BH_DATASET_NAME,
     DATASET_PRESETS,
     NO_DATA_PATH,
+    VIETNAM_DATASET_NAMES,
     IRAPMetadata,
     compute_num_labeled_per_attribute,
-    get_default_irap_paths,
+    get_default_dataset_dir,
     is_unlabeled_split,
     load_irap_metadata,
     load_ncontext_segment_ids,
@@ -320,14 +322,13 @@ def make_bh_data(
     dataset_dir: str | Path | None = None,
     metadata_dir: str | Path | None = None,
     use_ncontext_filter: bool,
-    allow_missing_attributes: bool = DATASET_PRESETS["bh"].allow_missing_attributes,
+    allow_missing_attributes: bool = DATASET_PRESETS[BH_DATASET_NAME].allow_missing_attributes,
     **kwargs,
 ):
     """Build iRAP-BH dataset splits.
 
-    Convenience wrapper around `make_irap_data` with default directories resolved
-    from `IRAP_HOME` (`IRAP_BIH` and `IRAP_BIH_METADATA`) and the defaults of
-    `DATASET_PRESETS["bh"]`.
+    Convenience wrapper around `make_irap_data` with the directories of `resolve_irap_paths`
+    and the defaults of `DATASET_PRESETS[BH_DATASET_NAME]`.
 
     Args:
         use_ncontext_filter: Whether the labeled splits are restricted to the N-context subsets
@@ -342,7 +343,7 @@ def make_bh_data(
         metadata_dir=metadata_dir,
         use_ncontext_filter=use_ncontext_filter,
         allow_missing_attributes=allow_missing_attributes,
-        dataset_name="bh",
+        dataset_name=BH_DATASET_NAME,
         **kwargs,
     )
 
@@ -359,32 +360,42 @@ def make_bih_data(**kwargs):
 
 def make_vietnam_data(
     *,
+    dataset_name: str,
     dataset_dir: str | Path | None = None,
     metadata_dir: str | Path | None = None,
-    allow_missing_attributes: bool = DATASET_PRESETS[
-        "vietnam"
-    ].allow_missing_attributes,
+    allow_missing_attributes: bool | None = None,
     **kwargs,
 ):
     """Build iRAP-Vietnam dataset splits.
 
-    Convenience wrapper around `make_irap_data` with default directory resolved
-    from `IRAP_HOME` (`IRAP_Vietnam`), colocated metadata, and the defaults of
-    `DATASET_PRESETS["vietnam"]`.
+    Convenience wrapper around `make_irap_data` with the default directory
+    `get_default_dataset_dir(dataset_name)`, colocated metadata, and the defaults of
+    `DATASET_PRESETS[dataset_name]`.
 
     Args:
+        dataset_name: The build, one of `VIETNAM_DATASET_NAMES`. It has no default, so that the
+            build is part of every call, e.g. of experiment names. It is not checked against the
+            files of `dataset_dir`.
         dataset_dir: Dataset root directory. If None, resolved from environment.
         metadata_dir: None or `dataset_dir`, as iRAP-Vietnam keeps its metadata in the dataset
             directory. It is a parameter for the common interface of `IRAP_DATASET_FACTORIES`.
         allow_missing_attributes: Whether to retain segments with missing attribute codes
-            by assigning `IGNORE_LABEL_INDEX`.
+            by assigning `IGNORE_LABEL_INDEX`. None for the default of the preset.
         **kwargs: Additional keyword arguments forwarded to `make_irap_data`.
 
     Returns:
         LazyDict mapping split names to `IRAPDataset` instances.
+
+    Raises:
+        ValueError: If `dataset_name` is not one of `VIETNAM_DATASET_NAMES`.
     """
+    if dataset_name not in VIETNAM_DATASET_NAMES:
+        raise ValueError(f"Unknown iRAP-Vietnam dataset {dataset_name!r}."
+                         f" Choose from {list(VIETNAM_DATASET_NAMES)}.")
+    if allow_missing_attributes is None:
+        allow_missing_attributes = DATASET_PRESETS[dataset_name].allow_missing_attributes
     if dataset_dir is None:
-        dataset_dir = get_default_irap_paths("vietnam")[0]
+        dataset_dir = get_default_dataset_dir(dataset_name)
     if metadata_dir is not None and Path(metadata_dir) != Path(dataset_dir):
         raise ValueError(
             "metadata_dir should not be passed explicitly or should be the same as dataset_dir"
@@ -394,7 +405,7 @@ def make_vietnam_data(
         dataset_dir=dataset_dir,
         metadata_dir=dataset_dir,
         allow_missing_attributes=allow_missing_attributes,
-        dataset_name="vietnam",
+        dataset_name=dataset_name,
         **kwargs,
     )
 
@@ -411,13 +422,14 @@ def make_vietnam_data(
 # strings used by CLI tools (vlm_inference, agent_classify, ...). Like `DATASET_PRESETS`, they do
 # not apply the N-context filter.
 IRAP_DATASET_FACTORIES = {
-    "bh": functools.partial(make_bh_data, use_ncontext_filter=False),
-    "vietnam": make_vietnam_data,
+    BH_DATASET_NAME: functools.partial(make_bh_data, use_ncontext_filter=False),
+    **{name: functools.partial(make_vietnam_data, dataset_name=name)
+       for name in VIETNAM_DATASET_NAMES},
 }
 
 
 def make_irap_data_by_name(name: str, **kwargs):
-    """Build an iRAP dataset dict by release name (``"bh"`` / ``"vietnam"``).
+    """Build an iRAP dataset dict by dataset name, a key of :data:`IRAP_DATASET_FACTORIES`.
 
     Thin dispatch over :data:`IRAP_DATASET_FACTORIES`; forwards ``kwargs`` to the
     selected preset. Raises ``ValueError`` for an unknown name.

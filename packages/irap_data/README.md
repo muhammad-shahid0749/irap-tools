@@ -15,10 +15,9 @@ Without extras, the package needs only NumPy, and `import irap_data` does not im
 
 ## Data layout
 
-Set `IRAP_HOME` (or `DATASETS_PATH`) to a directory that contains:
+Each dataset has a name, a key of `DATASET_PRESETS`: `iRAP-BH` (`BH_DATASET_NAME`), and one name per iRAP-Vietnam build, named by the date of its metadata, e.g. `iRAP-Vietnam-2026-11-26` (`VIETNAM_DATASET_NAMES`). A name stands for one build, so that predictions and scores of different builds are not mixed. The name is not checked against the files.
 
-- `IRAP_BIH/` (images) and `IRAP_BIH_METADATA/` (metadata) for iRAP-BH,
-- `IRAP_Vietnam/` (images and metadata) for iRAP-Vietnam.
+Set `IRAP_HOME` (or `DATASETS_PATH`) to a directory that contains a directory per dataset, named like the dataset, e.g. `iRAP-BH/` and `iRAP-Vietnam-2026-11-26/`, with the images and the metadata. These are the defaults when no directory is given.
 
 A metadata directory contains `splits.json`, `segment_id_to_data_paths_rel.json`, `segment_id_to_road_data.json`, `attribute_metadata.json` and `road_id_to_segment_id_sequence.json`. The iRAP-BH one also contains `seg_to_res/{train,val,test}.pickle` for the [N-context filter](#segment-selection). An iRAP-Vietnam one can also contain `unlabeled_segment_id_to_location.json`, the coordinates of unlabeled segments.
 
@@ -38,10 +37,11 @@ example = train[0]
 #  "segment_id": str, "sequence_id": str}
 
 # Missing attributes become -1, and an empty test split is left out.
-vn = make_vietnam_data(dataset_dir="/data/IRAP_Vietnam")
+vn = make_vietnam_data(dataset_name="iRAP-Vietnam-2026-11-26",
+                       dataset_dir="/data/iRAP-Vietnam-2026-11-26")
 
 # Also the segments whose context frames are not all available, with missing frames (all NaN).
-vn = make_vietnam_data(dataset_dir="/data/IRAP_Vietnam",
+vn = make_vietnam_data(dataset_name="iRAP-Vietnam-2026-11-26",  # from $IRAP_HOME
                        context_window=ContextWindow.optional_except_zero((0, -1, -4)))
 ```
 
@@ -50,8 +50,8 @@ Labels and segment selection without images or PyTorch:
 ```python
 from irap_data import ContextWindow, load_irap_metadata, select_preset_split_segments
 
-metadata = load_irap_metadata("/data/IRAP_Vietnam")
-val = select_preset_split_segments(metadata, "vietnam", "val",
+metadata = load_irap_metadata("/data/iRAP-Vietnam-2026-11-26")
+val = select_preset_split_segments(metadata, "iRAP-Vietnam-2026-11-26", "val",
                                    ContextWindow.required((0, -1, -4)))
 print(len(val.segment_ids), metadata.vocabulary.class_counts)
 ```
@@ -104,9 +104,9 @@ The viewer finds the datasets under `$IRAP_HOME`, filters segments by attribute 
 `irap-dataset-stats` computes the class frequencies and other statistics of a release from its metadata, without images or PyTorch.
 
 ```bash
-irap-dataset-stats report vietnam -o reports/vietnam
-irap-dataset-stats report bh --metadata-dir /data/IRAP_BIH_METADATA -o reports/bh --context-offsets 0,-1,-4
-irap-dataset-stats plot vietnam --split train --sort-attributes imbalance --sort-classes count -o vietnam_skew.pdf
+irap-dataset-stats report iRAP-Vietnam-2026-11-26 -o reports/vietnam
+irap-dataset-stats report iRAP-BH --metadata-dir /data/iRAP-BH -o reports/bh --context-offsets 0,-1,-4
+irap-dataset-stats plot iRAP-Vietnam-2026-11-26 --split train --sort-attributes imbalance --sort-classes count -o vietnam_skew.pdf
 ```
 
 `report` writes one report for each selection of segments (see `SELECTION_DESCRIPTIONS` in `irap_data.reports.statistics`):

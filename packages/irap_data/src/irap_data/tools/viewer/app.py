@@ -26,19 +26,10 @@ from irap_data.tools.viewer.vis_utils import (
 
 # Constants ####################################################################
 
-#: Release name (a key of `IRAP_DATASET_FACTORIES`) -> (dataset directory, metadata directory)
-#: under the datasets directory.
-_RELEASE_TO_SUBDIRS = {
-    "bh": ("IRAP_BIH", "IRAP_BIH_METADATA"),
-    "vietnam": ("IRAP_Vietnam", "IRAP_Vietnam"),
-}
-
 _DATASETS_DIR_HELP = (
     "Parent directory containing one or more iRAP datasets.\n\n"
-    "Expected layout:\n"
-    "- iRAP-BH:    <datasets_dir>/IRAP_BIH/ (data)\n"
-    "              <datasets_dir>/IRAP_BIH_METADATA/ (metadata)\n"
-    "- iRAP-Vietnam: <datasets_dir>/IRAP_Vietnam/ (data + metadata together)\n\n"
+    "Expected layout: <datasets_dir>/<dataset name>/ with the images and the metadata, e.g."
+    " <datasets_dir>/iRAP-Vietnam-2026-11-26/.\n\n"
     "Default is read from $IRAP_HOME, then $DATASETS_PATH."
 )
 
@@ -117,26 +108,26 @@ class ViewerConfig:
     """The sidebar settings that the loaded dataset depends on (pending or active).
 
     Attributes:
-        dataset_name: The release name, a key of `IRAP_DATASET_FACTORIES`.
+        dataset_name: The dataset name, a key of `IRAP_DATASET_FACTORIES`.
+        ds_dir: The dataset directory, with the images and the metadata.
     """
 
     dataset_name: str
     ds_dir: Path
-    md_dir: Path
     split: str
     context_window: ContextWindow
 
     @property
     def load_key(self) -> tuple:
         """The settings as a tuple of strings, a key for the Streamlit caches."""
-        return (self.dataset_name, str(self.ds_dir), str(self.md_dir), self.split, repr(self.context_window))
+        return (self.dataset_name, str(self.ds_dir), self.split, repr(self.context_window))
 
 
 # Dataset detection and loading ################################################
 
 
-def _detect_releases(datasets_dir: Path) -> list[str]:
-    return [name for name, (ds_subdir, _) in _RELEASE_TO_SUBDIRS.items() if (datasets_dir / ds_subdir).is_dir()]
+def _detect_datasets(datasets_dir: Path) -> list[str]:
+    return [name for name in IRAP_DATASET_FACTORIES if (datasets_dir / name).is_dir()]
 
 
 @st.cache_resource(max_entries=64)
@@ -151,12 +142,12 @@ def load_example(_ds, idx: int, cache_key: tuple) -> dict:
 
 
 @st.cache_resource(hash_funcs={Path: str, ContextWindow: repr})
-def load_splits(dataset_name: str, dataset_dir: Path, metadata_dir: Path, context_window: ContextWindow):
-    """Load the datasets of all splits of a release, cached so that a split change does not
+def load_splits(dataset_name: str, dataset_dir: Path, context_window: ContextWindow):
+    """Load the datasets of all splits of a dataset, cached so that a split change does not
     rebuild them."""
     return IRAP_DATASET_FACTORIES[dataset_name](
         dataset_dir=dataset_dir,
-        metadata_dir=metadata_dir,
+        metadata_dir=dataset_dir,
         context_window=context_window,
     )
 
@@ -268,13 +259,12 @@ def _render_sidebar_config() -> ViewerConfig | None:
         return None
     datasets_dir = Path(datasets_dir_input).expanduser()
 
-    releases = _detect_releases(datasets_dir)
-    if not releases:
-        looked_for = ", ".join(ds_subdir for ds_subdir, _ in _RELEASE_TO_SUBDIRS.values())
+    dataset_names = _detect_datasets(datasets_dir)
+    if not dataset_names:
+        looked_for = ", ".join(IRAP_DATASET_FACTORIES)
         st.error(f"No datasets found under {datasets_dir}. Looked for: {looked_for}.")
         return None
-    dataset_name = st.sidebar.selectbox("Dataset", releases, format_func=lambda r: _RELEASE_TO_SUBDIRS[r][0])
-    ds_subdir, md_subdir = _RELEASE_TO_SUBDIRS[dataset_name]
+    dataset_name = st.sidebar.selectbox("Dataset", dataset_names)
 
     split = st.sidebar.selectbox("Split", ["train", "val", "test"])
 
@@ -298,8 +288,7 @@ def _render_sidebar_config() -> ViewerConfig | None:
 
     return ViewerConfig(
         dataset_name=dataset_name,
-        ds_dir=datasets_dir / ds_subdir,
-        md_dir=datasets_dir / md_subdir,
+        ds_dir=datasets_dir / dataset_name,
         split=split,
         context_window=context_window,
     )
@@ -337,7 +326,6 @@ def _ensure_dataset_loaded(config: ViewerConfig) -> tuple[T.Any, ViewerConfig] |
         splits = load_splits(
             active_config.dataset_name,
             active_config.ds_dir,
-            active_config.md_dir,
             active_config.context_window,
         )
     ds = splits[active_config.split]

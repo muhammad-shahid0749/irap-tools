@@ -10,7 +10,8 @@ def test_statistics_count_the_segments_that_a_dataset_of_an_unlabeled_split_yiel
         metadata_dir):
     (metadata_dir / MetaFiles.SPLITS).write_text(json.dumps(
         {"val": ["S0", "S1", "S2", "S4", "S5", "T1"], "unlabeled_val": ["T0"]}), encoding="utf-8")
-    statistics = compute_dataset_statistics(load_irap_metadata(metadata_dir), "vietnam",
+    statistics = compute_dataset_statistics(load_irap_metadata(metadata_dir),
+                                            "iRAP-Vietnam-2026-11-26",
                                             model_context_offsets=(0,))
     unlabeled = statistics.splits[1]
     assert unlabeled.selections == {}
