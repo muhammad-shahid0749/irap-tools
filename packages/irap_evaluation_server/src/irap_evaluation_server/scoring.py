@@ -219,7 +219,7 @@ def compute_scoring_code_fingerprint(settings: ScoringSettings) -> str:
     class_indices = {a: rng.integers(0, 3, len(segment_ids)) for a in attributes}
     class_indices[attributes[1]][::5] = IGNORE_LABEL_INDEX
     evaluation_set = ie.EvaluationSet(
-        dataset="vietnam", split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
+        dataset="probe", split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=segment_ids,
         class_indices=class_indices,
         segment_sequence_ids=tuple(f"sequence{i // sequence_length}"

@@ -8,6 +8,10 @@ import regex  # Unlike `re`, it has timeouts, so that a user's pattern cannot bl
 
 from ..datasets import EVALUATION_SET_NAMES, DatasetContext
 
+#: The evaluation set of a page whose link has no `set` parameter. A model that does not predict
+#: every segment of the full set, e.g. since it requires context frames, has no scores on it,
+#: and the pages show it only on the other sets.
+DEFAULT_EVALUATION_SET = ie.FULL_SET_NAME
 #: The longest time that a name filter may take over all names (`select_matching_names`).
 #: Plain filters take microseconds, while a catastrophic pattern, e.g. '^(\w|\w\w)*$', can take
 #: minutes.
@@ -54,12 +58,12 @@ def parse_dataset_and_split(query: T.Mapping[str, str],
 
 
 def parse_evaluation_set(query: T.Mapping[str, str]) -> str:
-    """Parse the `set` parameter, which defaults to the reference set.
+    """Parse the `set` parameter, which defaults to `DEFAULT_EVALUATION_SET`.
 
     Raises:
         ValueError: For an unknown evaluation set.
     """
-    evaluation_set = query.get("set") or ie.REFERENCE_SET_NAME
+    evaluation_set = query.get("set") or DEFAULT_EVALUATION_SET
     if evaluation_set not in EVALUATION_SET_NAMES:
         raise ValueError(f"Unknown evaluation set {evaluation_set!r}. Evaluation sets:"
                          f" {', '.join(EVALUATION_SET_NAMES)}.")

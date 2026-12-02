@@ -7,6 +7,7 @@ import irap_evaluation as ie
 import numpy as np
 import pytest
 from run_helpers import add_model, make_model, score_and_get_models
+from synthetic_vietnam import DATASET
 
 from irap_evaluation_server.archive import Model, Submission
 from irap_evaluation_server.components.attribute_filter import AttributeSubset
@@ -43,7 +44,7 @@ _TIME = datetime(2026, 10, 3, tzinfo=timezone.utc)
 
 
 def make_model_row(model_id, method_name="m", seed=None, method_display_name=None):
-    return Model(id=model_id, dataset="vietnam", method_name=method_name,
+    return Model(id=model_id, dataset=DATASET, method_name=method_name,
                  method_display_name=method_display_name, seed=seed, description="",
                  created_at=_TIME)
 
@@ -253,7 +254,7 @@ def test_method_tables_escape_names():
     rows = [*rank_methods(models, ["x", "y"], "amF1"),
             make_method_scores("<n>", {}, error="Models <differ>.", attributes=("x", "y"))]
     resamples = ie.MetricValues(aggregates={"amF1": np.linspace(0.1, 0.3, 20)}, per_attribute={})
-    scope = ScoresScope("vietnam", "val", ("x",))
+    scope = ScoresScope(DATASET, "val", ("x",))
     table = make_method_table_html(rows, {"<m>": resamples}, 0.95, ["amF1"], "amF1", scope,
                                    "reference")
     assert "&lt;m&gt;" in table and "<m>" not in table
@@ -289,7 +290,7 @@ def test_per_attribute_table_sorts_the_attributes_by_a_column():
                             attribute_to_label_counts=label_counts):
         table = make_per_attribute_table_html(
             [row], {}, 0.95, ie.get_attribute_average_name(metric_name),
-            ScoresScope("vietnam", "val", ()),
+            ScoresScope(DATASET, "val", ()),
             attribute_to_label_counts, shows_class_counts, attribute_sort=attribute_sort)
         return re.findall(r"<tr><td>(\w)</td>", table)  # Without the Average row.
 
@@ -338,7 +339,7 @@ def test_method_scores_have_the_mean_of_the_models():
     models[1] = dc.replace(models[1], scores=dc.replace(models[1].scores,
                                                         num_invalid={"x": 4, "y": 6}))
     seed_scores = [compute_method_scores(m.submission.label, [m], attributes) for m in models]
-    scope = ScoresScope("vietnam", "val", ())
+    scope = ScoresScope(DATASET, "val", ())
 
     def make_html(method_scores):
         return make_method_scores_html(method_scores, None, seed_scores, [None, None], 0.95,
@@ -411,7 +412,7 @@ def test_tables_of_attribute_totals():
     # Higher is better: more classes are recalled.
     assert [r.method_name for r in rows] == ["m1", "m2"]
     assert rows[1].metrics.aggregates["totnc_{R>0}"] == 4
-    scope = ScoresScope("vietnam", "val", ())
+    scope = ScoresScope(DATASET, "val", ())
     table = make_per_attribute_table_html(rows, {}, 0.95, "totnc_{R>0}", scope,
                                           attribute_to_label_counts=None, shows_class_counts=True)
     assert ">Total</td>" in table and ">Average</td>" not in table

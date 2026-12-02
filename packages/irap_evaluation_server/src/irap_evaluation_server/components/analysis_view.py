@@ -10,7 +10,12 @@ from ..datasets import DatasetContext
 from ..method_scores import ScoredModel
 from .attribute_filter import AttributeSubset
 from .routes import ANALYSIS_PATH, ATTRIBUTE_PARAMETER, make_query_path
-from .view_queries import parse_dataset, parse_evaluation_set, select_default_split
+from .view_queries import (
+    DEFAULT_EVALUATION_SET,
+    parse_dataset,
+    parse_evaluation_set,
+    select_default_split,
+)
 
 
 #: The panels of the Analysis page, of which one is shown: its key in the URL -> its title.
@@ -48,7 +53,7 @@ class AnalysisView:
 
     dataset: str
     split: str
-    evaluation_set: str = ie.REFERENCE_SET_NAME
+    evaluation_set: str = DEFAULT_EVALUATION_SET
     model_id: int | None = None
     compare_id: int | None = None
     attribute_name: str = ""
@@ -67,7 +72,7 @@ class AnalysisView:
         """
         return make_query_path(ANALYSIS_PATH, {
             "dataset": self.dataset, "split": self.split,
-            "set": "" if self.evaluation_set == ie.REFERENCE_SET_NAME else self.evaluation_set,
+            "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
             "model": "" if self.model_id is None else str(self.model_id),
             "compare": "" if self.compare_id is None else str(self.compare_id),
             "attr": self.attribute_name,

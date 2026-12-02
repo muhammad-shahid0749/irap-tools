@@ -13,7 +13,7 @@ from run_helpers import (
     with_split,
     write_upload,
 )
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server import uploads
 from irap_evaluation_server.uploads import (
@@ -64,8 +64,9 @@ def test_uploads_are_checked(archive, dataset_contexts):
         return plan_upload(archive, dataset_contexts, write_upload(archive, predictions),
                            file_name="m", missing_segment_policy=missing_segment_policy)
 
-    other_dataset = dc.replace(predictions, header=dc.replace(predictions.header, dataset="bh"))
-    with pytest.raises(ValueError, match="dataset 'bh'"):
+    other_dataset = dc.replace(predictions, header=dc.replace(predictions.header,
+                                                              dataset="vietnam"))
+    with pytest.raises(ValueError, match="dataset 'vietnam'"):
         plan(other_dataset)
     # Missing segments of the model-compatible set are a warning, or refused with 'error'.
     incomplete = ie.select_segments(predictions, predictions.segment_ids[:-3])
@@ -191,8 +192,8 @@ def _make_one_split_twice(dataset_contexts):
 
 @pytest.mark.parametrize("make_member_name_to_contents, message", [
     (_make_files_of_two_models,
-     (r"test\.predictions\.parquet: It is of the model m/seed2 on vietnam, but"
-      r" .*val\.predictions\.parquet is of m/seed1 on vietnam\.")),
+     (rf"test\.predictions\.parquet: It is of the model m/seed2 on {DATASET}, but"
+      rf" .*val\.predictions\.parquet is of m/seed1 on {DATASET}\.")),
     (_make_files_of_two_offsets,
      (r"test\.predictions\.parquet: It has the context offsets \(0,\), but"
       r" .*val\.predictions\.parquet has the context offsets \(0, -1\)\.")),

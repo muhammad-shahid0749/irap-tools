@@ -21,7 +21,7 @@ The data directory holds:
 - `archive.sqlite3`: the index of the models and submissions, the method display names, and the
   action log,
 - `submissions/<id>/predictions.parquet`: the stored files, which are not modified until they are
-  deleted,
+  deleted, except by a migration (`_rename_datasets`),
 - `uploads/`: files that are not stored yet: uploaded files and .zip archives, the files
   extracted from archives or rewritten with another seed, ensembles, and the .zip archives of
   downloads while they are sent.
@@ -66,8 +66,8 @@ ActionKind = AddingActionKind | T.Literal[
 DATABASE_FILE_NAME = "archive.sqlite3"
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
 #: migrated (`_MIGRATIONS`). Version 1 is the schema of commit c084f1a (2026-10-12), the first in
-#: production.
-SCHEMA_VERSION = 4
+#: production. Version 5 has the same tables as version 4, with the datasets renamed.
+SCHEMA_VERSION = 5
 
 
 def _drop_score_cache(connection: sqlite3.Connection) -> None:
@@ -125,9 +125,92 @@ def _add_in_split_offsets(connection: sqlite3.Connection) -> None:
                            (json.dumps(list(header.in_split_offsets)), submission_id))
 
 
+#: Old dataset name -> new name, which the migration from version 4 renames (`_rename_datasets`),
+#: and so does that of the label reviews (`label_reviews`). The iRAP-Vietnam dataset of servers
+#: of version 4 scored its files on the metadata build of 2026-10-09.
+DATASET_RENAMES: T.Mapping[str, str] = {"vietnam": "iRAP-Vietnam-2026-10-09", "bh": "iRAP-BH"}
+
+
+def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
+    """Migrate version 4 to 5: rename the datasets of `DATASET_RENAMES` in the models, the
+    method display names and the headers of the stored files.
+
+    Each file of a renamed model is copied with the new dataset
+    (`irap_evaluation.copy_predictions_with_dataset`), and its hash is updated. The original files
+    are moved to `submissions.v4.<UTC time>.backup/<submission id>/` in the data directory, with
+    `renamed_datasets.json`, which lists the old and new hashes. The action log is kept as it is.
+
+    Returns:
+        A function that puts the original files back, for a migration that does not commit.
+
+    Raises:
+        OSError: If a file cannot be read or moved.
+        irap_evaluation.PredictionFormatError: If a file is invalid or its header has another
+            dataset than its model.
+    """
+    data_dir = get_database_path(connection).parent
+    placeholders = ", ".join("?" * len(DATASET_RENAMES))
+    rows = connection.execute(
+        f"SELECT s.id, m.dataset FROM submissions s JOIN models m ON m.id = s.model_id"
+        f" WHERE m.dataset IN ({placeholders}) ORDER BY s.id", list(DATASET_RENAMES)).fetchall()
+    backup_dir = data_dir / f"submissions.v4.{get_utc_now():%Y-%m-%dT%H%M%SZ}.backup"
+    copies: list[Path] = []
+    moved: list[tuple[Path, Path]] = []  # (stored path, backup path)
+    is_backup_dir_created = False
+
+    def undo() -> None:
+        for path, backup_path in reversed(moved):
+            os.replace(backup_path, path)
+        for copy_path in copies:
+            copy_path.unlink(missing_ok=True)
+        if is_backup_dir_created:
+            shutil.rmtree(backup_dir)
+
+    try:
+        manifest = []
+        for submission_id, dataset in rows:
+            path = _get_predictions_path(data_dir, submission_id)
+            copy_path = path.with_name(path.name + ".renaming")
+            copy_path.unlink(missing_ok=True)  # Left by an interrupted migration.
+            copies.append(copy_path)
+            ie.copy_predictions_with_dataset(path, copy_path, DATASET_RENAMES[dataset],
+                                             expected_dataset=dataset)
+            file_sha256 = compute_file_sha256(copy_path)
+            manifest.append({"submission_id": submission_id, "old_dataset": dataset,
+                             "new_dataset": DATASET_RENAMES[dataset],
+                             "old_file_sha256": compute_file_sha256(path),
+                             "new_file_sha256": file_sha256})
+            connection.execute("UPDATE submissions SET file_sha256 = ? WHERE id = ?",
+                               (file_sha256, submission_id))
+        for old_name, new_name in DATASET_RENAMES.items():
+            connection.execute("UPDATE models SET dataset = ? WHERE dataset = ?",
+                               (new_name, old_name))
+            connection.execute("UPDATE methods SET dataset = ? WHERE dataset = ?",
+                               (new_name, old_name))
+        if rows:
+            backup_dir.mkdir()
+            is_backup_dir_created = True
+            (backup_dir / "renamed_datasets.json").write_text(json.dumps(manifest, indent=2),
+                                                              encoding="utf-8")
+        for (submission_id, _), copy_path in zip(rows, copies, strict=True):
+            path = _get_predictions_path(data_dir, submission_id)
+            backup_path = backup_dir / str(submission_id) / path.name
+            backup_path.parent.mkdir()
+            os.replace(path, backup_path)
+            moved.append((path, backup_path))
+            os.replace(copy_path, path)
+    except BaseException:
+        undo()
+        raise
+    if rows:
+        _logger.warning("Renamed the datasets of %d stored files. The original files are in %s.",
+                        len(rows), backup_dir)
+    return undo
+
+
 #: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
 _MIGRATIONS: dict[int, Migration] = {1: _drop_score_cache, 2: _replace_intersect_segments,
-                                     3: _add_in_split_offsets}
+                                     3: _add_in_split_offsets, 4: _rename_datasets}
 
 #: SQLite stores integers as signed 64-bit values.
 _SQLITE_INTEGER_RANGE = range(-2**63, 2**63)

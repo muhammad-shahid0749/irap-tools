@@ -7,7 +7,7 @@ from run_helpers import (
     make_model,
     score_and_get_models,
 )
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.components.attribute_filter import AttributeSubset
 from irap_evaluation_server.label_counts import AttributeLabelCounts, count_attribute_labels
@@ -28,7 +28,7 @@ def test_count_attribute_labels():
     vocabulary = ClassVocabulary({a: {f"{a} {code}": code for code in (1, 2, 3)}
                                   for a in class_indices})
     evaluation_set = ie.EvaluationSet(
-        dataset="vietnam", split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
+        dataset=DATASET, split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=tuple(map(str, range(7))),
         class_indices=class_indices, segment_sequence_ids=("s",) * 7)
     assert count_attribute_labels(evaluation_set, ["b", "a", "c"]) == {
@@ -49,8 +49,8 @@ def test_label_counts_equal_those_of_the_score_reports(archive, dataset_contexts
                              make_model(dataset_contexts, name, random_seed=seed))
                    for name, seed in (("m", 1), ("n", 2))]
     models = score_and_get_models(worker, [s.id for s in submissions])
-    evaluation_set = find_common_evaluation_set(dataset_contexts["vietnam"], models)
-    assert evaluation_set is dataset_contexts["vietnam"].get_reference_set(SPLIT)
+    evaluation_set = find_common_evaluation_set(dataset_contexts[DATASET], models)
+    assert evaluation_set is dataset_contexts[DATASET].get_reference_set(SPLIT)
     attributes = models[0].scores.attributes
     attribute_to_counts = count_attribute_labels(evaluation_set, attributes)
     for model in models:
@@ -66,12 +66,12 @@ def test_label_counts_equal_those_of_the_score_reports(archive, dataset_contexts
 
 def _make_per_attribute_table_html(worker, dataset_contexts, evaluation_set, shows_class_counts):
     """Make the per-attribute table of mF1 as the Scores page does."""
-    view = _ScoresView(dataset="vietnam", split=SPLIT, evaluation_set=evaluation_set,
+    view = _ScoresView(dataset=DATASET, split=SPLIT, evaluation_set=evaluation_set,
                        sort_metric="amF1", metric_name="mF1")
     split_scorings = _load_split_scorings(worker, view)
     subset = AttributeSubset.from_query([], collect_scored_attributes(split_scorings.models))
     content = _compute_scores_content(
-        worker, dataset_contexts["vietnam"], ShownMetrics.from_choices({}), view,
+        worker, dataset_contexts[DATASET], ShownMetrics.from_choices({}), view,
         split_scorings, subset, shows_class_counts)
     return content.table.table_html
 
@@ -84,7 +84,7 @@ def _get_attribute_row_html(table_html, attribute):
 def test_scores_page_shows_the_label_counts(archive, dataset_contexts, worker):
     submissions = add_models_of_different_context_offsets(archive, dataset_contexts)
     score_and_get_models(worker, [s.id for s in submissions])
-    reference_set = dataset_contexts["vietnam"].get_reference_set(SPLIT)
+    reference_set = dataset_contexts[DATASET].get_reference_set(SPLIT)
     attribute = "Curvature"
     counts = count_attribute_labels(reference_set, [attribute])[attribute]
     count_cells = (f'<td class="number">{counts.num_labeled_classes}</td>'

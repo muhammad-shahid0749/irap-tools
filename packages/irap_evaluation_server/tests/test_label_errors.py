@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from irap_data.metadata import IGNORE_LABEL_INDEX
 from run_helpers import add_model, make_model
-from synthetic_vietnam import SPLIT, invalidate_attribute_predictions
+from synthetic_vietnam import DATASET, SPLIT, invalidate_attribute_predictions
 
 from irap_evaluation_server.label_errors import (
     find_adjacent_rank,
@@ -157,7 +157,7 @@ def test_no_attributes_give_no_candidates(archive, dataset_contexts, reference_s
 
 
 def test_models_of_different_sets_or_none_are_refused(archive, dataset_contexts, reference_set):
-    full_set = dataset_contexts["vietnam"].get_shared_evaluation_sets(SPLIT)[ie.FULL_SET_NAME]
+    full_set = dataset_contexts[DATASET].get_shared_evaluation_sets(SPLIT)[ie.FULL_SET_NAME]
     [a] = _align_models(archive, dataset_contexts, reference_set)[:1]
     [_, b] = _align_models(archive, dataset_contexts, full_set)
     assert a[1].evaluation_set.fingerprint != b[1].evaluation_set.fingerprint

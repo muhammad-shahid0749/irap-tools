@@ -222,9 +222,9 @@ def load_dataset_contexts(
         if not config.dataset_dir.is_dir():
             raise ValueError(f"Dataset {name!r}: the dataset directory {config.dataset_dir} does"
                              f" not exist.")
-        metadata = load_irap_metadata(config.metadata_dir)
+        metadata = load_irap_metadata(config.dataset_dir)
         if unknown := [s for s in config.analysis_splits if s not in metadata.splits]:
             raise ValueError(f"Dataset {name!r}: the analysis splits {unknown} are not in"
-                             f" {config.metadata_dir}. Its splits: {', '.join(metadata.splits)}.")
+                             f" {config.dataset_dir}. Its splits: {', '.join(metadata.splits)}.")
         contexts[name] = DatasetContext(name=name, config=config, metadata=metadata)
     return contexts

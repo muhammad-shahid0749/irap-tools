@@ -107,6 +107,9 @@ def main(argv: list[str] | None = None) -> None:
     archive = ModelArchive(config.data_dir)
     if num_removed := archive.remove_uploads():
         print(f"Removed {num_removed} unfinished uploads.")
+    if unconfigured := sorted({m.dataset for m in archive.list_models()} - set(dataset_contexts)):
+        print(f"Warning: the archive has models of the datasets {unconfigured}, which are not in"
+              f" the configuration. They are neither scored nor shown.")
     scoring_worker = ScoringWorker(archive, ScoreStore(config.data_dir), dataset_contexts)
     # Scores what is new or out of date, e.g. after a metadata update, in the background.
     scoring_worker.update_all_submissions()

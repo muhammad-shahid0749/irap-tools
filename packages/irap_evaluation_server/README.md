@@ -40,17 +40,18 @@ host = "127.0.0.1"      # optional, "0.0.0.0" to serve the lab network
 port = 8600             # optional
 is_served_over_https = false   # optional, true behind an HTTPS proxy, so the session cookie is sent only over HTTPS
 
-[datasets.vietnam]      # a key of irap_data.DATASET_PRESETS
-dataset_dir = "/data/IRAP_Vietnam"   # the images (FRAMES/) and the metadata
+[datasets.iRAP-Vietnam-2026-11-26]   # a key of irap_data.DATASET_PRESETS
+dataset_dir = "/data/iRAP-Vietnam-2026-11-26"   # the metadata and the images (FRAMES/)
 analysis_splits = ["train", "val"]   # the splits of the Analysis page, e.g. without test to keep its labels unseen; the others are protected
 
-[datasets.bh]
-dataset_dir = "/data/IRAP_BIH"
-metadata_dir = "/data/IRAP_BIH_METADATA"   # optional, default dataset_dir
+[datasets.iRAP-BH]
+dataset_dir = "/data/iRAP-BH"
 analysis_splits = ["train", "val"]
 ```
 
-The image paths in the metadata (`segment_id_to_data_paths_rel.json`) are relative to `dataset_dir`. A Vietnam dataset directory built by [`irap_vietnam_data_preparation`](../irap_vietnam_data_preparation/README.md#directory-layout) also holds the metadata. Without the images, e.g. on a server with only the metadata files, the Analysis page shows no images.
+The pages show the first dataset when a link names none. A dataset directory holds the metadata files and the images, e.g. one built by [`irap_vietnam_data_preparation`](../irap_vietnam_data_preparation/README.md#directory-layout). The image paths in the metadata (`segment_id_to_data_paths_rel.json`) are relative to it. Without the images, e.g. on a server with only the metadata files, the Analysis page shows no images.
+
+Each iRAP-Vietnam build is a dataset of its own, named by the date of its metadata, so that the files and scores of different builds are not mixed. The name in the header of an uploaded file must be a configured dataset, and the name is not checked against the files of `dataset_dir`. The archive of a server of schema version 4 or older, whose datasets were named `vietnam` and `bh`, is migrated to `iRAP-Vietnam-2026-10-09` and `iRAP-BH`, the stored files included. Their originals are kept in `data_dir/submissions.v4.<time>.backup/`. If the archive has models of a dataset that is not configured, the server warns at start, and these models are neither scored nor shown.
 
 The data directory holds:
 
@@ -227,6 +228,8 @@ At start, the server scores again the prediction files whose scores are out of d
 ## Scores
 
 The Scores page shows the means over each method's models, with their bootstrap intervals.
+
+The Scores and Analysis pages show the full set unless a link names another set (`view_queries.DEFAULT_EVALUATION_SET`). A model that does not predict every segment of the full set, e.g. since it requires context frames, is not scored on it, so it is listed only on the reference set and its model-compatible set.
 
 - **Highlights:** a value is bold if it is the best of its column (of its row, in the per-attribute view), or not significantly worse than the best: a one-sided paired bootstrap test at 5 %, whose 90 % interval of the difference from the best reaches 0 (`method_ranking.is_not_significantly_worse`). The test needs the methods on the same segments, so on the model-compatible sets, values are bold only if all shown methods are scored on the same set.
 - **Model-compatible sets** show each method on its model's own set. The set of a model is selected by its context offsets and in-split offsets (`irap_evaluation.PredictionHeader`), which the Notes show. If they select the segments of the reference set or the full set, these are its scores on that set, and its Notes say so.

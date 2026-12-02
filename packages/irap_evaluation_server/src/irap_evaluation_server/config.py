@@ -7,13 +7,12 @@ Example::
     port = 8600                   # optional
     is_served_over_https = true   # optional, default false
 
-    [datasets.vietnam]            # a key of irap_data.DATASET_PRESETS
-    dataset_dir = "/data/IRAP_Vietnam"
+    [datasets.iRAP-Vietnam-2026-11-26]   # a key of irap_data.DATASET_PRESETS
+    dataset_dir = "/data/iRAP-Vietnam-2026-11-26"
     analysis_splits = ["train", "val"]
 
-    [datasets.bh]
-    dataset_dir = "/data/IRAP_BIH"
-    metadata_dir = "/data/IRAP_BIH_METADATA"   # optional, default dataset_dir
+    [datasets.iRAP-BH]
+    dataset_dir = "/data/iRAP-BH"
     analysis_splits = ["train", "val"]
 """
 
@@ -34,16 +33,14 @@ class DatasetConfig:
     """A dataset that the server scores submissions on.
 
     Attributes:
-        dataset_dir: The dataset directory, which the image paths of the metadata are relative
-            to (`segment_id_to_data_paths_rel.json`).
-        metadata_dir: The metadata directory of the release (see `irap_data.load_irap_metadata`),
-            e.g. `dataset_dir` for Vietnam.
+        dataset_dir: The dataset directory, with the metadata files (see
+            `irap_data.load_irap_metadata`) and the images, whose paths in the metadata are
+            relative to it (`segment_id_to_data_paths_rel.json`).
         analysis_splits: The splits of the Analysis page, e.g. without test to keep its labels
             unseen. All splits are scored. The others are protected (`is_protected_split`).
     """
 
     dataset_dir: Path
-    metadata_dir: Path
     analysis_splits: tuple[str, ...]
 
     def is_protected_split(self, split: str) -> bool:
@@ -89,16 +86,13 @@ def _check_type(value: T.Any, expected_type: type, where: str) -> None:
 
 def _to_dataset_config(table: T.Any, base_dir: Path, where: str) -> DatasetConfig:
     _check_type(table, dict, where)
-    _check_keys(table, {"dataset_dir", "analysis_splits"}, {"metadata_dir"}, where)
-    for key in ("dataset_dir", "metadata_dir"):
-        if key in table:
-            _check_type(table[key], str, f"{where}.{key}")
+    _check_keys(table, {"dataset_dir", "analysis_splits"}, set(), where)
+    _check_type(table["dataset_dir"], str, f"{where}.dataset_dir")
     splits = table["analysis_splits"]
     _check_type(splits, list, f"{where}.analysis_splits")
     for split in splits:
         _check_type(split, str, f"{where}.analysis_splits")
     return DatasetConfig(dataset_dir=base_dir / table["dataset_dir"],
-                         metadata_dir=base_dir / table.get("metadata_dir", table["dataset_dir"]),
                          analysis_splits=tuple(splits))
 
 

@@ -8,7 +8,7 @@ import irap_evaluation as ie
 import numpy as np
 import pytest
 from irap_evaluation.reports.evaluation_report import to_labeled_metric_values
-from synthetic_vietnam import SPLIT, make_predictions, to_hard_predictions
+from synthetic_vietnam import DATASET, SPLIT, make_predictions, to_hard_predictions
 
 from irap_evaluation_server.archive import ModelArchive
 from irap_evaluation_server.method_scores import select_scored_models
@@ -84,7 +84,7 @@ def make_model(dataset_contexts, name="m", model_seed=0, random_seed=0,
                drop_attribute=None, is_hard=False, training_splits=()) -> ie.Predictions:
     """Make predictions of a model on `SPLIT`, without `drop_attribute`, and hard if
     `is_hard`."""
-    metadata = dataset_contexts["vietnam"].metadata
+    metadata = dataset_contexts[DATASET].metadata
     predictions = make_predictions(metadata.vocabulary, list(metadata.splits[SPLIT]), name=name,
                                    seed=random_seed, model_seed=model_seed,
                                    training_splits=training_splits)

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from irap_data.metadata import IGNORE_LABEL_INDEX
 from run_helpers import add_model, make_model
+from synthetic_vietnam import DATASET
 
 from irap_evaluation_server.vendor_libraries import LibraryFile, ensure_library_files
 from irap_evaluation_server.prediction_analysis import (
@@ -41,7 +42,7 @@ def test_confusion_matrix_is_that_of_the_scores(archive, dataset_contexts, refer
     result = ie.evaluate_predictions(predictions, reference_set, null_policy="first_class",
                                      missing_attribute_policy="invalid")
     class_metrics = ie.compute_class_metrics(result, ["F1"])
-    _, reports, _ = score_submission(archive, dataset_contexts["vietnam"], aligned.submission,
+    _, reports, _ = score_submission(archive, dataset_contexts[DATASET], aligned.submission,
                                      SCORING_SETTINGS)
     for attribute in result.attributes:
         matrix = compute_attribute_outcomes(aligned, attribute).confusion_matrix
@@ -156,7 +157,7 @@ def test_aligned_predictions_cache_reads_each_file_once(archive, dataset_context
 
 
 def test_context_segments_outside_the_road_are_none(dataset_contexts):
-    metadata = dataset_contexts["vietnam"].metadata
+    metadata = dataset_contexts[DATASET].metadata
     sequence = metadata.road_id_to_segment_id_sequence["road0"]
     assert get_context_segment_ids(metadata, sequence[1], (0, -1, -4)) == [
         sequence[1], sequence[0], None]
@@ -164,7 +165,7 @@ def test_context_segments_outside_the_road_are_none(dataset_contexts):
 
 
 def test_adjacent_road_segment_is_the_nearest_of_the_given_ones(dataset_contexts):
-    metadata = dataset_contexts["vietnam"].metadata
+    metadata = dataset_contexts[DATASET].metadata
     sequence = metadata.road_id_to_segment_id_sequence["road0"]
     segment_ids = {sequence[0], sequence[2], sequence[5]}
 

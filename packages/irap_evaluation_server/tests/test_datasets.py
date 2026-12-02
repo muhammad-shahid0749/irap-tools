@@ -6,32 +6,32 @@ import irap_evaluation as ie
 import pytest
 from irap_data.metadata import MetaFiles
 from run_helpers import with_split
-from synthetic_vietnam import SPLIT, make_predictions
+from synthetic_vietnam import DATASET, SPLIT, make_predictions
 
 from irap_evaluation_server.config import DatasetConfig
 from irap_evaluation_server.datasets import (format_context_window, format_offsets,
                                              load_dataset_contexts)
 
 
-def test_load_dataset_contexts_checks_the_analysis_splits(metadata_dir):
+def test_load_dataset_contexts_checks_the_analysis_splits(dataset_dir):
     with pytest.raises(ValueError, match=r"analysis splits \['test'\]"):
-        load_dataset_contexts({"vietnam": DatasetConfig(
-            dataset_dir=metadata_dir, metadata_dir=metadata_dir, analysis_splits=("test",))})
+        load_dataset_contexts({DATASET: DatasetConfig(
+            dataset_dir=dataset_dir, analysis_splits=("test",))})
 
 
-def test_unlabeled_split_is_not_scored(metadata_dir):
-    splits_path = metadata_dir / MetaFiles.SPLITS
+def test_unlabeled_split_is_not_scored(dataset_dir):
+    splits_path = dataset_dir / MetaFiles.SPLITS
     splits = json.loads(splits_path.read_text(encoding="utf-8"))
     splits["unlabeled_val"] = splits[SPLIT][:15]
     splits_path.write_text(json.dumps(splits), encoding="utf-8")
     # Unlabeled segments have no road data.
-    road_data_path = metadata_dir / MetaFiles.SEGMENT_ID_TO_ROAD_DATA
+    road_data_path = dataset_dir / MetaFiles.SEGMENT_ID_TO_ROAD_DATA
     road_data = json.loads(road_data_path.read_text(encoding="utf-8"))
     for segment_id in splits["unlabeled_val"]:
         del road_data[segment_id]
     road_data_path.write_text(json.dumps(road_data), encoding="utf-8")
-    context = load_dataset_contexts({"vietnam": DatasetConfig(
-        dataset_dir=metadata_dir, metadata_dir=metadata_dir, analysis_splits=())})["vietnam"]
+    context = load_dataset_contexts({DATASET: DatasetConfig(
+        dataset_dir=dataset_dir, analysis_splits=())})[DATASET]
     predictions = make_predictions(context.metadata.vocabulary, splits["unlabeled_val"],
                                    name="m", seed=0)
     selection = context.select_evaluation_sets(with_split(predictions, "unlabeled_val"),
@@ -42,7 +42,7 @@ def test_unlabeled_split_is_not_scored(metadata_dir):
 
 
 def test_shared_evaluation_sets(dataset_contexts):
-    context = dataset_contexts["vietnam"]
+    context = dataset_contexts[DATASET]
     assert context.count_shared_evaluation_set_segments(SPLIT) == {
         ie.REFERENCE_SET_NAME: context.get_reference_set(SPLIT).num_segments,
         ie.FULL_SET_NAME: len(context.metadata.splits[SPLIT])}
@@ -61,7 +61,7 @@ def test_format_context_window():
 
 def test_model_compatible_sets_are_cached_by_context_and_in_split_offsets(
         split_boundary_contexts):
-    context = split_boundary_contexts["vietnam"]
+    context = split_boundary_contexts[DATASET]
     any_split_set = context.get_model_compatible_set(SPLIT, (0, -1), ())
     in_split_set = context.get_model_compatible_set(SPLIT, [0, -1], [-1])
     assert in_split_set.in_split_offsets == (-1,)
@@ -72,7 +72,7 @@ def test_model_compatible_sets_are_cached_by_context_and_in_split_offsets(
 
 
 def test_segment_images_must_be_in_the_dataset_directory(dataset_contexts, tmp_path):
-    context = dataset_contexts["vietnam"]
+    context = dataset_contexts[DATASET]
     segment_id = context.metadata.splits[SPLIT][0]
     path = (context.config.dataset_dir
             / context.metadata.segment_id_to_data_paths_rel[segment_id]["rgb"])
@@ -86,7 +86,7 @@ def test_segment_images_must_be_in_the_dataset_directory(dataset_contexts, tmp_p
 
 
 def test_evaluation_sets_are_computed_once(dataset_contexts, monkeypatch):
-    context = dataset_contexts["vietnam"]
+    context = dataset_contexts[DATASET]
     num_calls = 0
     get_shared_evaluation_sets = ie.get_shared_evaluation_sets
 

@@ -14,7 +14,7 @@ from run_helpers import (
     with_split,
     write_upload,
 )
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server import archive as archive_module
 from irap_evaluation_server.archive import (
@@ -47,7 +47,7 @@ def test_upload_creates_a_model(archive, dataset_contexts):
     assert hashlib.sha256(stored_path.read_bytes()).hexdigest() == uploaded_sha256
     model = submission.model
     assert (model.dataset, model.method_name, model.seed, model.label, model.description) == (
-        "vietnam", "m", 1, "m/seed1", "first model")
+        DATASET, "m", 1, "m/seed1", "first model")
     assert (submission.split, submission.file_sha256) == (SPLIT, uploaded_sha256)
     assert submission.context_offsets == (0, -1)
     assert (submission.training_splits, submission.early_stopping_splits) == ((), ())
@@ -124,19 +124,19 @@ def test_set_method_description(archive, dataset_contexts):
     first = add_model(archive, dataset_contexts, make_model(dataset_contexts, model_seed=1),
                       description="same")
     second = add_model(archive, dataset_contexts, make_model(dataset_contexts, model_seed=2))
-    edited = archive.set_method_description("vietnam", "m", " same ", actor="Bo")
+    edited = archive.set_method_description(DATASET, "m", " same ", actor="Bo")
     assert [m.description for m in edited] == ["same", "same"]
     # Logged only on the changed model.
     assert [(a.model_id, a.details) for a in archive.list_actions()
             if a.action == "edit_description" and a.actor == "Bo"] == [
         (second.model.id, {"old_description": "", "description": "same"})]
     with pytest.raises(ValueError, match="unchanged"):
-        archive.set_method_description("vietnam", "m", "same", actor="Bo")
-    cleared = archive.set_method_description("vietnam", "m", " ", actor="Bo")
+        archive.set_method_description(DATASET, "m", "same", actor="Bo")
+    cleared = archive.set_method_description(DATASET, "m", " ", actor="Bo")
     assert [m.description for m in cleared] == ["", ""]
     assert archive.get_model(first.model.id).description == ""
     with pytest.raises(LookupError, match="no models"):
-        archive.set_method_description("vietnam", "other", "O", actor="Bo")
+        archive.set_method_description(DATASET, "other", "O", actor="Bo")
 
 
 def test_files_set_the_method_display_name(archive, dataset_contexts):
@@ -154,7 +154,7 @@ def test_files_set_the_method_display_name(archive, dataset_contexts):
 
     planned = plan(archive, dataset_contexts, with_model(
         make_model(dataset_contexts, model_seed=3), method_display_name="M"))
-    assert any("Changes the display name of the method 'm' on vietnam from 'Model M' to 'M'" in c
+    assert any(f"Changes the display name of the method 'm' on {DATASET} from 'Model M' to 'M'" in c
                for c in planned.update.confirmations)
     apply_upload(archive, planned, submitter="Al")
     assert {m.label: m.method_display_name for m in archive.list_models()} == {
@@ -177,7 +177,7 @@ def test_inherited_method_display_name(archive, dataset_contexts):
     named = with_model(predictions, method_display_name="From file").header
     assert archive.get_inherited_method_display_name([predictions.header]) is None
     add_model(archive, dataset_contexts, predictions)
-    archive.set_method_display_name("vietnam", "m", "Stored", actor="Bo")
+    archive.set_method_display_name(DATASET, "m", "Stored", actor="Bo")
     assert archive.get_inherited_method_display_name([predictions.header]) == "Stored"
     assert archive.get_inherited_method_display_name([predictions.header, named]) == "From file"
     with pytest.raises(ValueError, match="different method display names"):
@@ -188,12 +188,12 @@ def test_inherited_method_display_name(archive, dataset_contexts):
 def test_set_method_display_name(archive, dataset_contexts):
     first = add_model(archive, dataset_contexts, make_model(dataset_contexts, model_seed=1))
     second = add_model(archive, dataset_contexts, make_model(dataset_contexts, model_seed=2))
-    edited = archive.set_method_display_name("vietnam", "m", " Model M ", actor="Bo")
+    edited = archive.set_method_display_name(DATASET, "m", " Model M ", actor="Bo")
     assert [m.shown_label for m in edited] == ["Model M/seed1", "Model M/seed2"]
     assert archive.get_submission(second.id).shown_label == "Model M/seed2"
     with pytest.raises(ValueError, match="unchanged"):
-        archive.set_method_display_name("vietnam", "m", "Model M", actor="Bo")
-    cleared = archive.set_method_display_name("vietnam", "m", " ", actor="Bo")
+        archive.set_method_display_name(DATASET, "m", "Model M", actor="Bo")
+    cleared = archive.set_method_display_name(DATASET, "m", " ", actor="Bo")
     assert [m.method_display_name for m in cleared] == [None, None]
     # Logged on the first model of the method.
     assert [(a.model_id, a.details) for a in archive.list_actions()
@@ -201,8 +201,8 @@ def test_set_method_display_name(archive, dataset_contexts):
         (first.model.id, {"old_display_name": "Model M", "display_name": None}),
         (first.model.id, {"old_display_name": None, "display_name": "Model M"})]
     with pytest.raises(LookupError, match="no models"):
-        archive.set_method_display_name("vietnam", "other", "O", actor="Bo")
-    assert archive.get_method_models("vietnam", "m") == [m.model for m in (first, second)]
+        archive.set_method_display_name(DATASET, "other", "O", actor="Bo")
+    assert archive.get_method_models(DATASET, "m") == [m.model for m in (first, second)]
     assert [a.action for a in archive.list_actions(model_ids=[second.model.id])] == ["upload"]
 
 
@@ -210,7 +210,7 @@ def test_a_display_name_change_after_the_planning_is_refused(archive, dataset_co
     add_model(archive, dataset_contexts, make_model(dataset_contexts, model_seed=1))
     # A new model of the method.
     planned = plan(archive, dataset_contexts, make_model(dataset_contexts, model_seed=2))
-    archive.set_method_display_name("vietnam", "m", "M", actor="Bo")
+    archive.set_method_display_name(DATASET, "m", "M", actor="Bo")
     with pytest.raises(ValueError, match="display name of the method 'm' has changed"):
         apply_upload(archive, planned, submitter="Al")
 
@@ -353,7 +353,7 @@ def test_delete_a_method(archive, two_split_contexts):
     second = add_model(archive, two_split_contexts, with_split(predictions, OTHER_SPLIT))
     third = add_model(archive, two_split_contexts, make_model(two_split_contexts, model_seed=2))
     other = add_model(archive, two_split_contexts, make_model(two_split_contexts, name="o"))
-    deleted = archive.delete_method("vietnam", "m", actor="Bo")
+    deleted = archive.delete_method(DATASET, "m", actor="Bo")
     assert [s.id for s in deleted] == [second.id, first.id, third.id]
     assert archive.list_models() == [other.model]
     assert [p.name for p in archive.submissions_dir.iterdir()] == [str(other.id)]
@@ -365,7 +365,7 @@ def test_delete_a_method(archive, two_split_contexts):
         ("delete", "m/seed1", first.id, {"split": SPLIT, "by": "delete_model"}),
         ("delete", "m/seed1", second.id, {"split": OTHER_SPLIT, "by": "delete_model"})]
     with pytest.raises(LookupError):
-        archive.delete_method("vietnam", "m", actor="Bo")
+        archive.delete_method(DATASET, "m", actor="Bo")
     # The display name is deleted with the method.
     again = add_model(archive, two_split_contexts, make_model(two_split_contexts, model_seed=1))
     assert again.model.method_display_name is None
@@ -397,10 +397,10 @@ def test_actions_need_an_actor(archive, dataset_contexts):
     submission = add_model(archive, dataset_contexts, make_model(dataset_contexts))
     for change in (lambda: archive.delete_submission(submission.id, actor=""),
                    lambda: archive.delete_model(submission.model.id, actor=""),
-                   lambda: archive.delete_method("vietnam", "m", actor=""),
+                   lambda: archive.delete_method(DATASET, "m", actor=""),
                    lambda: archive.set_model_description(submission.model.id, "x", actor=""),
-                   lambda: archive.set_method_description("vietnam", "m", "x", actor=""),
-                   lambda: archive.set_method_display_name("vietnam", "m", "x", actor="")):
+                   lambda: archive.set_method_description(DATASET, "m", "x", actor=""),
+                   lambda: archive.set_method_display_name(DATASET, "m", "x", actor="")):
         with pytest.raises(ValueError, match="actor of an action"):
             change()
     with pytest.raises(LookupError):
@@ -612,3 +612,91 @@ def test_a_migration_from_version_3_needs_the_files(archive, dataset_contexts):
     # The failed migration is rolled back.
     with connect(archive.database_path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+
+
+def _make_archive_of_version_4(archive, dataset_contexts):
+    """Add two models, the method 'm' with a display name, and give them the dataset 'vietnam' in
+    the rows and files, as in an archive of version 4."""
+    submissions = [add_model(archive, dataset_contexts, make_model(dataset_contexts, name))
+                   for name in ("m", "n")]
+    archive.set_method_display_name(DATASET, "m", "M", actor="Bo")
+    with connect(archive.database_path) as connection:
+        for submission in submissions:
+            path = archive.get_predictions_path(submission.id)
+            old_path = path.with_name("old.parquet")
+            ie.copy_predictions_with_dataset(path, old_path, "vietnam", expected_dataset=DATASET)
+            os.replace(old_path, path)
+            connection.execute("UPDATE submissions SET file_sha256 = ? WHERE id = ?",
+                               (archive_module.compute_file_sha256(path), submission.id))
+        connection.execute("UPDATE models SET dataset = 'vietnam'")
+        connection.execute("UPDATE methods SET dataset = 'vietnam'")
+        connection.execute("PRAGMA user_version = 4")
+    return submissions
+
+
+def _read_file_states(archive, submissions):
+    return [(ie.read_prediction_header(path).dataset, archive_module.compute_file_sha256(path))
+            for path in (archive.get_predictions_path(s.id) for s in submissions)]
+
+
+def test_datasets_are_renamed_in_an_archive_of_version_4(archive, dataset_contexts):
+    submissions = _make_archive_of_version_4(archive, dataset_contexts)
+    old_file_states = _read_file_states(archive, submissions)
+    migrated = ModelArchive(archive.data_dir)
+    new_name = "iRAP-Vietnam-2026-10-09"
+    assert {(m.dataset, m.method_name, m.method_display_name) for m in migrated.list_models()} == {
+        (new_name, "m", "M"), (new_name, "n", None)}
+    renamed = sorted(migrated.list_submissions(), key=lambda s: s.id)
+    assert [(s.id, s.split, s.num_segments) for s in renamed] == [
+        (s.id, s.split, s.num_segments) for s in submissions]
+    assert _read_file_states(archive, renamed) == [(new_name, s.file_sha256) for s in renamed]
+    for submission in renamed:
+        ie.read_predictions(archive.get_predictions_path(submission.id))  # Valid.
+    # The original files are kept, with the hashes before and after.
+    [backup_dir] = archive.data_dir.glob("submissions.v4.*.backup")
+    manifest = json.loads((backup_dir / "renamed_datasets.json").read_text(encoding="utf-8"))
+    assert [(e["submission_id"], e["old_dataset"], e["new_dataset"], e["new_file_sha256"])
+            for e in manifest] == [(s.id, "vietnam", new_name, s.file_sha256) for s in renamed]
+    assert [e["old_file_sha256"] for e in manifest] == [h for _, h in old_file_states]
+    for submission, (_, old_hash) in zip(renamed, old_file_states, strict=True):
+        backup_path = backup_dir / str(submission.id) / "predictions.parquet"
+        assert archive_module.compute_file_sha256(backup_path) == old_hash
+    assert not list(archive.data_dir.rglob("*.renaming"))
+    with connect(archive.database_path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_a_file_of_another_dataset_stops_the_renaming(archive, dataset_contexts):
+    submissions = _make_archive_of_version_4(archive, dataset_contexts)
+    last_path = archive.get_predictions_path(submissions[-1].id)
+    ie.copy_predictions_with_dataset(last_path, last_path.with_name("other.parquet"), "other",
+                                     expected_dataset="vietnam")
+    os.replace(last_path.with_name("other.parquet"), last_path)
+    old_file_states = _read_file_states(archive, submissions)
+    with pytest.raises(ie.PredictionFormatError, match="the dataset is 'other', not 'vietnam'"):
+        ModelArchive(archive.data_dir)
+    assert _read_file_states(archive, submissions) == old_file_states
+    assert not list(archive.data_dir.glob("submissions.v4.*.backup"))
+    assert not list(archive.data_dir.rglob("*.renaming"))
+    with connect(archive.database_path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+
+
+def test_the_renamed_files_are_restored_if_the_migration_does_not_commit(archive,
+                                                                         dataset_contexts,
+                                                                         monkeypatch):
+    submissions = _make_archive_of_version_4(archive, dataset_contexts)
+    old_file_states = _read_file_states(archive, submissions)
+
+    def fail(connection):
+        raise RuntimeError("A later migration fails.")
+
+    monkeypatch.setattr(archive_module, "SCHEMA_VERSION", SCHEMA_VERSION + 1)
+    monkeypatch.setitem(archive_module._MIGRATIONS, SCHEMA_VERSION, fail)
+    with pytest.raises(RuntimeError, match="later migration"):
+        ModelArchive(archive.data_dir)
+    assert _read_file_states(archive, submissions) == old_file_states
+    assert not list(archive.data_dir.glob("submissions.v4.*.backup"))
+    with connect(archive.database_path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert {r[0] for r in connection.execute("SELECT dataset FROM models")} == {"vietnam"}

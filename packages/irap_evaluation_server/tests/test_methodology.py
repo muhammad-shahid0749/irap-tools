@@ -1,6 +1,7 @@
 import dataclasses as dc
 
 import pytest
+from synthetic_vietnam import DATASET
 
 from irap_evaluation_server.methodology import (
     COMPARISONS_SECTION,
@@ -23,21 +24,22 @@ def test_t_quantiles_of_one_and_two_degrees_of_freedom():
 
 
 def test_linked_sections_exist():
-    ids = [s.id for s in make_methodology_sections(SCORING_SETTINGS, ["vietnam", "bh"],
+    ids = [s.id for s in make_methodology_sections(SCORING_SETTINGS, [DATASET, "iRAP-BH"],
                                                    ShownMetrics.from_choices({}))]
     assert len(set(ids)) == len(ids)
     assert {EVALUATION_SETS_SECTION, INTERVALS_SECTION, COMPARISONS_SECTION} <= set(ids)
 
 
 def test_reference_windows_state_the_in_split_offsets():
-    [section] = [s for s in make_methodology_sections(SCORING_SETTINGS, ["vietnam", "bh"],
+    [section] = [s for s in make_methodology_sections(SCORING_SETTINGS, [DATASET, "iRAP-BH"],
                                                       ShownMetrics.from_choices({}))
                  if s.id == EVALUATION_SETS_SECTION]
-    assert "(vietnam: −4 to 0; bh: −14 to 10, with −10 to 10 in the split)" in section.markdown
+    assert (f"({DATASET}: −4 to 0; iRAP-BH: −14 to 10, with −10 to 10 in the split)"
+            in section.markdown)
 
 
 def _get_metrics_markdown(shown_metrics):
-    [section] = [s for s in make_methodology_sections(SCORING_SETTINGS, ["vietnam"], shown_metrics)
+    [section] = [s for s in make_methodology_sections(SCORING_SETTINGS, [DATASET], shown_metrics)
                  if s.id == METRICS_SECTION]
     return section.markdown
 

@@ -16,14 +16,24 @@ import irap_evaluation as ie
 import numpy as np
 from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary
 
+from .archive import DATASET_RENAMES
 from .database import Migration, begin_write, connect, get_utc_now, initialize_schema
 
 DATABASE_FILE_NAME = "label_reviews.sqlite3"
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
-#: migrated (`_MIGRATIONS`).
-SCHEMA_VERSION = 1
+#: migrated (`_MIGRATIONS`). Version 2 has the same tables as version 1, with the datasets renamed.
+SCHEMA_VERSION = 2
+
+
+def _rename_datasets(connection: sqlite3.Connection) -> None:
+    """Migrate version 1 to 2: rename the datasets of `archive.DATASET_RENAMES`."""
+    for old_name, new_name in DATASET_RENAMES.items():
+        connection.execute("UPDATE label_reviews SET dataset = ? WHERE dataset = ?",
+                           (new_name, old_name))
+
+
 #: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
-_MIGRATIONS: dict[int, Migration] = {}
+_MIGRATIONS: dict[int, Migration] = {1: _rename_datasets}
 
 #: See `LabelReview.correction`.
 LabelCorrection = T.Literal["class", "unclear"]

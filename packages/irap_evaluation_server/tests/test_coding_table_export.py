@@ -10,7 +10,7 @@ import pytest
 from irap_data.metadata import MetaFiles
 from irap_evaluation.reports import coding_tables
 from run_helpers import OTHER_SPLIT, add_model, make_model, with_split
-from synthetic_vietnam import SPLIT, make_predictions
+from synthetic_vietnam import DATASET, SPLIT, make_predictions
 
 from irap_evaluation_server.coding_table_export import (
     MAX_CODING_TABLE_FILE_NAME_BYTES,
@@ -24,7 +24,7 @@ from irap_evaluation_server.datasets import load_dataset_contexts
 
 @pytest.mark.parametrize("is_hard", [False, True])
 def test_coding_table_equals_irap_evaluation(archive, dataset_contexts, tmp_path, is_hard):
-    context = dataset_contexts["vietnam"]
+    context = dataset_contexts[DATASET]
     submission = add_model(archive, dataset_contexts,
                            make_model(dataset_contexts, is_hard=is_hard))
     prediction_paths = [archive.get_predictions_path(submission.id)]
@@ -53,22 +53,22 @@ def test_coding_table_equals_irap_evaluation(archive, dataset_contexts, tmp_path
 
 
 @pytest.fixture
-def disjoint_split_contexts(metadata_dir):
+def disjoint_split_contexts(dataset_dir):
     """Make the dataset with the roads 0 and 1 in `SPLIT` and the others in `OTHER_SPLIT`."""
-    splits_path = metadata_dir / MetaFiles.SPLITS
-    road_path = metadata_dir / MetaFiles.ROAD_ID_TO_SEGMENT_ID_SEQUENCE
+    splits_path = dataset_dir / MetaFiles.SPLITS
+    road_path = dataset_dir / MetaFiles.ROAD_ID_TO_SEGMENT_ID_SEQUENCE
     sequences = list(json.loads(road_path.read_text(encoding="utf-8")).values())
     splits = {SPLIT: [s for seq in sequences[:2] for s in seq],
               OTHER_SPLIT: [s for seq in sequences[2:] for s in seq]}
     splits_path.write_text(json.dumps(splits), encoding="utf-8")
-    return load_dataset_contexts({"vietnam": DatasetConfig(
-        dataset_dir=metadata_dir, metadata_dir=metadata_dir, analysis_splits=())})
+    return load_dataset_contexts({DATASET: DatasetConfig(
+        dataset_dir=dataset_dir, analysis_splits=())})
 
 
 @pytest.fixture
 def two_split_submissions(archive, disjoint_split_contexts):
     """Add the submissions of one model of `SPLIT` and `OTHER_SPLIT`."""
-    metadata = disjoint_split_contexts["vietnam"].metadata
+    metadata = disjoint_split_contexts[DATASET].metadata
     return tuple(
         add_model(archive, disjoint_split_contexts, with_split(make_predictions(
             metadata.vocabulary, list(metadata.splits[split]), name="m", seed=0, model_seed=0), split))

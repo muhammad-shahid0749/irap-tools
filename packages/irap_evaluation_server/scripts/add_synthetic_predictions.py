@@ -11,7 +11,7 @@ road sequence, and the neighbouring classes get part of it. Where a segment has 
 logits follow the class frequencies of 'train'.
 
 Usage:
-    python add_synthetic_predictions.py <server.toml>
+    python add_synthetic_predictions.py <server.toml> <dataset>
 """
 
 import dataclasses as dc
@@ -29,7 +29,6 @@ from irap_evaluation_server.ensembles import EnsembleMember, plan_ensemble, prep
 from irap_evaluation_server.scoring import SCORING_SETTINGS
 from irap_evaluation_server.uploads import apply_upload, plan_upload
 
-DATASET = "vietnam"
 SUBMITTER = "synthetic data script"
 CONTEXT_OFFSETS = (0, -1, -4)
 SEEDS = (1, 2, 3)
@@ -92,8 +91,8 @@ def compute_synthetic_logits(method: SyntheticMethod, labels: np.ndarray, log_pr
     return logits
 
 
-def make_synthetic_predictions(method: SyntheticMethod, metadata: IRAPMetadata, split: str,
-                               log_priors: dict[str, np.ndarray], model_seed: int,
+def make_synthetic_predictions(method: SyntheticMethod, dataset: str, metadata: IRAPMetadata,
+                               split: str, log_priors: dict[str, np.ndarray], model_seed: int,
                                random_seed: int) -> ie.Predictions:
     rng = np.random.default_rng(random_seed)
     vocabulary = metadata.vocabulary
@@ -108,7 +107,7 @@ def make_synthetic_predictions(method: SyntheticMethod, metadata: IRAPMetadata, 
                                          len(unique_road_ids)))
     sequence_multipliers = road_multipliers[road_indices]
     header = ie.PredictionHeader(
-        dataset=DATASET, split=split, context_offsets=CONTEXT_OFFSETS,
+        dataset=dataset, split=split, context_offsets=CONTEXT_OFFSETS,
         model=ie.ModelInfo(method.name, training_splits=("train",), early_stopping_splits=(),
                            seed=model_seed, method_display_name=method.display_name,
                            details={"synthetic": True}))
@@ -125,9 +124,14 @@ def make_synthetic_predictions(method: SyntheticMethod, metadata: IRAPMetadata, 
 
 
 def main():
-    config = load_server_config(Path(sys.argv[1]))
+    if len(sys.argv) != 3:
+        sys.exit(__doc__.split("Usage:")[1])
+    config, dataset = load_server_config(Path(sys.argv[1])), sys.argv[2]
     dataset_contexts = load_dataset_contexts(config.datasets)
-    context = dataset_contexts[DATASET]
+    if dataset not in dataset_contexts:
+        sys.exit(f"The dataset {dataset!r} is not configured. Choose from"
+                 f" {list(dataset_contexts)}.")
+    context = dataset_contexts[dataset]
     metadata = context.metadata
     archive = ModelArchive(config.data_dir)
     log_priors = compute_train_log_priors(metadata)
@@ -137,8 +141,8 @@ def main():
         *((SYNTHETIC_METHODS[0], split, 1) for split in ("unlabeled_val", "unlabeled_unlocated")
           if split in metadata.splits)]
     for random_seed, (method, split, model_seed) in enumerate(file_specs):
-        predictions = make_synthetic_predictions(method, metadata, split, log_priors, model_seed,
-                                                 random_seed)
+        predictions = make_synthetic_predictions(method, dataset, metadata, split, log_priors,
+                                                 model_seed, random_seed)
         file_name = f"{method.name}_seed{model_seed}.{split}.predictions.parquet"
         path = archive.make_upload_path(file_name)
         ie.write_predictions(path, predictions)
@@ -152,8 +156,9 @@ def main():
 
     submissions = archive.list_submissions()
     members = [EnsembleMember(s.model, 1.0) for s in submissions
-               if s.model.method_name == "strong-probs" and s.split == "val"]
-    plan = plan_ensemble(submissions, DATASET, members, LABELED_SPLITS)
+               if s.model.dataset == dataset and s.model.method_name == "strong-probs"
+               and s.split == "val"]
+    plan = plan_ensemble(submissions, dataset, members, LABELED_SPLITS)
     update = prepare_ensemble(archive, context, plan, method_name=None,
                               method_display_name="Strong ensemble", seed=0,
                               segment_combination="same", attribute_combination="same",

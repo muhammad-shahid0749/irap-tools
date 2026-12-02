@@ -12,8 +12,11 @@ from pathlib import Path
 _logger = logging.getLogger(__name__)
 
 #: Changes the tables of a database from one schema version to the next (`initialize_schema`),
-#: with `sqlite3.Connection.execute`, since `executescript` would commit the transaction.
-Migration = T.Callable[[sqlite3.Connection], None]
+#: with `sqlite3.Connection.execute`, since `executescript` would commit the transaction. A
+#: migration that also changes files returns a function that undoes those changes, which is
+#: called if the transaction does not commit. If the migration itself fails, it undoes its file
+#: changes before it raises.
+Migration = T.Callable[[sqlite3.Connection], T.Callable[[], None] | None]
 
 
 def get_utc_now() -> datetime:
@@ -97,15 +100,21 @@ def _migrate(connection: sqlite3.Connection, database_path: Path, version: int, 
     _logger.warning("Migrating the %s database %s from schema version %d to %d. The backup is"
                     " %s.", database_name, database_path, version, schema_version, backup_path)
     connection.execute("PRAGMA foreign_keys = OFF")  # Has no effect in a transaction.
+    undo_file_changes = []
     try:
         with _write_transaction(connection):
             for from_version in range(version, schema_version):
-                migrations[from_version](connection)
+                if (undo := migrations[from_version](connection)) is not None:
+                    undo_file_changes.append(undo)
             if violations := connection.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError(f"The migration of the {database_name} database breaks foreign"
                                  f" keys: {[tuple(v) for v in violations]}.")
             check_schema(connection, schema, database_name)
             connection.execute(f"PRAGMA user_version = {schema_version}")
+    except BaseException:
+        for undo in reversed(undo_file_changes):
+            undo()
+        raise
     finally:
         connection.execute("PRAGMA foreign_keys = ON")
 

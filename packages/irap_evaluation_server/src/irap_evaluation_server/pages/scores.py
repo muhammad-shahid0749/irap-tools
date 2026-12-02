@@ -42,6 +42,7 @@ from ..components.score_tables import (
     make_per_attribute_table_html,
 )
 from ..components.view_queries import (
+    DEFAULT_EVALUATION_SET,
     make_view_options,
     parse_dataset_and_split,
     parse_evaluation_set,
@@ -101,7 +102,7 @@ class _ScoresView:
         """
         return make_query_path(SCORES_PATH, {
             "dataset": self.dataset, "split": self.split,
-            "set": "" if self.evaluation_set == ie.REFERENCE_SET_NAME else self.evaluation_set,
+            "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
             "sort": "" if self.sort_metric == DEFAULT_SORT_METRIC else self.sort_metric,
             "metric": self.metric_name, "methods": self.method_pattern,
             "ref": self.reference_method, "trained": "1" if self.shows_trained_methods else "",
@@ -425,9 +426,9 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
     initial_scorings = await run.io_bound(_load_split_scorings, worker, view)
     if initial_scorings is None:  # The server is stopping.
         return
-    shows_set_select = (view.evaluation_set != ie.REFERENCE_SET_NAME
+    shows_set_select = (view.evaluation_set != DEFAULT_EVALUATION_SET
                         or bool(initial_scorings.scorings.group_scored_models_by_set().keys()
-                                - {ie.REFERENCE_SET_NAME}))
+                                - {DEFAULT_EVALUATION_SET}))
     if shows_set_select:
         # The sets are computed on the first use of the split, so not in the event loop.
         set_to_num_segments = await run.io_bound(context.count_shared_evaluation_set_segments,

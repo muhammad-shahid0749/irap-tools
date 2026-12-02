@@ -5,6 +5,6 @@ host = "127.0.0.1"   # only Caddy connects
 port = 8600
 is_served_over_https = true
 
-[datasets.vietnam]
-dataset_dir = "/data/IRAP_Vietnam"
+[datasets.iRAP-Vietnam-2026-11-26]
+dataset_dir = "/data/iRAP-Vietnam-2026-11-26"
 analysis_splits = ["train", "val"]

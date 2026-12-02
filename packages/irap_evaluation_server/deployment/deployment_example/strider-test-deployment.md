@@ -26,15 +26,20 @@ sudo pacman -S --needed caddy
    port = 8600
    is_served_over_https = true
 
-   [datasets.vietnam]
-   dataset_dir = "/datasets/IRAP_Vietnam"
+   [datasets.iRAP-Vietnam-2026-10-09]   # first: the dataset of pages without one in the link
+   dataset_dir = "/datasets/iRAP-Vietnam-2026-10-09"
    analysis_splits = ["train", "val"]
 
-   [datasets.bh]
-   dataset_dir = "/datasets/IRAP_BIH"
-   metadata_dir = "/datasets/IRAP_BIH_METADATA"
+   [datasets.iRAP-Vietnam-2026-11-26]
+   dataset_dir = "/datasets/iRAP-Vietnam-2026-11-26"
+   analysis_splits = ["train", "val"]
+
+   [datasets.iRAP-BH]
+   dataset_dir = "/datasets/iRAP-BH"
    analysis_splits = ["train", "val"]
    ```
+
+   The dataset directories in `/mnt/sdb1/datasets` are named after the datasets, with the images and the metadata, and `~/data/datasets` has a symlink of the same name to each.
 
 2. Configure Caddy:
 

@@ -4,7 +4,7 @@ import irap_evaluation as ie
 import numpy as np
 import pytest
 from run_helpers import OTHER_SPLIT, add_model, make_model, with_split
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.archive import discard_model_update
 from irap_evaluation_server.ensembles import (
@@ -38,7 +38,7 @@ def member(submissions, name, weight=1.0):
 def test_plan(archive, submissions):
     members = [member(submissions, "a", 2.0), member(submissions, "b"),
                member(submissions, "c")]
-    plan = plan_ensemble(archive.list_submissions(), "vietnam", members, SPLITS)
+    plan = plan_ensemble(archive.list_submissions(), DATASET, members, SPLITS)
     assert plan.split_to_submissions == {SPLIT: tuple(submissions[(n, SPLIT)] for n in "abc")}
     assert plan.split_to_missing == {OTHER_SPLIT: ("c/seed0",)}
     for wrong_members, message in [
@@ -48,13 +48,13 @@ def test_plan(archive, submissions):
             ([dc.replace(members[0], weight=0.0), members[1]], "positive"),
             ([members[0], member(submissions, "d")], "No split")]:
         with pytest.raises(ValueError, match=message):
-            plan_ensemble(archive.list_submissions(), "vietnam", wrong_members, SPLITS)
+            plan_ensemble(archive.list_submissions(), DATASET, wrong_members, SPLITS)
 
 
 def test_create_ensemble(archive, two_split_contexts, submissions):
     members = [member(submissions, "a", 2.0), member(submissions, "b")]
-    plan = plan_ensemble(archive.list_submissions(), "vietnam", members, SPLITS)
-    update = prepare_ensemble(archive, two_split_contexts["vietnam"], plan, method_name="ens",
+    plan = plan_ensemble(archive.list_submissions(), DATASET, members, SPLITS)
+    update = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
                               method_display_name="Ensemble", seed=7,
                               segment_combination="same", attribute_combination="same",
                               description="test", missing_segment_policy="invalid")
@@ -84,7 +84,7 @@ def test_create_ensemble(archive, two_split_contexts, submissions):
     assert not list(archive.uploads_dir.iterdir())
 
     # The model exists now, so another ensemble with its name and seed replaces its files.
-    update = prepare_ensemble(archive, two_split_contexts["vietnam"], plan, method_name="ens",
+    update = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
                               method_display_name=None, seed=7,
                               segment_combination="same", attribute_combination="same",
                               description=None, missing_segment_policy="invalid")
@@ -94,10 +94,10 @@ def test_create_ensemble(archive, two_split_contexts, submissions):
 
 
 def test_an_ensemble_gets_the_default_method_name(archive, two_split_contexts, submissions):
-    plan = plan_ensemble(archive.list_submissions(), "vietnam",
+    plan = plan_ensemble(archive.list_submissions(), DATASET,
                          [member(submissions, "b"), member(submissions, "a")], SPLITS)
     assert plan.make_model_info().method_name == "a_seed1+b_seed0"
-    update = prepare_ensemble(archive, two_split_contexts["vietnam"], plan, method_name=None,
+    update = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name=None,
                               method_display_name=None, seed=0,
                               segment_combination="same", attribute_combination="same",
                               description=None, missing_segment_policy="invalid")
@@ -107,9 +107,9 @@ def test_an_ensemble_gets_the_default_method_name(archive, two_split_contexts, s
 
 
 def _prepare(archive, two_split_contexts, submissions, names):
-    plan = plan_ensemble(archive.list_submissions(), "vietnam",
+    plan = plan_ensemble(archive.list_submissions(), DATASET,
                          [member(submissions, n) for n in names], SPLITS)
-    return prepare_ensemble(archive, two_split_contexts["vietnam"], plan, method_name="ens",
+    return prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
                             method_display_name=None, seed=0,
                             segment_combination="same", attribute_combination="same",
                             description=None, missing_segment_policy="invalid")
@@ -161,7 +161,7 @@ def test_an_ensemble_is_refused_if_its_model_gets_another_split(archive, two_spl
 
 def test_ensemble_files_are_removed_if_it_fails(archive, two_split_contexts, submissions,
                                                 monkeypatch):
-    plan = plan_ensemble(archive.list_submissions(), "vietnam",
+    plan = plan_ensemble(archive.list_submissions(), DATASET,
                          [member(submissions, "a"), member(submissions, "b")], SPLITS)
     ensemble_predictions = ie.ensemble_predictions
 
@@ -172,7 +172,7 @@ def test_ensemble_files_are_removed_if_it_fails(archive, two_split_contexts, sub
 
     monkeypatch.setattr(ie, "ensemble_predictions", fail_on_second_split)
     with pytest.raises(ie.PredictionFormatError, match="Refused"):
-        prepare_ensemble(archive, two_split_contexts["vietnam"], plan, method_name="ens",
+        prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
                          method_display_name=None, seed=0,
                          segment_combination="same", attribute_combination="same",
                          description=None, missing_segment_policy="invalid")

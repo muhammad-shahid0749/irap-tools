@@ -11,7 +11,7 @@ from run_helpers import (
     score_and_get_models,
     score_submission_again,
 )
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.components.score_tables import get_per_attribute_table_metric_names
 from irap_evaluation_server.method_comparison import (
@@ -57,7 +57,7 @@ def test_comparison_equals_compare_methods(dataset_contexts, worker, method_to_m
     subset = method_to_models["a"][0].scores.attributes[1:]
     differences = _compare(worker, method_to_models, "a", "b", subset)
 
-    reference_set = dataset_contexts["vietnam"].get_reference_set(SPLIT)
+    reference_set = dataset_contexts[DATASET].get_reference_set(SPLIT)
     results_a, results_b = (
         [ie.select_result_attributes(score_submission_again(worker, m.submission, reference_set),
                                      subset) for m in method_to_models[name]]

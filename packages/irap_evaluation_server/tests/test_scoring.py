@@ -16,7 +16,7 @@ from run_helpers import (
     score_submission_again,
     with_context_offsets,
 )
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server import scoring as scoring_module
 from irap_evaluation_server import scoring_worker as scoring_worker_module
@@ -50,8 +50,8 @@ def test_scoring_equals_irap_evaluation(archive, dataset_contexts, store, worker
 
     scoring = store.get_scoring(submission.id)
     assert (scoring.status, scoring.message) == ("scored", "")
-    assert is_scoring_current(scoring, submission, dataset_contexts["vietnam"], worker.settings)
-    reference_set = dataset_contexts["vietnam"].get_reference_set(SPLIT)
+    assert is_scoring_current(scoring, submission, dataset_contexts[DATASET], worker.settings)
+    reference_set = dataset_contexts[DATASET].get_reference_set(SPLIT)
     result = score_submission_again(worker, submission, reference_set)
     assert model.scores.attributes == result.attributes
     assert_close(model.scores.metrics, result.metrics)
@@ -60,7 +60,7 @@ def test_scoring_equals_irap_evaluation(archive, dataset_contexts, store, worker
     assert store.get_score_report(submission.id, "reference") == json.loads(
         json.dumps(to_json_dict(result)))
     # The context offsets (0, -1) select more segments than the reference window (-4..0).
-    model_compatible_set = dataset_contexts["vietnam"].get_model_compatible_set(SPLIT, (0, -1),
+    model_compatible_set = dataset_contexts[DATASET].get_model_compatible_set(SPLIT, (0, -1),
                                                                                 ())
     assert model_compatible_set.num_segments > reference_set.num_segments
     assert scoring.notes == ()
@@ -99,7 +99,7 @@ def test_the_added_metrics_are_scored_and_resampled(archive, dataset_contexts, s
 
 
 def test_missing_segments_are_scored_as_invalid(archive, dataset_contexts, store, worker):
-    context = dataset_contexts["vietnam"]
+    context = dataset_contexts[DATASET]
     reference_set = context.get_reference_set(SPLIT)
     missing = reference_set.segment_ids[:2]
     complete = make_model(dataset_contexts, "m")
@@ -122,7 +122,7 @@ def test_missing_segments_are_scored_as_invalid(archive, dataset_contexts, store
 
 def test_model_compatible_sets_include_models_whose_set_is_a_shared_one(archive,
                                                                        dataset_contexts, worker):
-    reference_offsets = tuple(get_dataset_preset("vietnam").reference_context_offsets)
+    reference_offsets = tuple(get_dataset_preset(DATASET).reference_context_offsets)
     submissions = [add_model(archive, dataset_contexts,
                              with_context_offsets(make_model(dataset_contexts, name), offsets))
                    for name, offsets in (("m", (0, -1)), ("r", reference_offsets))]
@@ -130,7 +130,7 @@ def test_model_compatible_sets_include_models_whose_set_is_a_shared_one(archive,
                                   ie.MODEL_COMPATIBLE_SET_NAME)
     assert sorted((m.submission.model.method_name, m.scores.evaluation_set) for m in models) == [
         ("m", ie.MODEL_COMPATIBLE_SET_NAME), ("r", ie.REFERENCE_SET_NAME)]
-    scorings = worker.load_split_scorings("vietnam", SPLIT)
+    scorings = worker.load_split_scorings(DATASET, SPLIT)
     assert scorings.current[submissions[1].id].model_compatible_set == ie.REFERENCE_SET_NAME
     # The Model and Method pages show the scores of a set once.
     assert {n: sorted(m.submission.model.method_name for m in models)
@@ -141,7 +141,7 @@ def test_model_compatible_sets_include_models_whose_set_is_a_shared_one(archive,
 
 def test_in_split_offsets_select_the_model_compatible_set(archive, store,
                                                           split_boundary_contexts, settings):
-    context = split_boundary_contexts["vietnam"]
+    context = split_boundary_contexts[DATASET]
     worker = ScoringWorker(archive, store, split_boundary_contexts, settings)
     submissions = [
         add_model(archive, split_boundary_contexts, with_context_offsets(
@@ -228,7 +228,7 @@ def test_a_current_scoring_is_not_scored_again(archive, dataset_contexts, store,
     assert store.get_scoring(submission.id).status == "scored"  # Not an error of `fail`.
 
 
-def test_out_of_date_scorings_are_scored_again(archive, dataset_contexts, metadata_dir, store,
+def test_out_of_date_scorings_are_scored_again(archive, dataset_contexts, dataset_dir, store,
                                                 worker):
     submission = add_model(archive, dataset_contexts, make_model(dataset_contexts, "m"))
     score_and_get_models(worker, [submission.id])
@@ -245,14 +245,14 @@ def test_out_of_date_scorings_are_scored_again(archive, dataset_contexts, metada
     assert worker.get_current_scorings([submission]) == {}
 
     # A new metadata build with another label of a reference segment.
-    path = metadata_dir / MetaFiles.SEGMENT_ID_TO_ROAD_DATA
+    path = dataset_dir / MetaFiles.SEGMENT_ID_TO_ROAD_DATA
     road_data = json.loads(path.read_text(encoding="utf-8"))
-    segment_id = dataset_contexts["vietnam"].get_reference_set(SPLIT).segment_ids[0]
+    segment_id = dataset_contexts[DATASET].get_reference_set(SPLIT).segment_ids[0]
     codes = road_data[segment_id]["required_attributes"]
     codes["Number of lanes"] = 1 if codes["Number of lanes"] != 1 else 2
     path.write_text(json.dumps(road_data), encoding="utf-8")
-    new_contexts = load_dataset_contexts({"vietnam": DatasetConfig(
-        dataset_dir=metadata_dir, metadata_dir=metadata_dir, analysis_splits=(SPLIT,))})
+    new_contexts = load_dataset_contexts({DATASET: DatasetConfig(
+        dataset_dir=dataset_dir, analysis_splits=(SPLIT,))})
     new_worker = ScoringWorker(archive, store, new_contexts, ScoringSettings(num_resamples=20))
     assert new_worker.get_current_scorings([submission]) == {}
     new_worker.update_all_submissions()

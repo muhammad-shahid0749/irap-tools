@@ -9,7 +9,7 @@ from run_helpers import (
     score_and_get_models,
     score_submission_again,
 )
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.method_scores import (
     compute_method_scores,
@@ -39,7 +39,7 @@ def test_method_scores_and_intervals_over_a_subset(archive, dataset_contexts, wo
 
     method_scores = compute_method_scores("m", method_to_models["m"], subset)
     assert method_scores.error is None and method_scores.num_models == 2
-    reference_set = dataset_contexts["vietnam"].get_reference_set(SPLIT)
+    reference_set = dataset_contexts[DATASET].get_reference_set(SPLIT)
     results = [ie.select_result_attributes(score_submission_again(worker, s, reference_set),
                                            subset)
                for s in submissions[:2]]
@@ -57,7 +57,7 @@ def test_method_scores_and_intervals_over_a_subset(archive, dataset_contexts, wo
 
 
 def test_missing_attribute(archive, dataset_contexts, worker):
-    reference_set = dataset_contexts["vietnam"].get_reference_set(SPLIT)
+    reference_set = dataset_contexts[DATASET].get_reference_set(SPLIT)
     attr = ie.select_evaluated_attributes(reference_set)[0]
     submission = add_model(archive, dataset_contexts,
                            make_model(dataset_contexts, "m", drop_attribute=attr))
@@ -84,7 +84,7 @@ def test_find_common_evaluation_set_of_model_compatible_sets(archive, dataset_co
     models = score_and_get_models(worker, [s.id for s in submissions],
                                   ie.MODEL_COMPATIBLE_SET_NAME)
     offsets_to_model = {m.scores.context_offsets: m for m in models}
-    context = dataset_contexts["vietnam"]
+    context = dataset_contexts[DATASET]
     for offsets, model in offsets_to_model.items():
         assert find_common_evaluation_set(context, [model]) is context.get_model_compatible_set(
             SPLIT, offsets, ())
