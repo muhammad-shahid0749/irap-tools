@@ -14,6 +14,7 @@ from .routes import (
     ACCOUNTS_PATH,
     ACTION_LOG_PATH,
     ANALYSIS_PATH,
+    DOWNLOADS_PAGE_PATH,
     METHODOLOGY_PATH,
     MODELS_PATH,
     SCORES_PATH,
@@ -89,7 +90,9 @@ def create_page_frame(current_path: str, account: Account | None,
     """
     ui.add_css(_STYLES)
     ui.query(".nicegui-content").classes("p-0 gap-0" + (" h-screen" if fills_window else ""))
-    pages = NAVIGATION_PAGES + ((("Action log", ACTION_LOG_PATH),) if can_write(account) else ())
+    pages = (NAVIGATION_PAGES
+             + ((("Downloads", DOWNLOADS_PAGE_PATH),) if account is not None else ())
+             + ((("Action log", ACTION_LOG_PATH),) if can_write(account) else ()))
     with ui.element("header").classes("top-bar w-full"):
         ui.label("iRAP evaluation").classes("title")
         with ui.element("nav"):

@@ -62,7 +62,7 @@ def disjoint_split_contexts(dataset_dir):
               OTHER_SPLIT: [s for seq in sequences[2:] for s in seq]}
     splits_path.write_text(json.dumps(splits), encoding="utf-8")
     return load_dataset_contexts({DATASET: DatasetConfig(
-        dataset_dir=dataset_dir, analysis_splits=())})
+        dataset_dir=dataset_dir)})
 
 
 @pytest.fixture

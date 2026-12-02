@@ -17,11 +17,10 @@ data_dir = "data"
 
 [datasets.iRAP-Vietnam-2026-11-26]
 dataset_dir = "IRAP_Vietnam"
-analysis_splits = ["train", "val"]
+private_splits = ["val", "unlabeled_val"]
 
 [datasets.iRAP-BH]
 dataset_dir = "{bh_dataset_dir}"
-analysis_splits = []
 """
 
 
@@ -35,9 +34,28 @@ def test_load_server_config(tmp_path):
     assert list(config.datasets) == ["iRAP-Vietnam-2026-11-26", "iRAP-BH"]
     vietnam, bh = config.datasets.values()
     assert vietnam.dataset_dir == base_dir / "IRAP_Vietnam"
-    assert vietnam.analysis_splits == ("train", "val")
+    assert vietnam.private_splits == ("val", "unlabeled_val")
     assert bh.dataset_dir == bh_dataset_dir  # An absolute path is kept.
-    assert bh.analysis_splits == ()
+    assert bh.private_splits is None  # The default.
+    assert config.downloads_dir is None
+    assert vietnam.download_levels == bh.download_levels == ()  # Not offered.
+
+
+def test_load_server_config_downloads(tmp_path):
+    config = load_server_config(write_config(tmp_path, 'downloads_dir = "downloads"\n'
+                                             + VALID_CONFIG + DOWNLOAD_TABLES))
+    assert config.downloads_dir == tmp_path.resolve() / "downloads"
+    vietnam, bh = config.datasets.values()
+    assert vietnam.download_levels == ("standard", "full")  # The default.
+    assert bh.download_levels == ("full",)
+
+
+DOWNLOAD_TABLES = """
+[datasets.iRAP-Vietnam-2026-11-26.download]
+
+[datasets.iRAP-BH.download]
+levels = ["full"]
+"""
 
 
 def test_load_server_config_host_and_port(tmp_path):
@@ -53,13 +71,20 @@ def test_load_server_config_host_and_port(tmp_path):
     ('port = "80"\n' + VALID_CONFIG, "expected int"),
     ("is_served_over_https = 1\n" + VALID_CONFIG, "expected bool"),
     (VALID_CONFIG.replace("[datasets.iRAP-BH]", "[datasets.bh]"), "unknown datasets"),
-    (VALID_CONFIG.replace('analysis_splits = []', ""), "missing ['analysis_splits']"),
     (VALID_CONFIG.replace('dataset_dir = "IRAP_Vietnam"', 'images_dir = "IRAP_Vietnam"'),
      "missing ['dataset_dir']"),
-    (VALID_CONFIG.replace('analysis_splits = []', 'analysis_splits = []\nmetadata_dir = "m"'),
-     "unknown ['metadata_dir']"),
-    (VALID_CONFIG.replace('analysis_splits = []', 'analysis_splits = "val"'), "expected list"),
+    (VALID_CONFIG + 'metadata_dir = "m"\n', "unknown ['metadata_dir']"),
+    (VALID_CONFIG + 'analysis_splits = ["train", "val"]\n', "unknown ['analysis_splits']"),
+    (VALID_CONFIG.replace('private_splits = ["val", "unlabeled_val"]', 'private_splits = "val"'),
+     "expected list"),
+    (VALID_CONFIG.replace('private_splits = ["val", "unlabeled_val"]', 'private_splits = [1]'),
+     "expected str"),
     ('data_dir = "data"\ndatasets = {}\n', "no datasets"),
+    ("downloads_dir = 1\n" + VALID_CONFIG, "expected str"),
+    (VALID_CONFIG + DOWNLOAD_TABLES.replace('["full"]', '["standard"]'),
+     "Expected the download levels ['standard', 'full'] or ['full']"),
+    (VALID_CONFIG + DOWNLOAD_TABLES.replace("levels", "terms"), "unknown ['terms']"),
+    (VALID_CONFIG + DOWNLOAD_TABLES, "no downloads_dir"),
 ])
 def test_load_server_config_refuses(tmp_path, text, message):
     with pytest.raises(ValueError, match=message.replace("[", r"\[").replace("]", r"\]")):

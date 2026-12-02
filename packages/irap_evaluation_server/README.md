@@ -10,8 +10,9 @@ A web app that stores model predictions, scores them, and compares, analyses and
 | Method | `/methods?dataset=<dataset>&method=<method>` | A method's models, the scores of their mean and of each model, its display name and description, and the actions of its models. Method names in the tables link to it. |
 | Analysis | `/analysis` | A model's predictions for one attribute, optionally compared with a second model: confusion matrix, class analysis, review curve, map, segment details, and candidate labeling errors with label reviews. |
 | Methodology | `/methodology` | How prediction files are scored and how to read the score tables. The notes below the tables link to its sections. |
+| Downloads | `/dataset-downloads` | The [dataset downloads](#dataset-downloads) of the account, its download tokens, and for admins the logs. Signed-in accounts only. |
 | Action log | `/actions` | All changes, with the name of the user. Writers only. |
-| Accounts | `/accounts` | The accounts and their permissions. Admins only, in the Admin menu. |
+| Accounts | `/accounts` | The accounts, their permissions and their download grants. Admins only, in the Admin menu. |
 | Shown metrics | `/shown-metrics` | The attribute averages and totals that the pages show. Admins only, in the Admin menu. |
 
 Anyone who can open the app can view it and download prediction files, scores and coding tables. Changes need a signed-in [account](#accounts) with write permission.
@@ -42,14 +43,13 @@ is_served_over_https = false   # optional, true behind an HTTPS proxy, so the se
 
 [datasets.iRAP-Vietnam-2026-11-26]   # a key of irap_data.DATASET_PRESETS
 dataset_dir = "/data/iRAP-Vietnam-2026-11-26"   # the metadata and the images (FRAMES/)
-analysis_splits = ["train", "val"]   # the splits of the Analysis page, e.g. without test to keep its labels unseen; the others are protected
+private_splits = ["test", "unlabeled_test"]   # optional, the default: the splits whose labels and images are kept unseen
 
 [datasets.iRAP-BH]
 dataset_dir = "/data/iRAP-BH"
-analysis_splits = ["train", "val"]
 ```
 
-The pages show the first dataset when a link names none. A dataset directory holds the metadata files and the images, e.g. one built by [`irap_vietnam_data_preparation`](../irap_vietnam_data_preparation/README.md#directory-layout). The image paths in the metadata (`segment_id_to_data_paths_rel.json`) are relative to it. Without the images, e.g. on a server with only the metadata files, the Analysis page shows no images.
+The pages show the first dataset when a link names none. A dataset directory holds the metadata files and the images, e.g. one built by [`irap_vietnam_data_preparation`](../irap_vietnam_data_preparation/README.md#directory-layout). The image paths in the metadata (`segment_id_to_data_paths_rel.json`) are relative to it. The Analysis page shows JPEG previews of the images, at most 960 px on the longer side, and only of segments of public splits (see [Private splits](#private-splits)). Without the images, e.g. on a server with only the metadata files, it shows no images.
 
 Each iRAP-Vietnam build is a dataset of its own, named by the date of its metadata, so that the files and scores of different builds are not mixed. The name in the header of an uploaded file must be a configured dataset, and the name is not checked against the files of `dataset_dir`. The archive of a server of schema version 4 or older, whose datasets were named `vietnam` and `bh`, is migrated to `iRAP-Vietnam-2026-10-09` and `iRAP-BH`, the stored files included. Their originals are kept in `data_dir/submissions.v4.<time>.backup/`. If the archive has models of a dataset that is not configured, the server warns at start, and these models are neither scored nor shown.
 
@@ -60,7 +60,7 @@ The data directory holds:
 - `scores.sqlite3`: the [scores](#scoring). The server computes them again if the file is missing, so backups can leave it out.
 - `uploads/`: uploaded files that are not stored yet, removed at start, and at the start of another upload if they are older than 24 h,
 - `vendor/`: the map libraries and MathJax,
-- `accounts.sqlite3`: the [accounts](#accounts),
+- `accounts.sqlite3`: the [accounts](#accounts), and the grants, tokens and logs of the [dataset downloads](#dataset-downloads),
 - `display_settings.sqlite3`: the [shown metrics](#shown-metrics),
 - `label_reviews.sqlite3`: the [label reviews](#label-reviews),
 - `nicegui_storage/` and `storage_secret.txt`: NiceGUI's per-browser storage, e.g. of the signed-in account, and the key of its session cookie. Deleting the key signs out all users.
@@ -77,7 +77,7 @@ Users register and sign in with the links in the top bar. Each account has one p
 |---|---|
 | view | View and download, like visitors without an account. |
 | write | Also upload, replace and delete prediction files, delete models and methods, edit descriptions and method display names, create ensembles, review labels, and see the action log. |
-| admin | Also change the permissions of accounts and remove them on the Accounts page, choose the [shown metrics](#shown-metrics), and see the per-class scores of [protected splits](#protected-splits). |
+| admin | Also change the permissions of accounts and remove them on the Accounts page, grant [dataset downloads](#dataset-downloads) and download every offered dataset in full, choose the [shown metrics](#shown-metrics), and see the per-class scores of [private splits](#private-splits). |
 
 The first account to register is an admin, and later accounts get view permission. The app refuses to remove the last admin or to take away its admin permission.
 
@@ -90,14 +90,70 @@ There is no password change. An admin can remove an account with a lost password
 
 The app does not limit registrations or sign-in attempts, so use long passwords, and serve it over HTTPS (see [Public deployment](#public-deployment)).
 
-### Protected splits
+### Private splits
 
-The splits of a dataset that are not in its `analysis_splits`, e.g. test, are protected: their labels are not shown in detail. Their prediction files can be stored, and everyone sees their per-attribute and averaged scores and the number of labeled segments of each attribute (Example count, `metrics.per_attribute.n` in the scores JSON). But they are not on the Analysis page, and only admins see:
+The `private_splits` of a dataset, by default `test` and `unlabeled_test` (those that the dataset has), keep their labels and images unseen. They must be whole split groups, e.g. `test` with `unlabeled_test`, so that the context frames of a public segment are public too. Their prediction files can be stored, and everyone sees their per-attribute and averaged scores and the number of labeled segments of each attribute (Example count, `metrics.per_attribute.n` in the scores JSON). But they are not on the Analysis page, which shows the public splits with labels, their images are not served, and only admins see:
 
 - their per-class scores, confusion matrices and review curves, which are left out (`"classes": null`) of the scores JSON that others download,
 - the Class count, Minority-class example count and Smallest-class example count columns in the per-attribute view of the Scores page.
 
 This does not keep the labels secret from writers, since the scores of chosen predictions can reveal labels. Give write permission only to trusted users. The action log shows who stored which file.
+
+## Dataset downloads
+
+Accounts download the datasets that an admin grants them, from the Downloads page in a browser, or with command-line tools and a download token. Caddy serves the files from disk and asks the app before each request (`forward_auth`, see the [Caddyfile](deployment/Caddyfile)), so the app does not send them.
+
+A dataset is offered at two levels:
+
+| Level | Content |
+|---|---|
+| standard | The public splits: their frames, and the metadata without the segments of the [private splits](#private-splits) and without the roads and recordings that have no other segments. |
+| full | All splits, with the metadata files as they are. |
+
+Admins can download every offered dataset in full. iRAP-BH is offered only in full, since its roads cross the split boundaries.
+
+Configuration, in `server.toml`:
+
+```toml
+downloads_dir = "/srv/irap-eval/downloads"
+
+[datasets.iRAP-Vietnam-2026-11-26.download]   # offers the dataset
+levels = ["standard", "full"]                 # optional, the default
+
+[datasets.iRAP-BH.download]
+levels = ["full"]
+```
+
+**Builds.** `irap-eval-server-build-download server.toml <dataset>` packs a dataset directory into `<downloads_dir>/<dataset>/`: `.tar` files of the frames of each split (about 8 GiB each), `metadata-full.tar`, `metadata-standard.tar`, `SHA256SUMS-standard`, `SHA256SUMS-full` and `manifest.json` (`download_builds`). The server need not stop. It takes about 30 min for 116 GB.
+
+- Only frames that the metadata references are packed, so e.g. repeated images that the data preparation left out are not.
+- The build refuses a dataset directory with a top-level entry other than the metadata files, the frame directories, `_raw/` and `_work/`, so that no file with labels is shipped by mistake.
+- A build is written into `<downloads_dir>/.building/` and replaces the earlier build when it is complete. A build that fails removes its files and keeps the earlier build. A second build of the same dataset is refused while one runs, or after one was killed, until its directory in `.building/` is deleted.
+- The server reads the builds when it starts, so restart it after a build. It serves a build only if it was made from the metadata files of the dataset directory, with the configured private splits and levels. Otherwise it says at start, and on the Downloads page, that the build is out of date.
+
+**Grants.** An admin grants an account a level of a dataset on the Accounts page, with a note, e.g. the date of the iRAP-BH authors' approval. The Downloads page shows admins the log of the grants and of the downloads. Lowering or revoking a level also revokes the account's tokens.
+
+**Tokens.** A token lets command-line tools download what its account may download, for 30 days. It is shown once, when it is created on the Downloads page, and `accounts.sqlite3` stores only its SHA-256. The page also shows the URL list and the commands, e.g.:
+
+```bash
+aria2c --header="Authorization: Bearer $TOKEN" -c -x4 -i urls-full.txt
+sha256sum -c SHA256SUMS-full
+```
+
+**Log.** Every allowed request is logged with the account, the file, the method and the range, but not the IP address. A download in several parts, e.g. resumed, has several requests.
+
+**Deployment.** With the [public deployment](#public-deployment):
+
+```bash
+sudo -u irap-eval mkdir -m 750 /srv/irap-eval/downloads
+# Caddy may enter the home of irap-eval and read the downloads, also those built later.
+sudo setfacl -m u:caddy:x /srv/irap-eval
+sudo setfacl -R -m u:caddy:rX,d:u:caddy:rX /srv/irap-eval/downloads
+sudo -u irap-eval /srv/irap-eval/venv/bin/irap-eval-server-build-download \
+    /srv/irap-eval/server.toml iRAP-Vietnam-2026-11-26
+```
+
+The `root` of the downloads in the Caddyfile is the parent of the downloads directory, `/srv/irap-eval`. Caddy serves only the files under `/downloads/` that the app allows.
 
 ## Public deployment
 
@@ -304,10 +360,15 @@ Tables are made one at a time in a separate process (NiceGUI's `run.cpu_bound`, 
 ```
 irap_evaluation_server/
 ├─ config.py                ServerConfig, DatasetConfig, load_server_config
-├─ datasets.py              DatasetContext: the metadata of a dataset and its evaluation sets
+├─ datasets.py              DatasetContext: the metadata of a dataset, its private splits and evaluation sets
+├─ image_previews.py        The reduced JPEG previews of the segment images
 ├─ database.py              Connections to the SQLite databases and the migrations of their schemas
 ├─ archive.py               ModelArchive: models, their prediction files, the SQLite index and action log
 ├─ accounts.py              AccountStore: the accounts, their permissions and password hashes
+├─ download_access.py       DownloadAccessStore: the download grants, tokens and logs
+├─ download_builds.py       The builds of the dataset downloads: tar files, checksums and manifest
+├─ download_catalog.py      DownloadCatalog: the served builds, and the checks of a download request
+├─ build_download.py        The irap-eval-server-build-download command
 ├─ display_settings.py      The shown metrics, which admins choose
 ├─ uploads.py               The checks of uploaded files and .zip archives, and their planned updates
 ├─ model_listing.py         The models of the Models and Method pages, grouped by method

@@ -1,15 +1,22 @@
 """The configured datasets: their metadata and the evaluation sets of their splits."""
 
 import dataclasses as dc
+import functools
 import itertools
 import threading
 import typing as T
 from pathlib import Path
 
 import irap_evaluation as ie
-from irap_data.metadata import NO_DATA_PATH, IRAPMetadata, load_irap_metadata
+from irap_data.metadata import (
+    NO_DATA_PATH,
+    IRAPMetadata,
+    get_split_group,
+    is_unlabeled_split,
+    load_irap_metadata,
+)
 
-from .config import DatasetConfig
+from .config import DEFAULT_PRIVATE_SPLITS, DatasetConfig
 
 #: The names of the evaluation sets that a submission can be scored on.
 EVALUATION_SET_NAMES = (*ie.SHARED_EVALUATION_SET_NAMES, ie.MODEL_COMPATIBLE_SET_NAME)
@@ -49,11 +56,14 @@ class DatasetContext:
 
     Attributes:
         name: The dataset name, a key of `irap_data.DATASET_PRESETS`.
+        private_splits: The configured private splits that the dataset has
+            (`resolve_private_splits`).
     """
 
     name: str
     config: DatasetConfig
     metadata: IRAPMetadata
+    private_splits: tuple[str, ...]
     #: split -> its shared sets by name (`irap_evaluation.get_shared_evaluation_sets`).
     _shared_set_cache: dict[str, dict[str, ie.EvaluationSet]] = dc.field(
         default_factory=dict, init=False, repr=False)
@@ -69,6 +79,29 @@ class DatasetContext:
     @property
     def split_names(self) -> tuple[str, ...]:
         return tuple(self.metadata.splits)
+
+    def is_private_split(self, split: str) -> bool:
+        """Return whether the labels and images of a split are kept unseen, e.g. of test.
+        Everyone sees its per-attribute and averaged scores, but only admins its per-class
+        scores. It is not on the Analysis page, and its images are not served."""
+        return split in self.private_splits
+
+    @property
+    def public_labeled_splits(self) -> tuple[str, ...]:
+        """The splits of the Analysis page: those that are public and have labels."""
+        return tuple(s for s in self.metadata.splits
+                     if not self.is_private_split(s) and not is_unlabeled_split(s))
+
+    @functools.cached_property
+    def _segment_id_to_split(self) -> dict[str, str]:
+        return {segment_id: split for split, segment_ids in self.metadata.splits.items()
+                for segment_id in segment_ids}
+
+    def is_public_segment(self, segment_id: str) -> bool:
+        """Return whether a segment is in a split that is not private. A segment in no split is
+        not public."""
+        split = self._segment_id_to_split.get(segment_id)
+        return split is not None and not self.is_private_split(split)
 
     def _get_cached(self, cache: dict[T.Any, _CachedValue], key: T.Any, split: str,
                     compute: T.Callable[[], _CachedValue]) -> _CachedValue:
@@ -209,13 +242,38 @@ class DatasetContext:
                              {a: attribute_to_irap_codes[a] for a in predictions.attributes})
 
 
+def resolve_private_splits(configured: T.Sequence[str] | None,
+                           split_names: T.Collection[str]) -> tuple[str, ...]:
+    """Return the private splits of a dataset with the given splits.
+
+    Args:
+        configured: `DatasetConfig.private_splits`. Without them, the splits of
+            `DEFAULT_PRIVATE_SPLITS` that the dataset has.
+
+    Raises:
+        ValueError: If a configured split is not one of `split_names`, or the private splits are
+            not whole split groups (`irap_data.get_split_group`) among `split_names`, e.g. test
+            without unlabeled_test. Otherwise the public road sequences would have gaps, or the
+            context frames of public segments would be private.
+    """
+    if configured is None:
+        return tuple(s for s in DEFAULT_PRIVATE_SPLITS if s in split_names)
+    if unknown := [s for s in configured if s not in split_names]:
+        raise ValueError(f"The private splits {unknown} are not splits of the dataset. Its"
+                         f" splits: {', '.join(split_names)}.")
+    if missing := sorted({s for p in configured for s in get_split_group(p)
+                          if s in split_names and s not in configured}):
+        raise ValueError(f"The private splits must be whole split groups, so {missing} must be"
+                         f" private too.")
+    return tuple(configured)
+
+
 def load_dataset_contexts(
         datasets: T.Mapping[str, DatasetConfig]) -> dict[str, DatasetContext]:
     """Load the metadata of each dataset.
 
     Raises:
-        ValueError: If a dataset directory does not exist, or an analysis split is not in the
-            metadata.
+        ValueError: If a dataset directory does not exist, or see `resolve_private_splits`.
     """
     contexts = {}
     for name, config in datasets.items():
@@ -223,8 +281,10 @@ def load_dataset_contexts(
             raise ValueError(f"Dataset {name!r}: the dataset directory {config.dataset_dir} does"
                              f" not exist.")
         metadata = load_irap_metadata(config.dataset_dir)
-        if unknown := [s for s in config.analysis_splits if s not in metadata.splits]:
-            raise ValueError(f"Dataset {name!r}: the analysis splits {unknown} are not in"
-                             f" {config.dataset_dir}. Its splits: {', '.join(metadata.splits)}.")
-        contexts[name] = DatasetContext(name=name, config=config, metadata=metadata)
+        try:
+            private_splits = resolve_private_splits(config.private_splits, metadata.splits)
+        except ValueError as e:
+            raise ValueError(f"Dataset {name!r} ({config.dataset_dir}): {e}") from None
+        contexts[name] = DatasetContext(name=name, config=config, metadata=metadata,
+                                        private_splits=private_splits)
     return contexts

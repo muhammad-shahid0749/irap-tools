@@ -7,4 +7,3 @@ is_served_over_https = true
 
 [datasets.iRAP-Vietnam-2026-11-26]
 dataset_dir = "/data/iRAP-Vietnam-2026-11-26"
-analysis_splits = ["train", "val"]

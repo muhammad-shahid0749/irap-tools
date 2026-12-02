@@ -151,7 +151,7 @@ def register_scores_page(dataset_contexts: T.Mapping[str, DatasetContext],
                 show_view_error(str(e), SCORES_PATH)
                 return
             shows_class_counts = can_see_class_scores(
-                account, dataset_contexts[view.dataset].config, view.split)
+                account, dataset_contexts[view.dataset].is_private_split(view.split))
             await _create_scores(dataset_contexts, worker, shown_metrics, view,
                                  request.query_params.getlist(ATTRIBUTE_PARAMETER),
                                  shows_class_counts)

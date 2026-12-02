@@ -21,6 +21,9 @@ METHOD_PATH = "/methods"
 #: How the scores are computed and how to read them (`methodology`).
 METHODOLOGY_PATH = "/methodology"
 ACTION_LOG_PATH = "/actions"
+#: The dataset downloads of the signed-in account. Not '/downloads', the prefix of the files,
+#: which Caddy serves.
+DOWNLOADS_PAGE_PATH = "/dataset-downloads"
 #: With the query parameters `next` (the path to return to) and `failed` ('1' after a wrong name
 #: or password).
 SIGN_IN_PATH = "/sign-in"
@@ -41,9 +44,12 @@ SCORES_DOWNLOAD_PATH = "/api/submissions/{submission_id}/scores/{evaluation_set}
 #: A coding table that a Model page prepared, which can be downloaded once.
 CODING_TABLE_DOWNLOAD_PATH = "/api/coding-tables/{token}"
 SEGMENT_IMAGE_PATH = "/api/datasets/{dataset}/images/{segment_id}"
-#: The corrections of the labels of an analysis split as a prediction file
+#: The corrections of the labels of a public labeled split as a prediction file
 #: (`label_reviews.make_review_predictions`).
 LABEL_REVIEWS_DOWNLOAD_PATH = "/api/datasets/{dataset}/label-reviews/{split}.predictions.parquet"
+#: Caddy asks it whether to serve a dataset download (`download_catalog`). Caddy answers 404 to
+#: requests of it from outside.
+DOWNLOAD_ACCESS_PATH = "/api/download-access"
 #: The static files of the libraries (`vendor_libraries`).
 VENDOR_PATH = "/vendor"
 

@@ -46,7 +46,7 @@ def test_path_and_query_round_trip(dataset_contexts, panel):
     assert AnalysisView(DATASET, SPLIT).evaluation_set == ie.FULL_SET_NAME
     reference_view = AnalysisView(DATASET, SPLIT, ie.REFERENCE_SET_NAME)
     assert reference_view.to_path().endswith("&set=reference")
-    for query, message in [({"split": "test"}, "not an analysis split"),
+    for query, message in [({"split": "test"}, "not a public labeled split"),
                            ({"set": "x"}, "Unknown evaluation set"),
                            ({"model": "x"}, "model number"), ({"cell": "1"}, "two indices"),
                            ({"cell": "1,x"}, "two indices"),

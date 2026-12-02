@@ -252,7 +252,7 @@ def test_out_of_date_scorings_are_scored_again(archive, dataset_contexts, datase
     codes["Number of lanes"] = 1 if codes["Number of lanes"] != 1 else 2
     path.write_text(json.dumps(road_data), encoding="utf-8")
     new_contexts = load_dataset_contexts({DATASET: DatasetConfig(
-        dataset_dir=dataset_dir, analysis_splits=(SPLIT,))})
+        dataset_dir=dataset_dir)})
     new_worker = ScoringWorker(archive, store, new_contexts, ScoringSettings(num_resamples=20))
     assert new_worker.get_current_scorings([submission]) == {}
     new_worker.update_all_submissions()

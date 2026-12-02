@@ -2,13 +2,15 @@
 
 Anyone can view the archive, also without an account. The permission of an account
 (`Permission`) says what else it may do: 'view' nothing else, 'write' also change the archive,
-review labels (`label_reviews`) and see the action log, and 'admin' also download the per-class scores of the protected splits
-(`config.DatasetConfig.is_protected_split`), change the permissions of the accounts and remove
-them, and choose the shown metrics (`display_settings`). The first account to register is an
-admin, and later ones can view until an admin gives them more. There is always an admin.
+review labels (`label_reviews`) and see the action log, and 'admin' also download the per-class
+scores of the private splits (`datasets.DatasetContext.is_private_split`), change the
+permissions of the accounts and remove them, and choose the shown metrics (`display_settings`).
+The first account to register is an admin, and later ones can view until an admin gives them
+more. There is always an admin.
 
-The accounts are in `accounts.sqlite3` in the data directory, apart from the archive. Passwords
-are stored as scrypt hashes. Account names are unique regardless of the case of ASCII letters.
+The accounts are in `accounts.sqlite3` in the data directory, apart from the archive, with their
+download grants and tokens (`download_access`). Passwords are stored as scrypt hashes. Account
+names are unique regardless of the case of ASCII letters.
 """
 
 import dataclasses as dc
@@ -20,7 +22,7 @@ import typing as T
 from datetime import datetime
 from pathlib import Path
 
-from .config import DatasetConfig
+from .config import DOWNLOAD_LEVELS
 from .database import Migration, begin_write, connect, get_utc_now, initialize_schema
 
 Permission = T.Literal["view", "write", "admin"]
@@ -30,9 +32,9 @@ PERMISSION_DESCRIPTIONS: T.Mapping[Permission, str] = {
     "view": "Can view, like visitors without an account.",
     "write": "Can also upload, replace and delete files, delete models and methods, edit"
              " descriptions, create ensembles, review labels and see the action log.",
-    "admin": "Can also download the per-class scores of the splits that are not analysed, e.g."
-             " test, change the permissions of the accounts and remove them, and choose the"
-             " shown metrics.",
+    "admin": "Can also see the per-class scores of the private splits, e.g. test, download every"
+             " offered dataset in full, grant downloads, change the permissions of the accounts"
+             " and remove them, and choose the shown metrics.",
 }
 
 DATABASE_FILE_NAME = "accounts.sqlite3"
@@ -40,9 +42,7 @@ MIN_PASSWORD_LENGTH = 8
 MAX_ACCOUNT_NAME_LENGTH = 64
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
 #: migrated (`_MIGRATIONS`).
-SCHEMA_VERSION = 1
-#: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
-_MIGRATIONS: dict[int, Migration] = {}
+SCHEMA_VERSION = 2
 # The scrypt costs (RFC 7914), about 16 MiB and 50 ms per hash.
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
 _SCRYPT_MAX_MEMORY = 64 * 2 ** 20
@@ -51,14 +51,63 @@ _HASH_LENGTH = 32
 _DUMMY_HASH = ("scrypt$16384$8$1$e00ff21556850a8850592442ecbced8b"
                "$5fb435b9ca946bd7a9823a413bb5680274aa86ef47420783e3353d5f79cf9c30")
 
-_SCHEMA = f"""
+_ACCOUNTS_TABLE = f"""
 CREATE TABLE accounts (
     name TEXT PRIMARY KEY COLLATE NOCASE,
     password_hash TEXT NOT NULL,
     permission TEXT NOT NULL CHECK (permission IN {PERMISSIONS}),
     registered_at TEXT NOT NULL
-);
-"""
+)"""
+#: The tables of the dataset downloads (`download_access`), since version 2. The grants and
+#: tokens go with their account. The logs have no foreign key, so that they keep the rows of
+#: removed accounts.
+_DOWNLOAD_TABLES = (
+    f"""CREATE TABLE download_grants (
+    account_name TEXT NOT NULL COLLATE NOCASE
+        REFERENCES accounts (name) ON DELETE CASCADE ON UPDATE CASCADE,
+    dataset TEXT NOT NULL,
+    level TEXT NOT NULL CHECK (level IN {DOWNLOAD_LEVELS}),
+    granted_by TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    PRIMARY KEY (account_name, dataset)
+)""",
+    f"""CREATE TABLE download_grant_log (
+    account_name TEXT NOT NULL,
+    dataset TEXT NOT NULL,
+    level TEXT CHECK (level IN {DOWNLOAD_LEVELS}),
+    actor TEXT NOT NULL,
+    note TEXT NOT NULL,
+    time TEXT NOT NULL
+)""",
+    """CREATE TABLE download_tokens (
+    id INTEGER PRIMARY KEY,
+    token_sha256 TEXT NOT NULL UNIQUE,
+    account_name TEXT NOT NULL COLLATE NOCASE
+        REFERENCES accounts (name) ON DELETE CASCADE ON UPDATE CASCADE,
+    label TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+)""",
+    """CREATE TABLE download_log (
+    account_name TEXT NOT NULL,
+    dataset TEXT NOT NULL,
+    file TEXT NOT NULL,
+    method TEXT NOT NULL,
+    range TEXT,
+    is_via_token INTEGER NOT NULL,
+    time TEXT NOT NULL
+)""",
+)
+_SCHEMA = "".join(f"{statement};\n" for statement in (_ACCOUNTS_TABLE, *_DOWNLOAD_TABLES))
+
+
+def _add_download_tables(connection: sqlite3.Connection) -> None:
+    for statement in _DOWNLOAD_TABLES:
+        connection.execute(statement)
+
+
+#: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
+_MIGRATIONS: dict[int, Migration] = {1: _add_download_tables}
 
 
 @dc.dataclass(frozen=True)
@@ -91,10 +140,10 @@ def is_admin(account: Account | None) -> bool:
     return account is not None and account.permission == "admin"
 
 
-def can_see_class_scores(account: Account | None, config: DatasetConfig, split: str) -> bool:
+def can_see_class_scores(account: Account | None, is_split_private: bool) -> bool:
     """Return whether an account, or a visitor (None), can see the per-class scores of a split,
-    which are only for admins on a protected split (`DatasetConfig.is_protected_split`)."""
-    return is_admin(account) or not config.is_protected_split(split)
+    which are only for admins on a private split (`datasets.DatasetContext.is_private_split`)."""
+    return is_admin(account) or not is_split_private
 
 
 def hash_password(password: str) -> str:
@@ -167,19 +216,31 @@ def _check_name_is_free(connection: sqlite3.Connection, name: str) -> None:
         raise ValueError(f"The account name {name!r} is taken.")
 
 
-def _get_account_changed_by_admin(connection: sqlite3.Connection, name: str,
-                                  actor: str) -> Account:
+def get_account(connection: sqlite3.Connection, name: str) -> Account:
+    """Return an account, whose name may differ from `name` in case.
+
+    Raises:
+        LookupError: If there is no such account.
+    """
+    if (account := _find_account(connection, name)) is None:
+        raise LookupError(f"There is no account {name!r}.")
+    return account
+
+
+def get_account_changed_by_admin(connection: sqlite3.Connection, name: str, actor: str,
+                                 refusal: str = "Only admins can change accounts.") -> Account:
     """Return the account that the admin `actor` changes.
+
+    Args:
+        refusal: The message of the error if `actor` is not an admin.
 
     Raises:
         ValueError: If `actor` is not an admin, e.g. after another admin changed it.
         LookupError: If there is no such account.
     """
     if not is_admin(_find_account(connection, actor)):
-        raise ValueError("Only admins can change accounts.")
-    if (account := _find_account(connection, name)) is None:
-        raise LookupError(f"There is no account {name!r}.")
-    return account
+        raise ValueError(refusal)
+    return get_account(connection, name)
 
 
 def _has_accounts(connection: sqlite3.Connection) -> bool:
@@ -277,7 +338,7 @@ class AccountStore:
         if permission not in PERMISSIONS:
             raise ValueError(f"The permission must be one of {PERMISSIONS}, got {permission!r}.")
         with begin_write(self.database_path) as connection:
-            account = _get_account_changed_by_admin(connection, name, actor)
+            account = get_account_changed_by_admin(connection, name, actor)
             connection.execute("UPDATE accounts SET permission = ? WHERE name = ?",
                                (permission, account.name))
             _check_has_admin(connection)
@@ -297,7 +358,7 @@ class AccountStore:
             LookupError: If there is no such account.
         """
         with begin_write(self.database_path) as connection:
-            account = _get_account_changed_by_admin(connection, name, actor)
+            account = get_account_changed_by_admin(connection, name, actor)
             connection.execute("DELETE FROM accounts WHERE name = ?", (account.name,))
             _check_has_admin(connection)
         return account

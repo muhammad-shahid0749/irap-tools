@@ -16,6 +16,8 @@ from .archive import ModelArchive
 from .config import load_server_config
 from .datasets import load_dataset_contexts
 from .display_settings import DisplaySettingsStore
+from .download_access import DownloadAccessStore
+from .download_catalog import DownloadCatalog
 from .label_reviews import LabelReviewStore
 from .prediction_analysis import AlignedPredictionsCache
 from .scoring import ScoreStore
@@ -87,6 +89,7 @@ def main(argv: list[str] | None = None) -> None:
     from .pages.accounts import register_accounts_page
     from .pages.action_log import register_action_log_page
     from .pages.analysis import register_analysis_page
+    from .pages.downloads import register_downloads
     from .pages.method import register_method_page
     from .pages.methodology import register_methodology_page
     from .pages.model import register_model_page
@@ -126,8 +129,17 @@ def main(argv: list[str] | None = None) -> None:
     sessions = AccountSessions(accounts)
     # The session cookie is also sent with the requests of pages on other hosts of the domain.
     app.add_middleware(SameOriginMiddleware)
+    download_access = DownloadAccessStore(accounts.database_path)
+    catalog = (None if config.downloads_dir is None
+               else DownloadCatalog(config.downloads_dir, dataset_contexts))
+    for dataset in () if catalog is None else catalog.offered_datasets:
+        if (problem := catalog.describe_problem(dataset)) is not None:
+            print(f"The download of {dataset} is not served: {problem}")
+    register_downloads(catalog, download_access, sessions, config.is_served_over_https)
     register_sign_in_pages(sessions)
-    register_accounts_page(sessions)
+    register_accounts_page(sessions, download_access,
+                           {n: c.config.download_levels for n, c in dataset_contexts.items()
+                            if c.config.download_levels})
     register_shown_metrics_page(display_settings, sessions)
     register_scores_page(dataset_contexts, scoring_worker, sessions, display_settings)
     register_analysis_page(dataset_contexts, scoring_worker,

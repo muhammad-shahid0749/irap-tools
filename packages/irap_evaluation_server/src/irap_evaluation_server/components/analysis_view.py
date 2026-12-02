@@ -88,23 +88,23 @@ class AnalysisView:
     def from_query(cls, query: T.Mapping[str, str],
                    dataset_contexts: T.Mapping[str, DatasetContext]) -> T.Self:
         """Parse the query parameters of `to_path`, and fill in the default dataset and split
-        (`view_queries.select_default_split` of the analysis splits).
+        (`view_queries.select_default_split` of the public labeled splits).
 
         Raises:
             ValueError: For an unknown dataset, evaluation set or panel, a dataset without
-                analysis splits, a split that is not an analysis split, or a malformed model
-                number, cell or choice of the labeling errors.
+                public labeled splits, a split that is not a public labeled split, or a malformed
+                model number, cell or choice of the labeling errors.
         """
         dataset = parse_dataset(query, dataset_contexts,
                                 default=next(iter(list_analysis_datasets(dataset_contexts)), None))
-        analysis_splits = dataset_contexts[dataset].config.analysis_splits
-        if not analysis_splits:
-            raise ValueError(f"The dataset {dataset!r} has no analysis splits (analysis_splits"
-                             f" in the server configuration).")
-        split = query.get("split") or select_default_split(analysis_splits)
-        if split not in analysis_splits:
-            raise ValueError(f"{split!r} is not an analysis split of {dataset!r}. Its analysis"
-                             f" splits: {', '.join(analysis_splits)}.")
+        public_labeled_splits = dataset_contexts[dataset].public_labeled_splits
+        if not public_labeled_splits:
+            raise ValueError(f"The dataset {dataset!r} has no public labeled split"
+                             f" (private_splits in the server configuration).")
+        split = query.get("split") or select_default_split(public_labeled_splits)
+        if split not in public_labeled_splits:
+            raise ValueError(f"{split!r} is not a public labeled split of {dataset!r}. Its public"
+                             f" labeled splits: {', '.join(public_labeled_splits)}.")
         panel = query.get("panel") or DEFAULT_ANALYSIS_PANEL
         if panel not in ANALYSIS_PANELS:
             raise ValueError(f"Unknown panel {panel!r}. Panels: {', '.join(ANALYSIS_PANELS)}.")
@@ -177,8 +177,8 @@ def parse_cell(text: str) -> tuple[int, int | None] | None:
 
 
 def list_analysis_datasets(dataset_contexts: T.Mapping[str, DatasetContext]) -> list[str]:
-    """List the datasets that have analysis splits."""
-    return [name for name, c in dataset_contexts.items() if c.config.analysis_splits]
+    """List the datasets that have public labeled splits, which the Analysis page shows."""
+    return [name for name, c in dataset_contexts.items() if c.public_labeled_splits]
 
 
 def list_compared_models(models: T.Iterable[ScoredModel],

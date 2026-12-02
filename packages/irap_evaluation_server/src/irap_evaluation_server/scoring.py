@@ -543,8 +543,8 @@ class ScoreStore:
 
 def remove_class_scores(report: T.Mapping[str, T.Any]) -> dict[str, T.Any]:
     """Return a copy of a score report (`ScoreStore.get_score_report`) with its per-class scores
-    and confusion matrices (`classes`) set to None, e.g. for a protected split
-    (`config.DatasetConfig.is_protected_split`)."""
+    and confusion matrices (`classes`) set to None, e.g. for a private split
+    (`datasets.DatasetContext.is_private_split`)."""
     return {**report, "classes": None}
 
 

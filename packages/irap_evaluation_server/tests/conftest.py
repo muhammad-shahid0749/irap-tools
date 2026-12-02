@@ -26,7 +26,7 @@ def dataset_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def dataset_contexts(dataset_dir):
     return load_dataset_contexts({DATASET: DatasetConfig(
-        dataset_dir=dataset_dir, analysis_splits=(SPLIT,))})
+        dataset_dir=dataset_dir)})
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def two_split_contexts(dataset_dir):
     splits[OTHER_SPLIT] = splits[SPLIT]
     splits_path.write_text(json.dumps(splits), encoding="utf-8")
     return load_dataset_contexts({DATASET: DatasetConfig(
-        dataset_dir=dataset_dir, analysis_splits=())})
+        dataset_dir=dataset_dir)})
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def split_boundary_contexts(dataset_dir):
     splits = {SPLIT: [s for s in splits[SPLIT] if s != "0001"], "train": ["0001"]}
     splits_path.write_text(json.dumps(splits), encoding="utf-8")
     return load_dataset_contexts({DATASET: DatasetConfig(
-        dataset_dir=dataset_dir, analysis_splits=())})
+        dataset_dir=dataset_dir)})
 
 
 @pytest.fixture

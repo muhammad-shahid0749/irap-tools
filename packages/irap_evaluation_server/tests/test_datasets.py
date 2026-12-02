@@ -1,22 +1,69 @@
 import concurrent.futures
+import dataclasses as dc
 import json
 import time
 
 import irap_evaluation as ie
 import pytest
 from irap_data.metadata import MetaFiles
-from run_helpers import with_split
+from run_helpers import OTHER_SPLIT, with_split
 from synthetic_vietnam import DATASET, SPLIT, make_predictions
 
 from irap_evaluation_server.config import DatasetConfig
-from irap_evaluation_server.datasets import (format_context_window, format_offsets,
-                                             load_dataset_contexts)
+from irap_evaluation_server.datasets import (
+    format_context_window,
+    format_offsets,
+    load_dataset_contexts,
+    resolve_private_splits,
+)
 
 
-def test_load_dataset_contexts_checks_the_analysis_splits(dataset_dir):
-    with pytest.raises(ValueError, match=r"analysis splits \['test'\]"):
-        load_dataset_contexts({DATASET: DatasetConfig(
-            dataset_dir=dataset_dir, analysis_splits=("test",))})
+VIETNAM_SPLITS = ("train", "val", "test", "unlabeled_train", "unlabeled_val", "unlabeled_test",
+                  "unlabeled_unlocated")
+
+
+@pytest.mark.parametrize("configured, split_names, expected", [
+    (None, VIETNAM_SPLITS, ("test", "unlabeled_test")),
+    (None, ("train", "val", "test"), ("test",)),  # E.g. iRAP-BH, without unlabeled splits.
+    (None, ("train", "val"), ()),
+    (("val", "unlabeled_val", "test", "unlabeled_test"), VIETNAM_SPLITS,
+     ("val", "unlabeled_val", "test", "unlabeled_test")),
+    ((), VIETNAM_SPLITS, ()),
+])
+def test_resolve_private_splits(configured, split_names, expected):
+    assert resolve_private_splits(configured, split_names) == expected
+
+
+@pytest.mark.parametrize("configured, message", [
+    (("test", "holdout"), r"\['holdout'\] are not splits"),
+    (("test",), r"whole split groups, so \['unlabeled_test'\]"),
+    (("unlabeled_val",), r"\['val'\] must be private"),
+])
+def test_resolve_private_splits_refuses(configured, message):
+    with pytest.raises(ValueError, match=message):
+        resolve_private_splits(configured, VIETNAM_SPLITS)
+
+
+def test_load_dataset_contexts_checks_the_private_splits(dataset_dir):
+    with pytest.raises(ValueError, match=r"private splits \['test'\] are not splits"):
+        load_dataset_contexts({DATASET: DatasetConfig(dataset_dir=dataset_dir,
+                                                      private_splits=("test",))})
+
+
+def test_private_and_public_labeled_splits(two_split_contexts):
+    context = two_split_contexts[DATASET]  # SPLIT and OTHER_SPLIT, which is 'test'.
+    assert context.private_splits == (OTHER_SPLIT,)
+    assert context.is_private_split(OTHER_SPLIT) and not context.is_private_split(SPLIT)
+    assert context.public_labeled_splits == (SPLIT,)
+
+
+def test_public_segments(split_boundary_contexts):
+    context = split_boundary_contexts[DATASET]  # '0001' in 'train', the others in SPLIT.
+    assert context.is_public_segment("0001") and context.is_public_segment("0002")
+    assert not context.is_public_segment("no such segment")
+    private_context = dc.replace(context, private_splits=("train",))
+    assert not private_context.is_public_segment("0001")
+    assert private_context.is_public_segment("0002")
 
 
 def test_unlabeled_split_is_not_scored(dataset_dir):
@@ -31,7 +78,7 @@ def test_unlabeled_split_is_not_scored(dataset_dir):
         del road_data[segment_id]
     road_data_path.write_text(json.dumps(road_data), encoding="utf-8")
     context = load_dataset_contexts({DATASET: DatasetConfig(
-        dataset_dir=dataset_dir, analysis_splits=())})[DATASET]
+        dataset_dir=dataset_dir)})[DATASET]
     predictions = make_predictions(context.metadata.vocabulary, splits["unlabeled_val"],
                                    name="m", seed=0)
     selection = context.select_evaluation_sets(with_split(predictions, "unlabeled_val"),

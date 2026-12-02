@@ -1,9 +1,10 @@
 """The Analysis page: the outcomes of a model, or of two compared models, for one attribute on an
-evaluation set of an analysis split (`config.DatasetConfig.analysis_splits`), with the confusion
-matrix, the classes of all attributes (`class_analysis`), the review curve or the candidate
+evaluation set of a public labeled split (`datasets.DatasetContext.public_labeled_splits`), with
+the confusion matrix, the classes of all attributes (`class_analysis`), the review curve or the
+candidate
 labeling errors (`label_errors`), the map and the details of a segment (see
 `prediction_analysis`) with the review of its label (`label_reviews`), and the endpoints of the
-segment images and of the label reviews of a split."""
+segment image previews (`image_previews`) and of the label reviews of a split."""
 
 import asyncio
 import dataclasses as dc
@@ -15,7 +16,7 @@ import typing as T
 import irap_evaluation as ie
 import numpy as np
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from nicegui import app, run, ui
 
 from ..accounts import can_write
@@ -85,6 +86,7 @@ from ..components.row_sorting import SORT_CLICK_JS_HANDLER
 from ..components.score_tables import format_optional_metric_value
 from ..database import get_utc_now
 from ..datasets import DatasetContext
+from ..image_previews import make_image_preview
 from ..label_errors import (
     LabelErrorRanking,
     find_adjacent_rank,
@@ -215,20 +217,22 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
             None if they are served.
     """
     @app.get(SEGMENT_IMAGE_PATH)
-    def get_segment_image(dataset: str, segment_id: str) -> FileResponse:
+    def get_segment_image(dataset: str, segment_id: str) -> Response:
+        # A sync endpoint runs in a thread, so that a preview is made off the event loop.
         context = dataset_contexts.get(dataset)
-        path = None if context is None else context.find_segment_image(segment_id)
-        if path is None:
+        path = (context.find_segment_image(segment_id)
+                if context is not None and context.is_public_segment(segment_id) else None)
+        if path is None:  # Also for a private segment, so that its existence is not revealed.
             raise HTTPException(status_code=404, detail=f"No image of segment {segment_id!r}.")
-        return FileResponse(path)
+        return Response(make_image_preview(path), media_type="image/jpeg",
+                        headers={"Cache-Control": "max-age=86400"})
 
     @app.get(LABEL_REVIEWS_DOWNLOAD_PATH)
     def download_label_reviews(dataset: str, split: str) -> FileResponse:
         context = dataset_contexts.get(dataset)
-        # The labels of a protected split are not shown in detail.
-        if context is None or context.config.is_protected_split(split):
+        if context is None or split not in context.public_labeled_splits:
             raise HTTPException(status_code=404,
-                                detail=f"{dataset}/{split} is not an analysis split.")
+                                detail=f"{dataset}/{split} is not a public labeled split.")
         full_set = context.get_shared_evaluation_sets(split)[ie.FULL_SET_NAME]
         try:
             predictions = make_review_predictions(label_reviews.get_reviews(dataset),
@@ -294,7 +298,7 @@ def _create_view_controls(context: DatasetContext, analysis_datasets: T.Sequence
     with ui.element("div").classes("analysis-view-controls"):
         create_native_select("Dataset", {n: n for n in analysis_datasets}, view.dataset,
                              lambda v: open_view(dataset=v))
-        create_native_select("Split", make_split_options(context.config.analysis_splits,
+        create_native_select("Split", make_split_options(context.public_labeled_splits,
                                                          context.metadata.splits),
                              view.split, lambda v: open_view(split=v))
         create_native_select("Evaluation set", make_evaluation_set_options(set_to_num_segments),
