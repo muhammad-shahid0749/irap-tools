@@ -55,6 +55,7 @@ def make_submission(submission_id, method_name="m", seed=None, training_splits=(
         id=submission_id, model=model or make_model_row(submission_id, method_name, seed),
         split=split, file_sha256="0" * 64, output_kind="probs", context_offsets=(0,),
         in_split_offsets=(), training_splits=training_splits, early_stopping_splits=(),
+        other_training_datasets=(),
         num_segments=10, num_attributes=num_attributes, submitter="Bo", uploaded_at=_TIME)
 
 

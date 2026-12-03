@@ -21,7 +21,11 @@ _ACTION_DETAIL_LABELS = {"file_name": "File", "archive_member": "File in the arc
                          "attribute_combination": "Combined attributes",
                          "old_description": "Old description", "description": "Description",
                          "old_display_name": "Old display name", "display_name": "Display name",
-                         "split": "Split", "by": "Part of"}
+                         "split": "Split", "by": "Part of",
+                         **{f"old_{f}": f"Old {ie.get_model_field_name(f)}"
+                            for f in ie.TRAINING_DATA_FIELDS},
+                         **{f: ie.get_model_field_name(f).capitalize()
+                            for f in ie.TRAINING_DATA_FIELDS}}
 
 
 def format_utc_time(time: datetime) -> str:
@@ -29,19 +33,19 @@ def format_utc_time(time: datetime) -> str:
 
 
 def format_splits(splits: T.Sequence[str] | None) -> str:
-    """Format training or early stopping splits (`irap_evaluation.ModelInfo`): 'unknown' for
-    None, 'none' for ()."""
+    """Format training or early stopping splits, or other training datasets
+    (`irap_evaluation.ModelInfo`): 'unknown' for None, 'none' for ()."""
     if splits is None:
         return "unknown"
     return ", ".join(splits) or "none"
 
 
 def format_training_split_rows(info: ie.ModelInfo | None) -> dict[str, str]:
-    """Format the training and early stopping splits of a model as rows of details
-    (`create_key_values`), '–' without model info."""
-    return {"Training splits": "–" if info is None else format_splits(info.training_splits),
-            "Early stopping splits": ("–" if info is None
-                                      else format_splits(info.early_stopping_splits))}
+    """Format the training and early stopping splits and the other training datasets of a model
+    as rows of details (`create_key_values`), '–' without model info."""
+    return {ie.get_model_field_name(f).capitalize():
+                "–" if info is None else format_splits(getattr(info, f))
+            for f in ie.TRAINING_DATA_FIELDS}
 
 
 def make_split_options(splits: T.Iterable[str],
@@ -195,6 +199,8 @@ def _make_action_details_html(details: T.Mapping[str, T.Any]) -> str:
             return f"#{value}"
         if key == "by":
             return _ACTION_TEXTS[value]
+        if key.removeprefix("old_") in ie.TRAINING_DATA_FIELDS:
+            return html.escape(format_splits(value))
         if isinstance(value, list):
             return "<br>".join(html.escape(str(v)) for v in value) or "–"
         return html.escape("–" if value in (None, "") else str(value))
@@ -208,7 +214,7 @@ def _make_action_details_html(details: T.Mapping[str, T.Any]) -> str:
 _ACTION_TEXTS = {"upload": "upload", "ensemble": "ensemble", "delete": "delete file",
                  "delete_model": "delete model", "edit_description": "edit description",
                  "edit_method_display_name": "edit method display name",
-                 "delete_method": "delete method"}
+                 "edit_training_data": "edit training data", "delete_method": "delete method"}
 
 
 def make_action_table_html(entries: T.Sequence[ActionLogEntry],

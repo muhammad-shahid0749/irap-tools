@@ -1,6 +1,6 @@
 """The Method page: a method's details, models, and the scores of its models and their mean on a
-split. Its display name, which all its models share, is edited here, and a Markdown description
-that is given to all its models, whose first line the tables show."""
+split. Its display name and training data, which all its models share, are edited here, and a
+Markdown description that is given to all its models, whose first line the tables show."""
 
 import dataclasses as dc
 import functools
@@ -58,6 +58,22 @@ from ..method_ranking import ShownMetrics
 from ..method_scores import MethodScores, ScoredModel, compute_method_scores
 from ..model_listing import MethodGroup, group_submissions_by_split, summarize_models_by_method
 from ..scoring_worker import ScoringWorker
+
+#: The input text of unknown training data (`irap_evaluation.ModelInfo`).
+_UNKNOWN_TEXT = "unknown"
+
+
+def _format_names_input(names: T.Sequence[str] | None) -> str:
+    """Format training data, e.g. the training splits, as the text of its input:
+    `_UNKNOWN_TEXT` for None, '' for none."""
+    return _UNKNOWN_TEXT if names is None else ", ".join(names)
+
+
+def _parse_names_input(text: str) -> tuple[str, ...] | None:
+    """Parse the text of an input of `_format_names_input`."""
+    if text.strip().lower() == _UNKNOWN_TEXT:
+        return None
+    return tuple(name.strip() for name in text.split(",") if name.strip())
 
 
 @dc.dataclass(frozen=True)
@@ -223,8 +239,47 @@ class _MethodPage:
                     "Description (Markdown, for all models; the tables show its first line)",
                     self.snapshot.group.description, "Save description",
                     on_description_saved, placeholder="none")
+                self._create_training_data_form(lambda: status_label)
             status_label = ui.label().classes("muted")
         self.refreshes.append(show_details.refresh)
+
+    def _create_training_data_form(self, get_status_label: T.Callable[[], ui.label]) -> None:
+        """Create the inputs of the training data of the method, which a save writes into all
+        its files (`ModelArchive.set_method_training_data`).
+
+        Args:
+            get_status_label: Returns the label that shows the result of the save.
+        """
+        info = self.snapshot.group.model_info
+        texts = {key: "" if info is None else _format_names_input(getattr(info, key))
+                 for key in ie.TRAINING_DATA_FIELDS}
+
+        def set_training_data(actor: str) -> T.Any:
+            data = {key: _parse_names_input(texts[key]) for key in ie.TRAINING_DATA_FIELDS}
+            if data["early_stopping_splits"] is None:
+                raise ValueError("The early stopping splits cannot be unknown.")
+            ie.check_split_names(ie.ModelInfo(self.method_name, **data), self.context.split_names)
+            return self.archive.set_method_training_data(self.dataset, self.method_name, **data,
+                                                         actor=actor)
+
+        async def on_training_data_saved() -> None:
+            group = self.snapshot.group
+            num_files = sum(len(m.submissions) for m in group.models)
+            changes = [f"Rewrites the headers of the {num_files} prediction files of the"
+                       f" {len(group.models)} models of the method with the training data. The"
+                       f" scores are kept, since the predictions do not change. Ensembles of the"
+                       f" models keep their training data."]
+            if await confirm_changes("Save training data", changes, "Save"):
+                await self.run_change(set_training_data, get_status_label())
+
+        ui.label("Training data, for all models: comma-separated names, 'unknown' if unknown,"
+                 " empty for none.").classes("muted")
+        with ui.element("div").classes("form-row items-end"):
+            for key in ie.TRAINING_DATA_FIELDS:
+                create_native_input(ie.get_model_field_name(key).capitalize(), texts[key],
+                                    lambda text, key=key: texts.update({key: text}),
+                                    placeholder="none", size=30)
+            create_native_button("Save training data", on_training_data_saved)
 
     def create_models(self) -> None:
         @ui.refreshable

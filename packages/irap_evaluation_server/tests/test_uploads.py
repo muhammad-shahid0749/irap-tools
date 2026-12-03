@@ -8,8 +8,10 @@ import irap_evaluation as ie
 import pytest
 from run_helpers import (
     OTHER_SPLIT,
+    add_model,
     make_model,
     with_context_offsets,
+    with_model,
     with_split,
     write_upload,
 )
@@ -171,6 +173,34 @@ def test_archive_seed_replaces_the_seeds_of_all_files(archive, two_split_context
         assert stored.header.model.seed == 5
     assert all(a.details["original_seed"] == 1 for a in archive.list_actions())
     assert not list(archive.uploads_dir.iterdir())
+
+
+def test_files_with_unknown_training_data_adopt_the_methods(archive, two_split_contexts,
+                                                            tmp_path):
+    unknown = dict(training_splits=None, other_training_datasets=None)
+    add_model(archive, two_split_contexts,
+              with_model(make_model(two_split_contexts, model_seed=0), **unknown))
+    archive.set_method_training_data(DATASET, "m", training_splits=("train",),
+                                     early_stopping_splits=(),
+                                     other_training_datasets=("iRAP-BH",), actor="Bo")
+    files = {name: with_model(predictions, **unknown) for name, predictions
+             in make_model_files(two_split_contexts, model_seed=1).items()}
+    planned = plan_archive(archive, two_split_contexts, files, tmp_path)
+    assert [note for note in planned.notes if "unknown" in note] == [
+        f"{split}: The file's {name} are unknown, so they are the method's: {value}."
+        for split in (SPLIT, OTHER_SPLIT)
+        for name, value in [("training splits", "train"), ("other training datasets", "iRAP-BH")]]
+    for submission in apply_upload(archive, planned, submitter="Al"):
+        stored = ie.read_predictions(archive.get_predictions_path(submission.id))
+        assert stored.header.model == submission.model_info
+        assert (submission.training_splits, submission.other_training_datasets) == (
+            ("train",), ("iRAP-BH",))
+    # A file that states other training data is refused.
+    stated = with_model(make_model(two_split_contexts, model_seed=2), training_splits=None,
+                        other_training_datasets=("ImageNet-1k",))
+    with pytest.raises(ValueError, match="differ in their other training datasets"):
+        plan_upload(archive, two_split_contexts, write_upload(archive, stated),
+                    file_name="m.parquet", missing_segment_policy="invalid")
 
 
 def _make_files_of_two_models(dataset_contexts):

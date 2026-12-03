@@ -248,7 +248,7 @@ def make_review_predictions(reviews: T.Mapping[LabelKey, LabelReview],
                 review.irap_code)
     model = ie.ModelInfo(
         method_name=LABEL_REVIEW_METHOD_NAME, training_splits=None, early_stopping_splits=(),
-        details={"label_review": {
+        other_training_datasets=None, details={"label_review": {
             "exported_at": exported_at.isoformat(),
             "unclear": _group_segment_ids(r for r in exported if r.correction != "class"),
             "skipped": _group_segment_ids(skipped)}})

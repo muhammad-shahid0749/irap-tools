@@ -51,7 +51,8 @@ def test_upload_creates_a_model(archive, dataset_contexts):
     assert (submission.split, submission.file_sha256) == (SPLIT, uploaded_sha256)
     assert submission.context_offsets == (0, -1)
     assert (submission.training_splits, submission.early_stopping_splits) == ((), ())
-    assert submission.model_info == ie.ModelInfo("m", (), (), 1)
+    assert submission.other_training_datasets == ()
+    assert submission.model_info == ie.ModelInfo("m", (), (), 1, other_training_datasets=())
     assert submission.output_kind == "probs"
     assert submission.num_segments == predictions.num_segments
     assert submission.num_attributes == len(predictions.attributes)
@@ -246,14 +247,86 @@ def test_a_model_needs_a_seed(archive, dataset_contexts):
 def test_models_of_a_method_need_the_same_training_splits(archive, dataset_contexts):
     add_model(archive, dataset_contexts,
               make_model(dataset_contexts, model_seed=0, training_splits=()))
-    with pytest.raises(ValueError, match="different training or early stopping splits"):
+    with pytest.raises(ValueError, match="differ in their training splits"):
         plan(archive, dataset_contexts,
              make_model(dataset_contexts, model_seed=1, training_splits=(SPLIT,)))
-    with pytest.raises(ValueError, match="different training or early stopping splits"):
-        plan(archive, dataset_contexts,
-             make_model(dataset_contexts, model_seed=1, training_splits=None))
+    # Unknown training splits are the method's (`uploads._get_adopted_training_data`).
+    unknown = plan(archive, dataset_contexts,
+                   make_model(dataset_contexts, model_seed=1, training_splits=None))
+    assert unknown.update.new_submissions[0].model_info.training_splits == ()
+    unknown.discard()
+    with pytest.raises(ValueError, match="differ in their other training datasets"):
+        plan(archive, dataset_contexts, with_model(
+            make_model(dataset_contexts, model_seed=1), other_training_datasets=("iRAP-BH",)))
     add_model(archive, dataset_contexts,
               make_model(dataset_contexts, model_seed=1, training_splits=()))
+
+
+def _add_method_models(archive, two_split_contexts, name="m"):
+    """Add two models of a method with unknown other training datasets, one on two splits."""
+    unknown = dict(other_training_datasets=None)
+    first = make_model(two_split_contexts, name, model_seed=0)
+    return [add_model(archive, two_split_contexts, with_model(first, **unknown)),
+            add_model(archive, two_split_contexts,
+                      with_model(with_split(first, OTHER_SPLIT), **unknown)),
+            add_model(archive, two_split_contexts,
+                      with_model(make_model(two_split_contexts, name, model_seed=1), **unknown))]
+
+
+def test_the_training_data_of_a_method_is_edited_in_its_files(archive, two_split_contexts):
+    submissions = _add_method_models(archive, two_split_contexts)
+    other = add_model(archive, two_split_contexts, make_model(two_split_contexts, "n"))
+    edited = archive.set_method_training_data(
+        DATASET, "m", training_splits=(OTHER_SPLIT,), early_stopping_splits=(),
+        other_training_datasets=("LVD-1689M", "iRAP-BH"), actor="Bo")
+    assert sorted(s.id for s in edited) == sorted(s.id for s in submissions)
+    for submission in edited:
+        assert (submission.training_splits, submission.other_training_datasets) == (
+            (OTHER_SPLIT,), ("LVD-1689M", "iRAP-BH"))
+        path = archive.get_predictions_path(submission.id)
+        assert ie.read_predictions(path).header.model == submission.model_info
+        assert submission.file_sha256 == archive_module.compute_file_sha256(path)
+    assert {s.file_sha256 for s in edited}.isdisjoint({s.file_sha256 for s in submissions})
+    assert archive.get_submission(other.id) == other
+    assert not list(archive.data_dir.glob("submissions.training_data.*"))
+    actions = [a for a in archive.list_actions() if a.action == "edit_training_data"]
+    assert sorted(a.model_id for a in actions) == sorted({s.model.id for s in submissions})
+    assert actions[0].details == {
+        "old_training_splits": [], "old_early_stopping_splits": [],
+        "old_other_training_datasets": None, "training_splits": [OTHER_SPLIT],
+        "early_stopping_splits": [], "other_training_datasets": ["LVD-1689M", "iRAP-BH"]}
+
+
+def test_an_invalid_training_data_edit_changes_nothing(archive, two_split_contexts):
+    submissions = _add_method_models(archive, two_split_contexts)
+    edit = dict(training_splits=(), early_stopping_splits=(), other_training_datasets=None)
+    with pytest.raises(ValueError, match="unchanged"):
+        archive.set_method_training_data(DATASET, "m", **edit, actor="Bo")
+    with pytest.raises(ie.PredictionFormatError, match="predicted dataset"):
+        archive.set_method_training_data(DATASET, "m", **{**edit, "other_training_datasets":
+                                                          (DATASET,)}, actor="Bo")
+    with pytest.raises(LookupError):
+        archive.set_method_training_data(DATASET, "x", **edit, actor="Bo")
+    assert sorted(archive.list_submissions(), key=lambda s: s.id) == submissions
+
+
+def test_the_files_are_restored_if_a_training_data_edit_fails(archive, two_split_contexts,
+                                                              monkeypatch):
+    submissions = _add_method_models(archive, two_split_contexts)
+    hashes = [archive_module.compute_file_sha256(archive.get_predictions_path(s.id))
+              for s in submissions]
+
+    def fail(connection, dataset, method_name):
+        raise ValueError("The check fails.")
+
+    monkeypatch.setattr(archive_module, "_check_method_invariant", fail)
+    with pytest.raises(ValueError, match="check fails"):
+        archive.set_method_training_data(DATASET, "m", training_splits=None,
+                                         early_stopping_splits=(),
+                                         other_training_datasets=(), actor="Bo")
+    assert [archive_module.compute_file_sha256(archive.get_predictions_path(s.id))
+            for s in submissions] == hashes
+    assert sorted(archive.list_submissions(), key=lambda s: s.id) == submissions
 
 
 def test_unknown_split_names_are_refused(archive, dataset_contexts):
@@ -276,6 +349,9 @@ def test_files_of_a_model_must_agree(archive, two_split_contexts):
     trained = with_split(make_model(two_split_contexts, training_splits=(SPLIT,)), OTHER_SPLIT)
     with pytest.raises(ValueError, match="would differ in training splits"):
         plan(archive, two_split_contexts, trained)
+    pretrained = with_model(model, other_training_datasets=("ImageNet-1k",))
+    with pytest.raises(ValueError, match="would differ in other training datasets"):
+        plan(archive, two_split_contexts, pretrained)
 
     # Replacing the only file may change them.
     second = add_model(archive, two_split_contexts, make_model(two_split_contexts, is_hard=True))
@@ -544,9 +620,18 @@ END;
 """
 
 
+def _remove_other_training_datasets(connection):
+    """Remove the column of the other training datasets, which version 6 added
+    (`archive._add_other_training_datasets`), so that the submissions table is that of
+    version 5."""
+    connection.execute("ALTER TABLE submissions DROP COLUMN other_training_datasets")
+
+
 def _remove_in_split_offsets(connection):
-    """Remove the column of the in-split offsets, which version 4 added
-    (`archive._add_in_split_offsets`), so that the submissions table is that of version 3."""
+    """Remove the columns of the in-split offsets, which version 4 added
+    (`archive._add_in_split_offsets`), and of the other training datasets, so that the
+    submissions table is that of version 3."""
+    _remove_other_training_datasets(connection)
     connection.execute("ALTER TABLE submissions DROP COLUMN in_split_offsets")
 
 
@@ -601,6 +686,21 @@ def test_in_split_offsets_are_read_from_the_files_in_an_archive_of_version_3(arc
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
+def test_other_training_datasets_are_read_from_the_files_in_an_archive_of_version_5(
+        archive, dataset_contexts):
+    submissions = [add_model(archive, dataset_contexts, with_model(
+        make_model(dataset_contexts, name), other_training_datasets=datasets))
+        for name, datasets in (("m", None), ("n", ()), ("o", ("iRAP-BH",)))]
+    with connect(archive.database_path) as connection:
+        _remove_other_training_datasets(connection)
+        connection.execute("PRAGMA user_version = 5")
+    ModelArchive(archive.data_dir)
+    assert sorted(archive.list_submissions(), key=lambda s: s.id) == submissions
+    assert [s.other_training_datasets for s in submissions] == [None, (), ("iRAP-BH",)]
+    with connect(archive.database_path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
 def test_a_migration_from_version_3_needs_the_files(archive, dataset_contexts):
     submission = add_model(archive, dataset_contexts, make_model(dataset_contexts, "m"))
     archive.get_predictions_path(submission.id).unlink()
@@ -630,6 +730,7 @@ def _make_archive_of_version_4(archive, dataset_contexts):
                                (archive_module.compute_file_sha256(path), submission.id))
         connection.execute("UPDATE models SET dataset = 'vietnam'")
         connection.execute("UPDATE methods SET dataset = 'vietnam'")
+        _remove_other_training_datasets(connection)
         connection.execute("PRAGMA user_version = 4")
     return submissions
 
@@ -661,7 +762,7 @@ def test_datasets_are_renamed_in_an_archive_of_version_4(archive, dataset_contex
     for submission, (_, old_hash) in zip(renamed, old_file_states, strict=True):
         backup_path = backup_dir / str(submission.id) / "predictions.parquet"
         assert archive_module.compute_file_sha256(backup_path) == old_hash
-    assert not list(archive.data_dir.rglob("*.renaming"))
+    assert not list(archive.data_dir.rglob("*.replacing"))
     with connect(archive.database_path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
@@ -677,7 +778,7 @@ def test_a_file_of_another_dataset_stops_the_renaming(archive, dataset_contexts)
         ModelArchive(archive.data_dir)
     assert _read_file_states(archive, submissions) == old_file_states
     assert not list(archive.data_dir.glob("submissions.v4.*.backup"))
-    assert not list(archive.data_dir.rglob("*.renaming"))
+    assert not list(archive.data_dir.rglob("*.replacing"))
     with connect(archive.database_path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
 

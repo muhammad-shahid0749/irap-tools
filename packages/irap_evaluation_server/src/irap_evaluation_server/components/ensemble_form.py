@@ -71,6 +71,11 @@ def _describe_plan(plan: EnsemblePlan, model: ie.ModelInfo) -> str:
                  f" of the members.")
     if model.early_stopping_splits:
         text += f" Its early stopping splits are {format_splits(model.early_stopping_splits)}."
+    if model.other_training_datasets is None:
+        text += " Its other training datasets are unknown, since a member's are."
+    elif model.other_training_datasets:
+        text += (f" It is also trained on {format_splits(model.other_training_datasets)}, the"
+                 f" union of the other training datasets of the members.")
     return text
 
 

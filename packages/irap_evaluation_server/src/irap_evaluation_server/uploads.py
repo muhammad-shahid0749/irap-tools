@@ -65,12 +65,33 @@ def _override_seed(model: ie.ModelInfo, seed: int | None) -> ie.ModelInfo:
     return model if seed is None else dc.replace(model, seed=seed)
 
 
+def _find_method_model(archive: ModelArchive, header: ie.PredictionHeader) -> ie.ModelInfo | None:
+    """Return the model of a stored file of the method of `header`, or None if it has none."""
+    return next((s.model_info for s in archive.list_method_submissions(
+        header.dataset, header.model.method_name)), None)
+
+
+def _get_adopted_training_data(model: ie.ModelInfo, method_model: ie.ModelInfo | None
+                               ) -> dict[str, tuple[str, ...]]:
+    """Return the method's training data (`irap_evaluation.TRAINING_DATA_FIELDS`) that the model
+    leaves unknown, e.g. data edited on the Method page that the files of new seeds do not state.
+
+    Args:
+        method_model: The model of a stored file of the method (`_find_method_model`), or None.
+    """
+    if method_model is None:
+        return {}
+    return {field: value for field in ie.TRAINING_DATA_FIELDS
+            if getattr(model, field) is None
+            and (value := getattr(method_model, field)) is not None}
+
+
 def _replace_model(predictions: ie.Predictions, model: ie.ModelInfo) -> ie.Predictions:
     return dc.replace(predictions, header=dc.replace(predictions.header, model=model))
 
 
 def _get_rewritten_path(uploaded_path: Path) -> Path:
-    """Return where `_prepare_file` writes an uploaded file with a replaced seed."""
+    """Return where `_prepare_file` writes an uploaded file with a replaced model."""
     return uploaded_path.with_name(f"{uploaded_path.name}.rewritten")
 
 
@@ -80,6 +101,7 @@ def _prepare_file(
     uploaded_path: Path,
     *,
     seed: int | None,
+    method_model: ie.ModelInfo | None,
     details: T.Mapping[str, T.Any],
     missing_segment_policy: ie.MissingSegmentPolicy,
 ) -> NewSubmission:
@@ -87,34 +109,46 @@ def _prepare_file(
     its new submission. The dataset must be configured, and `DatasetContext.check_new_predictions`
     must accept the contents.
 
-    If the seed is replaced, the file is rewritten to `_get_rewritten_path(uploaded_path)`, and
-    the new submission is of that file.
+    If the seed is replaced, or the file leaves training data unknown that the stored files of
+    the method state (`_get_adopted_training_data`), the file is rewritten to
+    `_get_rewritten_path(uploaded_path)`, and the new submission is of that file. The adopted
+    training data is in its notes.
 
     Args:
+        method_model: See `_get_adopted_training_data`.
         details: The details of the upload in the action log, without the notes and seeds.
 
     Raises:
-        irap_evaluation.PredictionFormatError: See `DatasetContext.check_new_predictions`.
+        irap_evaluation.PredictionFormatError: See `DatasetContext.check_new_predictions`, or if
+            the adopted training data does not fit the file's, e.g. an adopted training split
+            is an early stopping split of the file.
         ValueError: For a dataset that is not configured, and see
             `DatasetContext.check_new_predictions`.
     """
     header = uploaded.header
-    model = _override_seed(header.model, seed)
     if header.dataset not in dataset_contexts:
         raise ValueError(f"The predictions are of the dataset {header.dataset!r}, which is not"
                          f" configured. The configured datasets: {', '.join(dataset_contexts)}.")
     notes = dataset_contexts[header.dataset].check_new_predictions(uploaded,
                                                                    missing_segment_policy)
-    if model.seed == header.model.seed:
+    adopted = _get_adopted_training_data(header.model, method_model)
+    model = dc.replace(_override_seed(header.model, seed), **adopted)
+    # `ModelInfo` equality compares the seed and the training data.
+    if model == header.model:
         return NewSubmission.from_predictions(uploaded, uploaded_path, details=details,
                                               notes=notes)
     # After the checks, since it validates the predictions again.
     predictions = _replace_model(uploaded, model)
     path = _get_rewritten_path(uploaded_path)
     ie.write_predictions(path, predictions)
-    details = {**details, "original_seed": header.model.seed,
-               "uploaded_file_sha256": compute_file_sha256(uploaded_path)}
-    return NewSubmission.from_predictions(predictions, path, details=details, notes=notes)
+    details = {**details, "uploaded_file_sha256": compute_file_sha256(uploaded_path)}
+    if model.seed != header.model.seed:
+        details["original_seed"] = header.model.seed
+    adoption_notes = [f"The file's {ie.get_model_field_name(field)} are unknown, so they are the"
+                      f" method's: {', '.join(value) or 'none'}."
+                      for field, value in adopted.items()]
+    return NewSubmission.from_predictions(predictions, path, details=details,
+                                          notes=[*notes, *adoption_notes])
 
 
 def _is_macos_metadata(info: zipfile.ZipInfo) -> bool:
@@ -216,6 +250,7 @@ def _prepare_archive(archive: ModelArchive, dataset_contexts: T.Mapping[str, Dat
                 split_to_member_name[split] = member.filename
                 new = _prepare_file(
                     dataset_contexts, uploaded, path, seed=seed,
+                    method_model=_find_method_model(archive, uploaded.header),
                     details={"file_name": file_name, "archive_member": member.filename},
                     missing_segment_policy=missing_segment_policy)
                 if prepared:
@@ -267,7 +302,7 @@ class PlannedUpload:
     Attributes:
         uploaded_path: The uploaded file or archive, which `discard` keeps.
         temporary_paths: The files that are extracted from an archive or rewritten with another
-            seed, and that are not yet stored.
+            seed or the method's training data, and that are not yet stored.
     """
 
     update: ModelUpdate
@@ -307,6 +342,10 @@ def plan_upload(
     and of distinct splits, and all members but directories and macOS metadata must be .parquet
     files.
 
+    A file that leaves its training splits or other training datasets unknown gets those of the
+    stored files of its method, if they state them, e.g. after they were edited on the Method
+    page. It is then rewritten, and its notes say so.
+
     Args:
         uploaded_path: At `archive.make_upload_path`. It is kept, also if the upload is refused.
         file_name: The name of the file on the uploader's computer, for the action log, which
@@ -338,8 +377,10 @@ def plan_upload(
                                                new_paths=temporary_paths)
         else:
             temporary_paths.append(_get_rewritten_path(uploaded_path))
+            uploaded = ie.read_predictions(uploaded_path)
             new_submissions = [_prepare_file(
-                dataset_contexts, ie.read_predictions(uploaded_path), uploaded_path, seed=seed,
+                dataset_contexts, uploaded, uploaded_path, seed=seed,
+                method_model=_find_method_model(archive, uploaded.header),
                 details={"file_name": file_name}, missing_segment_policy=missing_segment_policy)]
         update = archive.plan_model_update(new_submissions, action="upload",
                                            description=description,

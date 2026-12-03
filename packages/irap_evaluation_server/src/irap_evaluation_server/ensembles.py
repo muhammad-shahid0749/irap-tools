@@ -42,10 +42,9 @@ class EnsemblePlan:
     split_to_missing: T.Mapping[str, tuple[str, ...]]
 
     def make_model_info(self) -> ie.ModelInfo:
-        """Make the model of the ensemble, with the default method name and its training and
-        early stopping splits (`irap_evaluation.make_composite_model_info`). The files of a
-        member have the same training and early stopping splits, so those of any split are
-        used."""
+        """Make the model of the ensemble, with the default method name and its training data
+        (`irap_evaluation.make_composite_model_info`). The files of a member have the same
+        training data, so those of any split are used."""
         submissions = next(iter(self.split_to_submissions.values()))
         return ie.make_composite_model_info(s.model_info for s in submissions)
 

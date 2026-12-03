@@ -71,13 +71,16 @@ def _make_summary_cells_html(summary: ModelSummary, has_description_column: bool
 def _make_method_row_html(group: MethodGroup, num_columns: int) -> str:
     """Make the row of a method above its models: its shown name as a link to the Method page,
     its method name if it differs, both cut off at the end of the row if long, the method name
-    first, and its training and early stopping splits."""
+    first, its training and early stopping splits, and its other training datasets if they are
+    not none."""
     info = group.model_info
     splits = ""
     if info is not None:
         splits = f"trained on {format_splits(info.training_splits)}"
         if info.early_stopping_splits:
             splits += f", early stopping on {format_splits(info.early_stopping_splits)}"
+        if info.other_training_datasets != ():
+            splits += f", other datasets {format_splits(info.other_training_datasets)}"
         splits = f' <span class="muted">· {html.escape(splits)}</span>'
     method_name = ("" if group.shown_method_name == group.method_name else
                    f' <span class="muted truncated-first">'

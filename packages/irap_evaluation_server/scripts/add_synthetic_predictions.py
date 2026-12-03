@@ -109,7 +109,8 @@ def make_synthetic_predictions(method: SyntheticMethod, dataset: str, metadata: 
     header = ie.PredictionHeader(
         dataset=dataset, split=split, context_offsets=CONTEXT_OFFSETS,
         model=ie.ModelInfo(method.name, training_splits=("train",), early_stopping_splits=(),
-                           seed=model_seed, method_display_name=method.display_name,
+                           seed=model_seed, other_training_datasets=(),
+                           method_display_name=method.display_name,
                            details={"synthetic": True}))
     codes = vocabulary.attribute_to_irap_codes
     logits = {attr: compute_synthetic_logits(method, label_matrix[:, i], log_priors[attr],

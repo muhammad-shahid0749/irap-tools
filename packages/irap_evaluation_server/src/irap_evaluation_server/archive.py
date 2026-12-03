@@ -16,15 +16,20 @@ A method on a dataset can have a display name, which the pages show instead of t
 An update sets it, given with the update or from the files that have one
 (`irap_evaluation.ModelInfo.method_display_name`), and it can be edited.
 
+The training data of a method (`irap_evaluation.methods.TRAINING_DATA_FIELDS`), which all files of
+its models share, can be edited too (`ModelArchive.set_method_training_data`). The headers of the
+files are rewritten, so that the files stay the source of the training data, also in downloads.
+
 The data directory holds:
 
 - `archive.sqlite3`: the index of the models and submissions, the method display names, and the
   action log,
 - `submissions/<id>/predictions.parquet`: the stored files, which are not modified until they are
-  deleted, except by a migration (`_rename_datasets`),
+  deleted, except by `_replace_stored_files`: in a migration (`_rename_datasets`), or an edit of
+  the training data,
 - `uploads/`: files that are not stored yet: uploaded files and .zip archives, the files
-  extracted from archives or rewritten with another seed, ensembles, and the .zip archives of
-  downloads while they are sent.
+  extracted from archives or rewritten with another seed or the method's training data,
+  ensembles, and the .zip archives of downloads while they are sent.
 """
 
 import dataclasses as dc
@@ -61,13 +66,14 @@ _logger = logging.getLogger(__name__)
 AddingActionKind = T.Literal["upload", "ensemble"]
 ADDING_ACTION_KINDS: tuple[str, ...] = T.get_args(AddingActionKind)
 ActionKind = AddingActionKind | T.Literal[
-    "delete", "delete_model", "edit_description", "edit_method_display_name"]
+    "delete", "delete_model", "edit_description", "edit_method_display_name",
+    "edit_training_data"]
 
 DATABASE_FILE_NAME = "archive.sqlite3"
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
 #: migrated (`_MIGRATIONS`). Version 1 is the schema of commit c084f1a (2026-10-12), the first in
 #: production. Version 5 has the same tables as version 4, with the datasets renamed.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def _drop_score_cache(connection: sqlite3.Connection) -> None:
@@ -131,29 +137,50 @@ def _add_in_split_offsets(connection: sqlite3.Connection) -> None:
 DATASET_RENAMES: T.Mapping[str, str] = {"vietnam": "iRAP-Vietnam-2026-10-09", "bh": "iRAP-BH"}
 
 
-def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
-    """Migrate version 4 to 5: rename the datasets of `DATASET_RENAMES` in the models, the
-    method display names and the headers of the stored files.
+@dc.dataclass(frozen=True)
+class _StoredFileReplacement:
+    """Stored files replaced by `_replace_stored_files`, whose originals are in `backup_dir`.
 
-    Each file of a renamed model is copied with the new dataset
-    (`irap_evaluation.copy_predictions_with_dataset`), and its hash is updated. The original files
-    are moved to `submissions.v4.<UTC time>.backup/<submission id>/` in the data directory, with
-    `renamed_datasets.json`, which lists the old and new hashes. The action log is kept as it is.
+    Attributes:
+        undo: Puts the original files back, e.g. if the transaction does not commit.
+    """
 
-    Returns:
-        A function that puts the original files back, for a migration that does not commit.
+    undo: T.Callable[[], None]
+    backup_dir: Path
+
+    def remove_backup(self) -> None:
+        """Remove the original files after the transaction has committed, if they need not be
+        kept. A failure is logged, since the replacement is done."""
+        try:
+            shutil.rmtree(self.backup_dir)
+        except OSError as e:
+            _logger.warning("Could not remove the replaced files in %s: %s", self.backup_dir, e)
+
+
+def _replace_stored_files(
+        connection: sqlite3.Connection,
+        submission_to_entry: T.Mapping[int, T.Mapping[str, T.Any]],
+        copy_file: T.Callable[[Path, Path, T.Mapping[str, T.Any]], None], *, backup_prefix: str,
+        manifest_name: str) -> _StoredFileReplacement:
+    """Replace the stored files of submissions by changed copies and update their hashes, in a
+    write transaction of `connection`, e.g. in a migration that changes the file headers.
+
+    The original files are moved to `<backup_prefix>.<UTC time>.backup/<submission id>/` in the
+    data directory, with the manifest `manifest_name`, which lists the entries of
+    `submission_to_entry` with the submission ids and the old and new hashes.
+
+    Args:
+        submission_to_entry: Submission id -> what its change is, for `copy_file` and the
+            manifest. Without submissions nothing is done.
+        copy_file: Writes the changed copy of the file of a submission: `copy_file(path,
+            copy_path, entry)`, e.g. with `irap_evaluation.copy_predictions_with_header`.
 
     Raises:
         OSError: If a file cannot be read or moved.
-        irap_evaluation.PredictionFormatError: If a file is invalid or its header has another
-            dataset than its model.
+        Exception: What `copy_file` raises. The files are then put back.
     """
     data_dir = get_database_path(connection).parent
-    placeholders = ", ".join("?" * len(DATASET_RENAMES))
-    rows = connection.execute(
-        f"SELECT s.id, m.dataset FROM submissions s JOIN models m ON m.id = s.model_id"
-        f" WHERE m.dataset IN ({placeholders}) ORDER BY s.id", list(DATASET_RENAMES)).fetchall()
-    backup_dir = data_dir / f"submissions.v4.{get_utc_now():%Y-%m-%dT%H%M%SZ}.backup"
+    backup_dir = data_dir / f"{backup_prefix}.{get_utc_now():%Y-%m-%dT%H%M%SZ}.backup"
     copies: list[Path] = []
     moved: list[tuple[Path, Path]] = []  # (stored path, backup path)
     is_backup_dir_created = False
@@ -168,31 +195,25 @@ def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
 
     try:
         manifest = []
-        for submission_id, dataset in rows:
+        for submission_id, entry in submission_to_entry.items():
             path = _get_predictions_path(data_dir, submission_id)
-            copy_path = path.with_name(path.name + ".renaming")
-            copy_path.unlink(missing_ok=True)  # Left by an interrupted migration.
+            copy_path = path.with_name(path.name + ".replacing")
+            copy_path.unlink(missing_ok=True)  # Left by an interrupted replacement.
             copies.append(copy_path)
-            ie.copy_predictions_with_dataset(path, copy_path, DATASET_RENAMES[dataset],
-                                             expected_dataset=dataset)
+            copy_file(path, copy_path, entry)
             file_sha256 = compute_file_sha256(copy_path)
-            manifest.append({"submission_id": submission_id, "old_dataset": dataset,
-                             "new_dataset": DATASET_RENAMES[dataset],
-                             "old_file_sha256": compute_file_sha256(path),
-                             "new_file_sha256": file_sha256})
+            (old_file_sha256,) = connection.execute(
+                "SELECT file_sha256 FROM submissions WHERE id = ?", (submission_id,)).fetchone()
+            manifest.append({"submission_id": submission_id, **entry,
+                             "old_file_sha256": old_file_sha256, "new_file_sha256": file_sha256})
             connection.execute("UPDATE submissions SET file_sha256 = ? WHERE id = ?",
                                (file_sha256, submission_id))
-        for old_name, new_name in DATASET_RENAMES.items():
-            connection.execute("UPDATE models SET dataset = ? WHERE dataset = ?",
-                               (new_name, old_name))
-            connection.execute("UPDATE methods SET dataset = ? WHERE dataset = ?",
-                               (new_name, old_name))
-        if rows:
+        if submission_to_entry:
             backup_dir.mkdir()
             is_backup_dir_created = True
-            (backup_dir / "renamed_datasets.json").write_text(json.dumps(manifest, indent=2),
-                                                              encoding="utf-8")
-        for (submission_id, _), copy_path in zip(rows, copies, strict=True):
+            (backup_dir / manifest_name).write_text(json.dumps(manifest, indent=2),
+                                                    encoding="utf-8")
+        for submission_id, copy_path in zip(submission_to_entry, copies, strict=True):
             path = _get_predictions_path(data_dir, submission_id)
             backup_path = backup_dir / str(submission_id) / path.name
             backup_path.parent.mkdir()
@@ -202,15 +223,83 @@ def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
     except BaseException:
         undo()
         raise
-    if rows:
+    return _StoredFileReplacement(undo, backup_dir)
+
+
+def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
+    """Migrate version 4 to 5: rename the datasets of `DATASET_RENAMES` in the models, the
+    method display names and the headers of the stored files.
+
+    Each file of a renamed model is copied with the new dataset
+    (`irap_evaluation.copy_predictions_with_dataset`) by `_replace_stored_files`, which moves the
+    original files to `submissions.v4.<UTC time>.backup/` with `renamed_datasets.json`. The action
+    log is kept as it is.
+
+    Returns:
+        A function that puts the original files back, for a migration that does not commit.
+
+    Raises:
+        OSError: If a file cannot be read or moved.
+        irap_evaluation.PredictionFormatError: If a file is invalid or its header has another
+            dataset than its model.
+    """
+    placeholders = ", ".join("?" * len(DATASET_RENAMES))
+    submission_to_entry = {
+        submission_id: {"old_dataset": dataset, "new_dataset": DATASET_RENAMES[dataset]}
+        for submission_id, dataset in connection.execute(
+            f"SELECT s.id, m.dataset FROM submissions s JOIN models m ON m.id = s.model_id"
+            f" WHERE m.dataset IN ({placeholders}) ORDER BY s.id", list(DATASET_RENAMES))}
+    # Before the files are replaced, so that only the commit can fail after it.
+    for old_name, new_name in DATASET_RENAMES.items():
+        connection.execute("UPDATE models SET dataset = ? WHERE dataset = ?",
+                           (new_name, old_name))
+        connection.execute("UPDATE methods SET dataset = ? WHERE dataset = ?",
+                           (new_name, old_name))
+
+    def copy_file(path: Path, copy_path: Path, entry: T.Mapping[str, T.Any]) -> None:
+        ie.copy_predictions_with_dataset(path, copy_path, entry["new_dataset"],
+                                         expected_dataset=entry["old_dataset"])
+
+    replacement = _replace_stored_files(
+        connection, submission_to_entry, copy_file, backup_prefix="submissions.v4",
+        manifest_name="renamed_datasets.json")
+    if submission_to_entry:
         _logger.warning("Renamed the datasets of %d stored files. The original files are in %s.",
-                        len(rows), backup_dir)
-    return undo
+                        len(submission_to_entry), replacement.backup_dir)
+    return replacement.undo
+
+
+def _copy_with_model_fields(path: Path, copy_path: Path,
+                            model_fields: T.Mapping[str, T.Any]) -> None:
+    """Copy a prediction file with fields of the JSON object of its model replaced, e.g. the
+    training data (`_replace_stored_files`)."""
+    ie.copy_predictions_with_header(
+        path, copy_path, lambda header: {**header, "model": {**header["model"], **model_fields}})
+
+
+def _add_other_training_datasets(connection: sqlite3.Connection) -> None:
+    """Migrate version 5 to 6: add the other training datasets of the submissions
+    (`irap_evaluation.ModelInfo.other_training_datasets`), read from the headers of their files,
+    NULL if unknown. A file stored by a server of version 5 can have them, since its
+    irap_evaluation ignored unknown header fields.
+
+    Raises:
+        OSError: If a file cannot be read, e.g. since it is missing.
+        irap_evaluation.PredictionFormatError: If the header of a file is invalid.
+    """
+    data_dir = get_database_path(connection).parent
+    connection.execute("ALTER TABLE submissions ADD COLUMN other_training_datasets TEXT")
+    for (submission_id,) in connection.execute("SELECT id FROM submissions").fetchall():
+        header = ie.read_prediction_header(_get_predictions_path(data_dir, submission_id))
+        connection.execute("UPDATE submissions SET other_training_datasets = ? WHERE id = ?",
+                           (_to_optional_json(header.model.other_training_datasets),
+                            submission_id))
 
 
 #: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
 _MIGRATIONS: dict[int, Migration] = {1: _drop_score_cache, 2: _replace_intersect_segments,
-                                     3: _add_in_split_offsets, 4: _rename_datasets}
+                                     3: _add_in_split_offsets, 4: _rename_datasets,
+                                     5: _add_other_training_datasets}
 
 #: SQLite stores integers as signed 64-bit values.
 _SQLITE_INTEGER_RANGE = range(-2**63, 2**63)
@@ -254,7 +343,10 @@ CREATE TABLE submissions (
     submitter TEXT NOT NULL,
     uploaded_at TEXT NOT NULL,
     -- Last and with a default, as the migration from version 3 adds it (`_add_in_split_offsets`).
-    in_split_offsets TEXT NOT NULL DEFAULT '[]'
+    in_split_offsets TEXT NOT NULL DEFAULT '[]',
+    -- NULL if unknown. Last, as the migration from version 5 adds it
+    -- (`_add_other_training_datasets`).
+    other_training_datasets TEXT
 );
 CREATE UNIQUE INDEX submission_split ON submissions (model_id, split);
 -- Without foreign keys, since the actions outlive deleted models and submissions.
@@ -327,7 +419,8 @@ class Submission:
 
     Attributes:
         context_offsets, in_split_offsets: See `irap_evaluation.PredictionHeader`.
-        training_splits, early_stopping_splits: See `irap_evaluation.ModelInfo`.
+        training_splits, early_stopping_splits, other_training_datasets: See
+            `irap_evaluation.ModelInfo`.
         submitter: The account name of the writer who uploaded it.
         uploaded_at: The time of the upload, in UTC.
     """
@@ -341,6 +434,7 @@ class Submission:
     in_split_offsets: tuple[int, ...]
     training_splits: tuple[str, ...] | None
     early_stopping_splits: tuple[str, ...]
+    other_training_datasets: tuple[str, ...] | None
     num_segments: int
     num_attributes: int
     submitter: str
@@ -363,7 +457,8 @@ class Submission:
         """The model of the header of the file, without its details."""
         return ie.ModelInfo(method_name=self.model.method_name,
                             training_splits=self.training_splits,
-                            early_stopping_splits=self.early_stopping_splits, seed=self.model.seed)
+                            early_stopping_splits=self.early_stopping_splits, seed=self.model.seed,
+                            other_training_datasets=self.other_training_datasets)
 
 
 def list_submitters(submissions: T.Iterable[Submission]) -> list[str]:
@@ -472,12 +567,8 @@ class NewSubmission:
         return self.header.in_split_offsets
 
     @property
-    def training_splits(self) -> tuple[str, ...] | None:
-        return self.header.model.training_splits
-
-    @property
-    def early_stopping_splits(self) -> tuple[str, ...]:
-        return self.header.model.early_stopping_splits
+    def model_info(self) -> ie.ModelInfo:
+        return self.header.model
 
 
 #: The fields that the files of a model share: name -> the getter of a `Submission` or a
@@ -486,8 +577,8 @@ MODEL_FILE_FIELDS: T.Mapping[str, T.Callable[[Submission | NewSubmission], T.Any
     "output kind": lambda s: s.output_kind,
     "context offsets": lambda s: s.context_offsets,
     "in-split offsets": lambda s: s.in_split_offsets,
-    "training splits": lambda s: s.training_splits,
-    "early stopping splits": lambda s: s.early_stopping_splits,
+    **{ie.get_model_field_name(f): lambda s, f=f: getattr(s.model_info, f)
+       for f in ie.TRAINING_DATA_FIELDS},
 }
 #: States that the files of a model share the `MODEL_FILE_FIELDS`, for messages.
 MODEL_FILE_FIELDS_RULE = (f"The files of a model must have the same"
@@ -640,6 +731,22 @@ def _to_optional_json(values: T.Sequence | None) -> str | None:
     return None if values is None else json.dumps(list(values))
 
 
+#: The columns of the submissions of `irap_evaluation.TRAINING_DATA_FIELDS`, which are named as the
+#: fields, in the order of `_to_training_data_columns`, for SQL.
+_TRAINING_DATA_COLUMNS = ", ".join(ie.TRAINING_DATA_FIELDS)
+
+
+def _to_training_data_columns(model: ie.ModelInfo) -> tuple[str | None, ...]:
+    """Return the values of the `_TRAINING_DATA_COLUMNS`, in their order."""
+    return tuple(_to_optional_json(getattr(model, f)) for f in ie.TRAINING_DATA_FIELDS)
+
+
+def _get_training_data_json(model: ie.ModelInfo) -> dict[str, list[str] | None]:
+    """Return the `irap_evaluation.TRAINING_DATA_FIELDS` of a model as in its JSON object."""
+    model_json = model.to_json_dict()
+    return {f: model_json[f] for f in ie.TRAINING_DATA_FIELDS}
+
+
 def _from_optional_json(text: str | None) -> tuple | None:
     return None if text is None else tuple(json.loads(text))
 
@@ -661,6 +768,7 @@ def _to_submission(row: sqlite3.Row) -> Submission:
         in_split_offsets=tuple(json.loads(row["in_split_offsets"])),
         training_splits=_from_optional_json(row["training_splits"]),
         early_stopping_splits=tuple(json.loads(row["early_stopping_splits"])),
+        other_training_datasets=_from_optional_json(row["other_training_datasets"]),
         num_segments=row["num_segments"], num_attributes=row["num_attributes"],
         submitter=row["submitter"], uploaded_at=datetime.fromisoformat(row["uploaded_at"]))
 
@@ -1268,14 +1376,13 @@ class ModelArchive:
         header = new.header
         replaced = update.replaced.get(header.split)
         cursor = connection.execute(
-            "INSERT INTO submissions (model_id, split, file_sha256, output_kind, context_offsets,"
-            " in_split_offsets, training_splits, early_stopping_splits, num_segments,"
-            " num_attributes, submitter, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO submissions (model_id, split, file_sha256, output_kind, context_offsets,"
+            f" in_split_offsets, {_TRAINING_DATA_COLUMNS}, num_segments, num_attributes,"
+            f" submitter, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (model.id, header.split, file_sha256, new.output_kind,
              _to_optional_json(header.context_offsets), json.dumps(list(header.in_split_offsets)),
-             _to_optional_json(header.model.training_splits),
-             json.dumps(list(header.model.early_stopping_splits)), new.num_segments,
-             new.num_attributes, actor, get_utc_now().isoformat()))
+             *_to_training_data_columns(header.model), new.num_segments, new.num_attributes,
+             actor, get_utc_now().isoformat()))
         details = {**new.details, "notes": list(new.notes)}
         if replaced is not None:
             details["replaced_submission_id"] = replaced.id
@@ -1417,3 +1524,60 @@ class ModelArchive:
                 raise ValueError("The display name is unchanged.")
             _set_method_display_name(connection, models[0], display_name, actor, {})
             return _get_method_models(connection, dataset, method_name)
+
+    def set_method_training_data(self, dataset: str, method_name: str, *,
+                                 training_splits: T.Sequence[str] | None,
+                                 early_stopping_splits: T.Sequence[str],
+                                 other_training_datasets: T.Sequence[str] | None,
+                                 actor: str) -> list[Submission]:
+        """Change the training data of a method on a dataset (see `irap_evaluation.ModelInfo`)
+        in the headers of all files of its models and in the index, and log it on each model.
+
+        The files are rewritten (`irap_evaluation.copy_predictions_with_header`), which changes
+        their hashes. Their scores stay valid, since the predictions do not change.
+
+        Returns:
+            The submissions of the method, newest first.
+
+        Raises:
+            LookupError: If the method has no models on the dataset.
+            ValueError: If `actor` is empty, or the training data is unchanged.
+            irap_evaluation.PredictionFormatError: If the training data is invalid, e.g. has a
+                split both as a training and an early stopping split, or the other training
+                datasets contain `dataset`. The split names are not checked against the dataset's
+                (see `irap_evaluation.check_split_names`).
+        """
+        actor = _check_actor(actor)
+        replacement = None
+        try:
+            with begin_write(self.database_path) as connection:
+                models = _get_method_models(connection, dataset, method_name)
+                submissions = _list_method_submissions(connection, dataset, method_name)
+                old_info = submissions[0].model_info
+                # Validates and sorts the training data.
+                new_info = dc.replace(old_info, training_splits=training_splits,
+                                      early_stopping_splits=early_stopping_splits,
+                                      other_training_datasets=other_training_datasets)
+                ie.PredictionHeader(dataset, submissions[0].split, new_info)
+                # Only the training data differs.
+                if new_info == old_info:
+                    raise ValueError("The training data is unchanged.")
+                old_data, new_data = map(_get_training_data_json, (old_info, new_info))
+                replacement = _replace_stored_files(
+                    connection, {s.id: new_data for s in submissions}, _copy_with_model_fields,
+                    backup_prefix="submissions.training_data", manifest_name="training_data.json")
+                set_columns = ", ".join(f"{f} = ?" for f in ie.TRAINING_DATA_FIELDS)
+                connection.executemany(
+                    f"UPDATE submissions SET {set_columns} WHERE id = ?",
+                    [(*_to_training_data_columns(new_info), s.id) for s in submissions])
+                _check_method_invariant(connection, dataset, method_name)
+                for model in models:
+                    _log_action(connection, actor, "edit_training_data", model, None,
+                                {**{f"old_{k}": v for k, v in old_data.items()}, **new_data})
+                new_submissions = _list_method_submissions(connection, dataset, method_name)
+        except BaseException:
+            if replacement is not None:
+                replacement.undo()
+            raise
+        replacement.remove_backup()
+        return new_submissions

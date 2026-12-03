@@ -185,7 +185,8 @@ def _make_code_probe_predictions(
     rng = np.random.default_rng(0)
     header = ie.PredictionHeader(
         dataset=evaluation_set.dataset, split=evaluation_set.split,
-        model=ie.ModelInfo("probe", training_splits=(), early_stopping_splits=(), seed=0),
+        model=ie.ModelInfo("probe", training_splits=(), early_stopping_splits=(), seed=0,
+                           other_training_datasets=()),
         context_offsets=evaluation_set.context_offsets,
         in_split_offsets=evaluation_set.in_split_offsets)
     attribute_to_irap_codes = evaluation_set.vocabulary.attribute_to_irap_codes

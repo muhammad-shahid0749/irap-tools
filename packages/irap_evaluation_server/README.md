@@ -69,6 +69,8 @@ Keep the data directory and its backups private.
 
 Each database has a schema version. At start, the server migrates a database of an older version after copying it to a backup next to it, e.g. `archive.v1.2026-10-12T150000Z.backup.sqlite3`. It refuses a database of a newer version, or one whose tables differ from those of its version. A score cache of another version is created again, and all prediction files are scored again. This takes a few minutes, during which the Scores page lists the files that are being scored.
 
+The migration to archive version 6 reads the other training datasets (`irap_evaluation.ModelInfo.other_training_datasets`) from the stored files, which are unknown in files of irap_evaluation 0.6.0 or older. They can be set on the Method page (see [Training data](#training-data)).
+
 ## Accounts
 
 Users register and sign in with the links in the top bar. Each account has one permission:
@@ -233,6 +235,12 @@ A model has a Markdown description, e.g. of how it was trained. The tables show 
 
 A method on a dataset can have a display name, which the pages show instead of the method name, and which the Method filter of the Scores page and the Model filter of the Models page match. Uploads set it, and the Method page edits it. The action log records the edit on the method's first model. Files, URLs, download names and the action log keep the method name.
 
+### Training data
+
+The training data of a method is the training splits, the early stopping splits and the other training datasets of its files (`irap_evaluation.ModelInfo`), which all files of its models share. Writers edit it on the Method page, e.g. to state the pretraining datasets of a method whose files leave them unknown. The edit rewrites the headers of all files of the method, so that downloads carry it, and changes their SHA-256. The scores are kept, since the predictions do not change. The action log records the old and new training data on each model. An ensemble of the method's models keeps its own training data, which can be edited on its Method page.
+
+An uploaded file that leaves its training splits or other training datasets unknown gets the method's, if its stored files state them, so that new seeds of an edited method are accepted. The file is then rewritten, and its notes in the action log say so.
+
 ### Uploads
 
 A file is refused if:
@@ -242,8 +250,8 @@ A file is refused if:
 - it has no seed, neither in its header nor in the Seed field,
 - its dataset is not configured, or its splits, attributes or iRAP codes are not those of the dataset,
 - it has no context offsets and lacks segments of both the reference set and the full set,
-- its output kind, context offsets, in-split offsets, or training or early stopping splits differ from those of the model's other files,
-- the method's models would not have distinct seeds or would differ in training or early stopping splits (`irap_evaluation.check_method_models`), since a method is one training recipe and its models are averaged.
+- its output kind, context offsets, in-split offsets, or training data differ from those of the model's other files (after the method's training data is adopted, see [Training data](#training-data)),
+- the method's models would not have distinct seeds or would differ in training data (`irap_evaluation.check_method_models`), since a method is one training recipe and its models are averaged.
 
 Files of unlabeled splits are stored but not scored.
 
@@ -257,7 +265,7 @@ The fields of the upload form:
 
 A file of a split that the model already has replaces its file, which is deleted permanently with its scores. Before anything is stored, the user confirms the deletion of replaced files and the replacement of the description or the method display name. If the model changes in the meantime, e.g. by another user, the upload is refused and can be retried.
 
-A `.zip` archive uploads the files of one model on several splits at once. Every member must be a `.parquet` prediction file (others are refused, not skipped) of a distinct split. All members must have the same model, output kind, context offsets, in-split offsets, and training and early stopping splits (`archive.MODEL_FILE_FIELDS`), but their header `details` may differ. Either all files are stored, each as its own submission, or none. An archive that replaces all files of a model may change these fields.
+A `.zip` archive uploads the files of one model on several splits at once. Every member must be a `.parquet` prediction file (others are refused, not skipped) of a distinct split. All members must have the same model, output kind, context offsets, in-split offsets, and training data (`archive.MODEL_FILE_FIELDS`), but their header `details` may differ. Either all files are stored, each as its own submission, or none. An archive that replaces all files of a model may change these fields.
 
 ### Deletion
 
@@ -345,7 +353,7 @@ The "Create an ensemble" form of the Models page creates the weighted mean of th
 
 - The ensemble is a model with the given method name, display name and seed (0 in a new form). A blank method name is made of the sorted method names of the members with their seeds, e.g. `strong-probs_seeds1-3` (`irap_evaluation.make_ensemble_method_name`). A blank display name keeps the method's.
 - It gets a prediction file for each split on which every member has one. These replace all files of an existing model of that name, so that all its files are of the same members.
-- Its training splits are the union of its members', and its early stopping splits are its members' early stopping splits that are not among its training splits (`irap_evaluation.make_composite_model_info`).
+- Its training splits are the union of its members', and its early stopping splits are its members' early stopping splits that are not among its training splits (`irap_evaluation.make_composite_model_info`). Its other training datasets are the union of its members', or unknown if a member's are.
 - Members that predict different segments or attributes are refused by default. The form can instead combine the segments and attributes that every member predicts, or all that any member predicts, where one that a member does not predict counts as invalid (`irap_evaluation.MemberCombination`). Members with different context offsets or in-split offsets predict different segments. With all attributes, an attribute that only one member predicts is that member's prediction.
 - Its files are checked, confirmed and scored like uploads. The action log records the members, weights and combinations of segments and attributes. If a member's file changes before the ensemble is stored, the ensemble is refused and can be created again.
 
