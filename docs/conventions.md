@@ -1,6 +1,6 @@
 # Code conventions
 
-**Date:** 2026-11-29
+**Date:** 2026-12-02
 
 Conventions for keeping the irap-tools codebase consistent, adapted from the conventions of Vidlu (`vidlu/docs/conventions.md`).
 
@@ -159,6 +159,7 @@ Prefer composing callables with `functools.partial` over introducing a separate 
 
 - Use SI internally. When the unit is ambiguous, encode it in the name with a snake_case suffix: `duration_s`, `interval_ms`, `angle_deg`.
 - Convert non-SI inputs to SI at the boundary.
+- For amounts of data, such as file and memory sizes, prefer binary prefixes: KiB, MiB, GiB, TiB (powers of 1024 bytes). Decimal prefixes (kB, MB, GB) are allowed where they fit better, for example for transfer rates or where a tool reports decimal units. Encode the unit in the name: `size_bytes`, `shard_size_gib`.
 - Use `YYYY-MM-DD` for dates in filenames, docstrings, and notes.
 
 ---
