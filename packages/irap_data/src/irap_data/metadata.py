@@ -618,14 +618,20 @@ def index_road_sequences(
     return index
 
 
-def _get_segment_ids_around(
+def get_segment_ids_around(
     road_id_to_segment_id_sequence: T.Mapping[str, T.Sequence[str]],
     sequence_index: T.Mapping[str, tuple[str, int]],
     segment_id: str,
     offsets: T.Iterable[int],
 ) -> tuple[str | None, ...]:
     """Return the IDs of the segments at `offsets` from `segment_id` in its road sequence (see
-    `index_road_sequences`), None at positions outside the sequence."""
+    `index_road_sequences`), None at positions outside the sequence.
+
+    Unlike `compute_segment_context_ids`, this does not check that the segments are available.
+
+    Raises:
+        KeyError: If `segment_id` is in no road sequence.
+    """
     road_id, position = sequence_index[segment_id]
     sequence = road_id_to_segment_id_sequence[road_id]
     return tuple(sequence[i] if 0 <= i < len(sequence) else None
@@ -664,8 +670,8 @@ def compute_segment_context_ids(
 
     def get_available_ids(sid: str, offsets: T.Iterable[int]) -> tuple[str | None, ...]:
         return tuple(i if i is not None and i in available_segment_ids else None
-                     for i in _get_segment_ids_around(road_id_to_segment_id_sequence,
-                                                      sequence_index, sid, offsets))
+                     for i in get_segment_ids_around(road_id_to_segment_id_sequence,
+                                                     sequence_index, sid, offsets))
 
     def get_context_ids(sid: str) -> tuple[str | None, ...] | None:
         if sid not in sequence_index:
@@ -791,6 +797,16 @@ def get_split_group(split: str) -> tuple[str, str]:
     return labeled_split, _UNLABELED_SPLIT_PREFIX + labeled_split
 
 
+def get_split_group_segment_ids(split_to_segment_ids: T.Mapping[str, T.Iterable[str]],
+                                split: str) -> set[str]:
+    """Return the IDs of the segments in the split group of `split` (see `get_split_group`).
+
+    A split of the group that `split_to_segment_ids`, e.g. `IRAPMetadata.splits`, lacks adds none.
+    """
+    return {sid for group_split in get_split_group(split)
+            for sid in split_to_segment_ids.get(group_split, ())}
+
+
 @dc.dataclass(frozen=True)
 class SplitSelection:
     """The segments of a split that a dataset yields, with their labels and context.
@@ -872,11 +888,10 @@ def select_split_segments(
         available_segment_ids=metadata.segment_ids_with_image,
         sequence_index=metadata.sequence_index)
     if context_window.in_split_range:
-        split_group_segment_ids = {sid for group_split in get_split_group(split)
-                                   for sid in metadata.splits.get(group_split, ())}
+        split_group_segment_ids = get_split_group_segment_ids(metadata.splits, split)
         segment_id_to_context_ids = {
             sid: ids for sid, ids in segment_id_to_context_ids.items()
-            if all(i in split_group_segment_ids for i in _get_segment_ids_around(
+            if all(i in split_group_segment_ids for i in get_segment_ids_around(
                 metadata.road_id_to_segment_id_sequence, metadata.sequence_index, sid,
                 context_window.in_split_range))}
     if ncontext_segment_id_subset is not None:

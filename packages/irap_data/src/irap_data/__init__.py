@@ -38,8 +38,10 @@ from .metadata import (
     get_class_counts,
     get_dataset_preset,
     get_default_dataset_dir,
+    get_segment_ids_around,
     get_segment_location,
     get_split_group,
+    get_split_group_segment_ids,
     is_unlabeled_split,
     load_attribute_metadata,
     load_class_vocabulary,
@@ -66,7 +68,8 @@ _TORCH_NAME_TO_MODULE = {
     "JITTER_STRONG": "jitter",
     "make_sequence_color_jitter": "jitter",
     "compute_frame_presence": "missing_frames",
-    "make_missing_frame_like": "missing_frames",
+    "compute_item_presence": "missing_frames",
+    "insert_missing_items": "missing_frames",
 }
 
 # `from irap_data import *` imports the torch names too, and so needs the `torch` extra.

@@ -6,8 +6,8 @@ import pytest
 import torch
 
 from irap_data import ContextWindow, InferenceImageDataset, make_sequence_color_jitter
-from irap_data.missing_frames import (compute_frame_presence, make_missing_frame_like,
-                                      stack_frames)
+from irap_data.missing_frames import (compute_frame_presence, compute_item_presence,
+                                      insert_missing_items, stack_frames)
 from irap_data.tools.viewer.vis_utils import tensor_image_to_uint8_np
 
 
@@ -27,12 +27,36 @@ def test_a_partly_nan_frame_is_neither_present_nor_missing():
     frames[1, 0, 0, 0] = torch.nan
     with pytest.raises(ValueError, match="not only NaN values"):
         compute_frame_presence(frames)
+    with pytest.raises(ValueError, match="present item has NaN values"):
+        stack_frames([frames[0], None, frames[1]])
+
+
+def test_items_of_any_shape_use_the_marker_of_missing_frames():
+    rows = torch.rand(2, 4)
+    items = insert_missing_items(rows, [False, True, True, False])
+    assert items.shape == (4, 4)
+    assert items[[0, 3]].isnan().all() and torch.equal(items[1:3], rows)
+    assert compute_item_presence(items, num_item_dims=1).tolist() == [False, True, True, False]
+    # Without missing items, the present items are returned as they are.
+    assert insert_missing_items(rows, [True, True]) is rows
+    # A batch of sequences of vectors, as a sequential model reads them.
+    assert compute_item_presence(items[None], num_item_dims=1).shape == (1, 4)
+    with pytest.raises(ValueError, match="2 present items for 1 present positions"):
+        insert_missing_items(rows, [True, False])
+    # An all-NaN present item would read back as missing.
+    with pytest.raises(ValueError, match="present item has NaN values"):
+        insert_missing_items(torch.full((1, 4), torch.nan), [True])
+    items[1, 0] = torch.nan
+    with pytest.raises(ValueError, match="not only NaN values"):
+        compute_item_presence(items, num_item_dims=1)
+    with pytest.raises(ValueError, match="not positive"):
+        compute_item_presence(items, num_item_dims=0)
 
 
 def test_jitter_leaves_missing_frames_and_draws_the_same_for_present_frames():
     jitter = make_sequence_color_jitter()
     frames = torch.rand(2, 3, 8, 8)
-    with_missing_frame = torch.cat([frames, make_missing_frame_like(frames[:1])])
+    with_missing_frame = torch.cat([frames, torch.full_like(frames[:1], torch.nan)])
     torch.manual_seed(0)
     jittered = jitter(dict(rgb=with_missing_frame))["rgb"]
     torch.manual_seed(0)
@@ -42,8 +66,8 @@ def test_jitter_leaves_missing_frames_and_draws_the_same_for_present_frames():
 
     batch = torch.stack([with_missing_frame, torch.rand(3, 3, 8, 8)])
     jittered_batch = jitter(dict(rgb=batch))["rgb"]
-    assert compute_frame_presence(jittered_batch).tolist() == [[True, True, False],
-                                                               [True, True, True]]
+    assert compute_frame_presence(jittered_batch).tolist() == [
+        [True, True, False], [True, True, True]]
 
 
 def test_a_missing_frame_is_drawn_as_a_placeholder():

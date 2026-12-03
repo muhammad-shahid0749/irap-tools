@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0 (2026-12-03)
+
+### Breaking changes
+- `make_missing_frame_like` is removed. A missing frame can be made with `torch.full_like(frame, torch.nan)`.
+- `stack_frames` raises a `ValueError` for a present frame with NaN values, as `insert_missing_items` does for any present item.
+
+### Added
+- `insert_missing_items` and `compute_item_presence` apply the marker of missing frames to items of any shape, e.g. the per-segment outputs that a sequential model reads. `stack_frames` and `compute_frame_presence` use them. `compute_item_presence` returns its result on the CPU, after a single transfer from the device.
+- `get_segment_ids_around` (formerly the private `_get_segment_ids_around`) returns the segments at offsets from a segment in its road sequence, without checking that they are available.
+- `get_split_group_segment_ids` returns the segments of the split group of a split.
+
 ## 0.7.0 (2026-12-02)
 
 ### Breaking changes

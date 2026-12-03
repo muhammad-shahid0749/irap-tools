@@ -22,8 +22,10 @@ from irap_data.metadata import (
     compute_num_segments_per_class,
     compute_segment_context_ids,
     compute_segment_labels,
+    get_segment_ids_around,
     get_segment_location,
     get_split_group,
+    get_split_group_segment_ids,
     select_preset_split_segments,
     select_reference_split_segments,
     select_split_segments,
@@ -125,6 +127,16 @@ def test_positions_between_required_offsets_are_required(metadata):
     assert get_context(ContextWindow.optional_except_zero((0, -4))) == {"S5": ("S5", "S1")}
 
 
+def test_the_segment_ids_around_a_segment_need_not_be_available(metadata):
+    # S3 has no image, and the positions before S0 and after S5 are outside the road.
+    assert get_segment_ids_around(metadata.road_id_to_segment_id_sequence,
+                                  metadata.sequence_index, "S4", (-5, -1, 0, 1, 2)) == (
+        None, "S3", "S4", "S5", None)
+    with pytest.raises(KeyError):
+        get_segment_ids_around(metadata.road_id_to_segment_id_sequence,
+                               metadata.sequence_index, "unknown", (0,))
+
+
 def test_context_follows_the_road_order_not_the_segment_ids():
     # As in iRAP-BH, the IDs are not consecutive along road r0 and continue on road r1.
     road_id_to_segment_id_sequence = {"r0": ["3", "4", "1", "2"], "r1": ["5", "6"]}
@@ -199,6 +211,10 @@ def test_in_split_offsets_accept_the_other_split_of_the_group(metadata):
     metadata = dc.replace(metadata, splits={"val": ["S0", "S4", "T0"],
                                             "unlabeled_val": ["S1", "T1"],
                                             "train": ["S2"], "unlabeled_train": ["S5"]})
+    assert get_split_group_segment_ids(metadata.splits, "unlabeled_val") == {
+        "S0", "S4", "T0", "S1", "T1"}
+    # A group need not have both splits.
+    assert get_split_group_segment_ids({"test": ["S3"]}, "test") == {"S3"}
     any_split = ContextWindow.required((0, 1))
     next_in_split = ContextWindow.required((0, 1), in_split_offsets=(1,))
     assert _select_segments(metadata, any_split).segment_ids == ("S0", "S4", "T0")
