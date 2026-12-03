@@ -124,7 +124,7 @@ levels = ["standard", "full"]                 # optional, the default
 levels = ["full"]
 ```
 
-**Builds.** `irap-eval-server-build-download server.toml <dataset>` packs a dataset directory into `<downloads_dir>/<dataset>/`: `.tar` files of the frames of each split (about 8 GiB each), `metadata-full.tar`, `metadata-standard.tar`, `SHA256SUMS-standard`, `SHA256SUMS-full` and `manifest.json` (`download_builds`). The server need not stop. It takes about 30 min for 116 GB.
+**Builds.** `irap-eval-server-build-download server.toml <dataset>` packs a dataset directory into `<downloads_dir>/<dataset>/`: `.tar` files of the frames of each split (at most 32 GiB each), `metadata-full.tar`, `metadata-standard.tar`, `SHA256SUMS-standard`, `SHA256SUMS-full` and `manifest.json` (`download_builds`). The server need not stop. It takes about 30 min for 116 GB.
 
 - Only frames that the metadata references are packed, so e.g. repeated images that the data preparation left out are not.
 - The build refuses a dataset directory with a top-level entry other than the metadata files, the frame directories, `_raw/` and `_work/`, so that no file with labels is shipped by mistake.

@@ -18,7 +18,7 @@ from ..components.page_frame import create_page_frame
 from ..components.routes import DOWNLOAD_ACCESS_PATH, DOWNLOADS_PAGE_PATH, get_sign_in_path
 from ..config import DownloadLevel
 from ..download_access import TOKEN_LIFETIME, DownloadAccessStore
-from ..download_builds import DownloadManifest
+from ..download_builds import DownloadManifest, format_size
 from ..download_catalog import DOWNLOADS_URL_PREFIX, DownloadCatalog, DownloadRefusal, check_level
 
 _BEARER_PREFIX = "Bearer "
@@ -65,14 +65,6 @@ def _register_download_access(catalog: DownloadCatalog, access: DownloadAccessSt
         access.log_download(account.name, dataset, file.name, method,
                             request.headers.get("range"), is_via_token=is_via_token)
         return PlainTextResponse("")
-
-
-def format_size(num_bytes: int) -> str:
-    """Format a file size in SI units, e.g. '8.6 GB'."""
-    for unit, factor in (("GB", 1e9), ("MB", 1e6), ("kB", 1e3)):
-        if num_bytes >= factor:
-            return f"{num_bytes / factor:.1f} {unit}"
-    return f"{num_bytes} B"
 
 
 def make_download_commands(dataset: str, level: DownloadLevel) -> str:

@@ -99,7 +99,7 @@ UNSHIPPED_ENTRY_NAMES = ("_raw", "_work")
 MANIFEST_FILE_NAME = "manifest.json"
 BUILDING_DIR_NAME = ".building"
 MANIFEST_FORMAT_VERSION = 1
-SHARD_SIZE_BYTES = 8 * 2**30
+SHARD_SIZE_BYTES = 32 * 2**30
 _COPY_BUFFER_SIZE = 8 * 2**20
 
 
@@ -214,6 +214,14 @@ def _read_metadata_files(dataset_dir: Path) -> dict[str, bytes]:
 def _hash_contents(name_to_content: T.Mapping[str, bytes]) -> dict[str, str]:
     return {name: hashlib.sha256(content).hexdigest()
             for name, content in name_to_content.items()}
+
+
+def format_size(num_bytes: int) -> str:
+    """Format an amount of data with a binary prefix, e.g. '32.0 GiB'."""
+    for unit, factor in (("GiB", 2**30), ("MiB", 2**20), ("KiB", 2**10)):
+        if num_bytes >= factor:
+            return f"{num_bytes / factor:.1f} {unit}"
+    return f"{num_bytes} B"
 
 
 def compute_metadata_sha256(dataset_dir: Path) -> dict[str, str]:
@@ -438,7 +446,7 @@ def build_download(dataset_dir: Path, downloads_dir: Path, dataset: str,
     build_dir = building_root / dataset
     build_dir.mkdir(parents=True)  # FileExistsError while another build of the dataset runs.
     log(f"Building {dataset} in {build_dir}: {len(plan.frames)} frames,"
-        f" {sum(f.size for f in plan.frames) / 1e9:.1f} GB.")
+        f" {format_size(sum(f.size for f in plan.frames))}.")
     final_dir = downloads_dir / dataset
     try:
         manifest = _write_build_files(build_dir, dataset_dir, dataset, plan, private_splits,
@@ -469,7 +477,7 @@ def _write_build_files(build_dir: Path, dataset_dir: Path, dataset: str, plan: D
         size, sha256 = _write_tar(build_dir / name, members)
         files.append(DownloadFile(name=name, levels=file_levels, size=size, sha256=sha256,
                                   splits=splits))
-        log(f"Wrote {name} ({size / 1e9:.2f} GB).")
+        log(f"Wrote {name} ({format_size(size)}).")
 
     timestamp = created_at.timestamp()
     write("metadata-full.tar", ("full",), _iterate_json_members(plan.metadata_files, timestamp))
