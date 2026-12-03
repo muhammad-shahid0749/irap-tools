@@ -39,7 +39,7 @@ def test_models_must_be_distinct_comparable_models_of_one_method(metadata, refer
         ([model_0, with_model(model_1, "m")], "each needs a seed"),
         ([model_0, with_model(model_1, "other", seed=1)], "different methods"),
         ([model_0, with_model(model_1, "m", seed=1, early_stopping_splits=("val",))],
-         "different training or early stopping splits"),
+         "differ in their early stopping splits"),
         ([model_0, dc.replace(model_1, null_policy="exclude")], "null policies"),
         ([model_0, evaluate_predictions(
             make_predictions(metadata.vocabulary, list(metadata.splits[SPLIT]), name="m",
@@ -53,8 +53,10 @@ def test_models_must_be_distinct_comparable_models_of_one_method(metadata, refer
     assert group_models_by_method([model_0, model_1]) == {"m": (model_0, model_1)}
 
 
-def _header(split, seed=None, training_splits=("train",), method_name="m"):
-    return PredictionHeader(DATASET, split, ModelInfo(method_name, training_splits, (), seed))
+def _header(split, seed=None, training_splits=("train",), method_name="m",
+            other_training_datasets=()):
+    return PredictionHeader(DATASET, split, ModelInfo(
+        method_name, training_splits, (), seed, other_training_datasets=other_training_datasets))
 
 
 def test_files_of_one_model_on_several_splits():
@@ -64,7 +66,11 @@ def test_files_of_one_model_on_several_splits():
         ([_header("val"), _header("test", training_splits=("train", "val"))],
          rf"models \['m'\] on {DATASET} differ"),
         ([_header("val", 0), _header("test", 1, training_splits=None)],
-         "different training or early stopping splits"),
+         "differ in their training splits"),
+        ([_header("val", 0), _header("test", 1, other_training_datasets=None)],
+         "differ in their other training datasets"),
+        ([_header("val"), _header("test", other_training_datasets=("iRAP-BH",))],
+         rf"models \['m'\] on {DATASET} differ"),
         ([_header("val"), _header("val")], f"{DATASET}/val: Method 'm' has 2 models"),
     ]:
         with pytest.raises(ValueError, match=message):

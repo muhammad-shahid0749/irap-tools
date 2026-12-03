@@ -79,7 +79,8 @@ def make_predictions(vocabulary: ClassVocabulary, segment_ids, *, name: str, see
     if reverse_classes:
         attribute_to_irap_codes = {a: codes[::-1] for a, codes in attribute_to_irap_codes.items()}
     model = ModelInfo(method_name=name, training_splits=training_splits,
-                      early_stopping_splits=early_stopping_splits, seed=model_seed)
+                      early_stopping_splits=early_stopping_splits, seed=model_seed,
+                      other_training_datasets=())
     header = PredictionHeader(dataset=DATASET, split=SPLIT, model=model,
                               context_offsets=context_offsets)
     logits = {a: 3 * rng.normal(size=(len(segment_ids), len(codes)))
@@ -114,4 +115,5 @@ def evaluate_models(metadata: IRAPMetadata, evaluation_set: EvaluationSet, name:
 def with_model(result: EvaluationResult, method_name: str, seed=None,
                early_stopping_splits=()) -> EvaluationResult:
     return dc.replace(result, model=ModelInfo(method_name, result.model.training_splits,
-                                              early_stopping_splits, seed))
+                                              early_stopping_splits, seed,
+                                              other_training_datasets=()))

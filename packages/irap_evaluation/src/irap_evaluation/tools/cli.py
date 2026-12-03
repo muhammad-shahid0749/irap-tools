@@ -129,9 +129,8 @@ def _explain_split_use(model: ModelInfo, split: str) -> str | None:
     return explain_split_use(model.get_split_use(split), split)
 
 
-def _format_training_splits(model: ModelInfo) -> str:
-    training = model.training_splits
-    return "unknown splits" if training is None else str(list(training))
+def _format_names(names: T.Sequence[str] | None) -> str:
+    return "unknown" if names is None else str(list(names))
 
 
 def _print_table(title: str, table: pd.DataFrame) -> None:
@@ -154,8 +153,9 @@ def run_validate(args: argparse.Namespace) -> None:
         header = (predictions := read_predictions(path)).header
         num_invalid = sum(int((~v).sum()) for v in predictions.is_valid.values())
         print(f"{path}: valid. Model {header.model.label!r}, {header.dataset}/{header.split},"
-              f" trained on {_format_training_splits(header.model)},"
+              f" trained on {_format_names(header.model.training_splits)},"
               f" early stopped on {list(header.model.early_stopping_splits)},"
+              f" other training datasets {_format_names(header.model.other_training_datasets)},"
               f" {predictions.output_kind}, {predictions.num_segments} segments,"
               f" {len(predictions.attributes)} attributes, {num_invalid} invalid attribute"
               f" predictions.")
@@ -369,7 +369,8 @@ def run_ensemble(args: argparse.Namespace) -> None:
     print(f"Wrote the mean of {len(predictions_seq)} prediction files as the method"
           f" {ensemble.header.model.method_name!r}"
           f" ({ensemble.num_segments} segments, trained on"
-          f" {_format_training_splits(ensemble.header.model)}) to {args.output}.")
+          f" {_format_names(ensemble.header.model.training_splits)}, other training datasets"
+          f" {_format_names(ensemble.header.model.other_training_datasets)}) to {args.output}.")
 
 
 def run_set_dataset(args: argparse.Namespace) -> None:

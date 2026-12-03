@@ -18,6 +18,7 @@ Parquet file
         training_splits: list[str] | None
         early_stopping_splits: list[str]
         seed?: int | None
+        other_training_datasets?: list[str] | None
         details?: dict | None
       attribute_to_irap_codes: dict[str, list[int]]
   columns:
@@ -71,9 +72,19 @@ Along with `dataset` and `split`, `context_offsets` and `in_split_offsets` defin
 | `training_splits` | `list[str] \| None` | Splits used to fit the model, `[]` for none (e.g. a zero-shot model), `null` if unknown. Required. |
 | `early_stopping_splits` | `list[str]` | Splits used only for checkpoint selection, `[]` for none. Required. |
 | `seed` | `int \| None` | Seed representing a training run. Optional. |
-| `details` | `dict \| None` | Additional free-form JSON metadata about how the predictions were made, e.g. the code commit under `commit`, pre-training information, etc.. Optional. |
+| `other_training_datasets` | `list[str] \| None` | The datasets other than `dataset` whose data, labeled or not, was used to train the model or its initial parameters, `[]` for none, absent or `null` if unknown (see [Other training datasets](#other-training-datasets)). Optional, since irap_evaluation 0.7.0. |
+| `details` | `dict \| None` | Additional free-form JSON metadata about how the predictions were made, e.g. the code commit under `commit`. Optional. |
 
-A model is identified by its dataset, method name and seed. All its files must have the same training and early stopping splits. The models of a method must have the same training and early stopping splits. A model trained on other splits, e.g. on `val` in addition to `train`, should have a different method name, e.g. `resnet-seq-trainval`.
+A model is identified by its dataset, method name and seed. All its files must have the same training and early stopping splits and other training datasets, and so must the models of a method. A model trained on other data, e.g. on `val` in addition to `train`, or initialized from other weights, should have a different method name, e.g. `resnet-seq-trainval`.
+
+#### Other training datasets
+
+`other_training_datasets` lists every dataset that the model or its initial parameters were trained on, except the predicted `dataset`, whose use is in `training_splits`. It includes datasets of earlier training stages and of pretrained weights, e.g. `["iRAP-BH", "LVD-1689M"]` for a model fine-tuned on iRAP-BH from DINOv3 weights and then on the predicted iRAP-Vietnam build. A header whose list contains its own `dataset` is refused.
+
+- iRAP datasets are named by their keys of `irap_data.DATASET_PRESETS`, e.g. `"iRAP-BH"`.
+- Other datasets are named as by their authors, e.g. `"ImageNet-1k"`, `"ImageNet-21k"`, `"Mapillary Vistas"`, or `"LVD-1689M"` (the pretraining data of DINOv3).
+- Another iRAP-Vietnam build than the predicted one is an other dataset. Its splits count as the splits of the same names of the predicted build, e.g. its `train` split as `train` in `training_splits`.
+- A list may over-approximate, e.g. keep the datasets of weights that later training overwrote.
 
 #### Details field of an ensemble
 
@@ -84,7 +95,7 @@ An ensemble written by `irap_evaluation.ensemble_predictions` is a `probs` file 
 | `segment_combination`, `attribute_combination` | `str` | Which segments and attributes of the members it combines: `same`, `intersection` or `union` (`MemberCombination`). |
 | `members` | `list[dict]` | Per member: `model` (its [model field](#model-field)), `context_offsets`, `in_split_offsets`, `weight`, `attributes` and `num_segments` (the number of segments it predicts). |
 
-The ensemble's `context_offsets` and `in_split_offsets` are the unions of its members', or `null` and `[]` if a member's context offsets are unknown.
+The ensemble's `context_offsets` and `in_split_offsets` are the unions of its members', or `null` and `[]` if a member's context offsets are unknown. Its `training_splits` and `other_training_datasets` are the unions of its members', or `null` if a member's are unknown.
 
 ## Examples
 
@@ -100,7 +111,7 @@ header = ie.PredictionHeader(
   split="val",
   context_offsets=(0, -1, -4),
   model=ie.ModelInfo(method_name="resnet-seq", training_splits=("train",),
-                     early_stopping_splits=(), seed=3,
+                     early_stopping_splits=(), seed=3, other_training_datasets=("ImageNet-1k",),
                      method_display_name="ResNet-seq", details={"commit": "4f2a9c1"})
 )
 predictions = ie.Predictions.from_logits(
@@ -128,7 +139,8 @@ header = dict(
   dataset="iRAP-Vietnam-2026-11-26",
   split="val",
   model=dict(method_name="resnet-seq", training_splits=["train"], early_stopping_splits=[],
-             seed=3, method_display_name="ResNet-seq", details={"commit": "4f2a9c1"}),
+             seed=3, other_training_datasets=["ImageNet-1k"], method_display_name="ResNet-seq",
+             details={"commit": "4f2a9c1"}),
   context_offsets=[0, -1, -4],
   attribute_to_irap_codes={"Lane width": [1, 2, 3]}
 )

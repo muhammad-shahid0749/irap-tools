@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0 (2026-12-03)
+
+### Breaking changes
+- `ModelInfo` has the keyword field `other_training_datasets`: the datasets other than the predicted one that the model or its initial parameters were trained on, e.g. `("iRAP-BH", "LVD-1689M")`, `()` for none, or `None` if unknown. It is required, so that no caller drops it by omission. It is part of the model's identity: the files of a model and the models of a method must have the same one (`check_method_models`).
+- `PredictionHeader` refuses a model whose other training datasets contain its `dataset`.
+- Split and dataset names with surrounding whitespace are refused.
+- The messages of `check_method_models` and `check_prediction_file_models` name the training data fields that differ.
+
+### New
+- The prediction header has the optional field `model.other_training_datasets`. Files without it are read with `None`. See `docs/prediction_format.md#other-training-datasets`.
+- `make_composite_model_info` and ensembles take the union of the members' other training datasets, or `None` if a member's are unknown.
+- `irap-eval validate` and `ensemble` print the other training datasets.
+- `copy_predictions_with_header(source, target, update_header)` copies a prediction file with a changed header. `copy_predictions_with_dataset` uses it.
+- `TRAINING_DATA_FIELDS` lists the `ModelInfo` fields of the training data, which the models of a method share. `get_model_field_name` names a field in texts, e.g. "training splits".
+
 ## 0.6.0 (2026-12-02)
 
 Requires irap_data 0.7.0.

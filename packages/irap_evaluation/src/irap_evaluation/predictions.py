@@ -68,16 +68,17 @@ def format_examples(keys: T.Sequence[str], max_num_shown: int = 5) -> str:
     return f"{shown}, …" if len(keys) > max_num_shown else shown
 
 
-def _to_split_names(splits: T.Iterable[str], field: str) -> tuple[str, ...]:
-    """Sort the split names, so that their order does not matter."""
-    if isinstance(splits, str):
-        raise PredictionFormatError(f"{field} must be a sequence of split names, not a string.")
-    splits = tuple(splits)
-    if not all(isinstance(s, str) for s in splits):
-        raise PredictionFormatError(f"{field} must be split names, got {splits}.")
-    if len(set(splits)) != len(splits):
-        raise PredictionFormatError(f"{field} {splits} have duplicates.")
-    return tuple(sorted(splits))
+def _to_sorted_names(names: T.Iterable[str], field: str) -> tuple[str, ...]:
+    """Sort names, e.g. of splits, so that their order does not matter."""
+    if isinstance(names, str):
+        raise PredictionFormatError(f"{field} must be a sequence of names, not a string.")
+    names = tuple(names)
+    if not all(isinstance(n, str) and n and n == n.strip() for n in names):
+        raise PredictionFormatError(f"{field} must be non-blank strings without surrounding"
+                                    f" whitespace, got {names}.")
+    if len(set(names)) != len(names):
+        raise PredictionFormatError(f"{field} {names} have duplicates.")
+    return tuple(sorted(names))
 
 
 @dc.dataclass(frozen=True)
@@ -93,12 +94,18 @@ class ModelInfo:
             models of one method, e.g. trained with different seeds, whose spread the bootstrap
             includes (see `bootstrap`).
         training_splits: The splits of the dataset whose segments (images or labels) were used to
-            fit the model, () for none, e.g. for a zero-shot model, or None if unknown. Other
-            training data belongs in `details`.
+            fit the model, () for none, e.g. for a zero-shot model, or None if unknown. The other
+            datasets are in `other_training_datasets`.
         early_stopping_splits: The splits that were used only for early stopping or checkpoint
             selection, () for none.
         seed: Identifies the model among the models of the method, e.g. the training seed, or None
             for a method with a single model.
+        other_training_datasets: The datasets other than the predicted one whose data, labeled or
+            not, was used to train the model or its initial parameters, e.g. ('iRAP-BH',
+            'LVD-1689M') for a model fine-tuned from DINOv3 weights on iRAP-BH and then on the
+            predicted dataset. () for none, or None if unknown. The naming and other builds of
+            the predicted dataset are in `docs/prediction_format.md#other-training-datasets`. It
+            is required although it may be None, so that no caller drops it by omission.
         method_display_name: A human-readable name of the method, shown instead of the method
             name (`shown_method_name`), or None. It is stored stripped. It does not identify the
             method, so it is not compared, and the models of a method may have different ones.
@@ -107,15 +114,16 @@ class ModelInfo:
             predictions were made, not which model made them, so they are not compared.
 
     Raises:
-        PredictionFormatError: If a split field has duplicates or is not a sequence of strings, a
-            split is both a training and an early stopping split, or the method display name is
-            blank.
+        PredictionFormatError: If a split or dataset field has duplicates or is not a sequence of
+            non-blank strings, a split is both a training and an early stopping split, or the
+            method display name is blank.
     """
 
     method_name: str
     training_splits: tuple[str, ...] | None
     early_stopping_splits: tuple[str, ...]
     seed: int | None = None
+    other_training_datasets: tuple[str, ...] | None = dc.field(kw_only=True)
     method_display_name: str | None = dc.field(default=None, compare=False)
     details: T.Mapping[str, T.Any] | None = dc.field(default=None, compare=False)
 
@@ -125,13 +133,16 @@ class ModelInfo:
                 raise PredictionFormatError("The method display name must not be blank.")
             object.__setattr__(self, "method_display_name", display_name)
         training = (None if self.training_splits is None
-                    else _to_split_names(self.training_splits, "The training splits"))
-        early_stopping = _to_split_names(self.early_stopping_splits, "The early stopping splits")
+                    else _to_sorted_names(self.training_splits, "The training splits"))
+        early_stopping = _to_sorted_names(self.early_stopping_splits, "The early stopping splits")
         if both := set(training or ()) & set(early_stopping):
             raise PredictionFormatError(f"The splits {sorted(both)} are both training and early"
                                         f" stopping splits.")
         object.__setattr__(self, "training_splits", training)
         object.__setattr__(self, "early_stopping_splits", early_stopping)
+        if self.other_training_datasets is not None:
+            object.__setattr__(self, "other_training_datasets", _to_sorted_names(
+                self.other_training_datasets, "The other training datasets"))
 
     @property
     def label(self) -> str:
@@ -143,8 +154,8 @@ class ModelInfo:
         return self.method_display_name or self.method_name
 
     def get_split_use(self, split: str) -> SplitUse:
-        """Return what the model used the segments of `split` for. Other training data in
-        `details` is not considered."""
+        """Return what the model used the segments of `split` for. The other training datasets
+        are not considered."""
         if self.training_splits is None:
             return "unknown"
         if split in self.training_splits:
@@ -159,6 +170,8 @@ class ModelInfo:
                 "training_splits": (None if self.training_splits is None
                                     else list(self.training_splits)),
                 "early_stopping_splits": list(self.early_stopping_splits),
+                "other_training_datasets": (None if self.other_training_datasets is None
+                                            else list(self.other_training_datasets)),
                 "details": None if self.details is None else dict(self.details)}
 
 
@@ -201,8 +214,9 @@ class PredictionHeader:
             split. Empty for none, and if `context_offsets` is None.
 
     Raises:
-        PredictionFormatError: If `context_offsets` or `in_split_offsets` has duplicates, or an
-            in-split offset is not a context offset.
+        PredictionFormatError: If `context_offsets` or `in_split_offsets` has duplicates, an
+            in-split offset is not a context offset, or the model's other training datasets
+            contain `dataset`.
     """
 
     dataset: str
@@ -212,6 +226,10 @@ class PredictionHeader:
     in_split_offsets: tuple[int, ...] = ()
 
     def __post_init__(self):
+        if self.dataset in (self.model.other_training_datasets or ()):
+            raise PredictionFormatError(
+                f"The other training datasets of {self.model.label!r} contain the predicted"
+                f" dataset {self.dataset!r}, whose use belongs in the training splits.")
         context_offsets = None if self.context_offsets is None else tuple(self.context_offsets)
         in_split_offsets = tuple(self.in_split_offsets)
         if len(set(in_split_offsets)) != len(in_split_offsets):

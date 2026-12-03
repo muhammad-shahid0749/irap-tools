@@ -68,14 +68,18 @@ def _from_model_json_dict(d: T.Any) -> ModelInfo:
             and "training_splits" in d
             and (d["training_splits"] is None or _is_string_list(d["training_splits"]))
             and _is_string_list(d.get("early_stopping_splits"))
+            and (d.get("other_training_datasets") is None
+                 or _is_string_list(d["other_training_datasets"]))
             and isinstance(d.get("details"), (dict, type(None)))):
         raise PredictionFormatError(
             "'model' must be an object with a string 'method_name', 'training_splits' (an array"
             " of split names, or null if unknown), 'early_stopping_splits' (an array of split"
-            " names), an optional string 'method_display_name', an optional integer 'seed' and"
-            " an optional object 'details'.")
+            " names), an optional string 'method_display_name', an optional integer 'seed', an"
+            " optional array of dataset names 'other_training_datasets' and an optional object"
+            " 'details'.")
     return ModelInfo(method_name=d["method_name"], training_splits=d["training_splits"],
                      early_stopping_splits=d["early_stopping_splits"], seed=d.get("seed"),
+                     other_training_datasets=d.get("other_training_datasets"),
                      method_display_name=d.get("method_display_name"), details=d.get("details"))
 
 
@@ -306,24 +310,24 @@ def read_predictions(path: str | Path) -> Predictions:
         return from_arrow_table(file.read(), file.metadata.metadata)
 
 
-def copy_predictions_with_dataset(source: str | Path, target: str | Path, dataset: str, *,
-                                  expected_dataset: str) -> None:
-    """Copy a prediction file with another `dataset` in its header, e.g. after a dataset was
-    renamed.
+def copy_predictions_with_header(
+        source: str | Path, target: str | Path,
+        update_header: T.Callable[[dict[str, T.Any]], dict[str, T.Any]]) -> None:
+    """Copy a prediction file with a changed JSON header, e.g. after a dataset was renamed.
 
-    Only the dataset changes: the columns, the other header fields, also those that this version
-    does not know, and the other key-value metadata are kept. The copy is read back and compared
-    with the source.
+    Only the header changes: the columns and the other key-value metadata are kept. The copy is
+    read back, validated and compared with the source.
 
     Args:
-        expected_dataset: The dataset of the source, e.g. the old name, so that a file of another
-            dataset is not renamed by mistake.
+        update_header: Maps the JSON object of the header of the validated source to the new
+            JSON object. It gets the header JSON as it is in the file, with the fields that this
+            version does not know, which it should keep. It may check the source and raise
+            `PredictionFormatError`.
 
     Raises:
-        PredictionFormatError: If the source does not match the format, or its dataset is not
-            `expected_dataset`.
+        PredictionFormatError: If the source or the copy does not match the format.
         FileExistsError: If `target` exists.
-        RuntimeError: If the copy differs from the source in more than the dataset. The copy is
+        RuntimeError: If the copy differs from the source in more than the header. The copy is
             then removed.
     """
     target = Path(target)
@@ -333,11 +337,7 @@ def copy_predictions_with_dataset(source: str | Path, target: str | Path, datase
         metadata = dict(file.metadata.metadata or {})
         table = file.read()
     predictions = from_arrow_table(table, metadata)  # Validates the whole file.
-    if predictions.header.dataset != expected_dataset:
-        raise PredictionFormatError(f"{source}: the dataset is {predictions.header.dataset!r},"
-                                    f" not {expected_dataset!r}.")
-    header_json = {**json.loads(metadata[HEADER_METADATA_KEY].decode("utf-8")),
-                   "dataset": dataset}
+    header_json = update_header(json.loads(metadata[HEADER_METADATA_KEY].decode("utf-8")))
     # pyarrow writes the Arrow schema again.
     new_metadata = {key: value for key, value in metadata.items() if key != b"ARROW:schema"}
     new_metadata[HEADER_METADATA_KEY] = json.dumps(header_json, ensure_ascii=False,
@@ -350,16 +350,35 @@ def copy_predictions_with_dataset(source: str | Path, target: str | Path, datase
             written_metadata = dict(file.metadata.metadata or {})
             written_table = file.read()
         written_metadata.pop(b"ARROW:schema", None)
-        written_header_json = json.loads(written_metadata.pop(HEADER_METADATA_KEY))
-        new_metadata.pop(HEADER_METADATA_KEY)
-        if not (written_header_json == header_json and written_metadata == new_metadata
-                and written_table.equals(table)):
+        if not (written_metadata == new_metadata and written_table.equals(table)):
             raise RuntimeError(f"The copy {target} of {source} differs in more than the"
-                               f" dataset.")
-        read_predictions(target)
+                               f" header.")
+        from_arrow_table(written_table, written_metadata)  # Validates the copy.
     except BaseException:
         target.unlink()
         raise
+
+
+def copy_predictions_with_dataset(source: str | Path, target: str | Path, dataset: str, *,
+                                  expected_dataset: str) -> None:
+    """Copy a prediction file with another `dataset` in its header, e.g. after a dataset was
+    renamed (see `copy_predictions_with_header`).
+
+    Args:
+        expected_dataset: The dataset of the source, e.g. the old name, so that a file of another
+            dataset is not renamed by mistake.
+
+    Raises:
+        PredictionFormatError: As `copy_predictions_with_header`, or if the dataset of the source
+            is not `expected_dataset`.
+    """
+    def update_header(header_json: dict[str, T.Any]) -> dict[str, T.Any]:
+        if header_json["dataset"] != expected_dataset:
+            raise PredictionFormatError(f"{source}: the dataset is {header_json['dataset']!r},"
+                                        f" not {expected_dataset!r}.")
+        return {**header_json, "dataset": dataset}
+
+    copy_predictions_with_header(source, target, update_header)
 
 
 def read_prediction_header(source: str | Path | T.BinaryIO) -> PredictionHeader:

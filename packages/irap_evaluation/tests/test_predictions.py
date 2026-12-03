@@ -36,7 +36,7 @@ CLASS_CODES = {"a": (10, 20, 30), "b": (1, 2)}
 HEADER = PredictionHeader(
     dataset="vietnam", split="val",
     model=ModelInfo(method_name="m", training_splits=("train",), early_stopping_splits=(),
-                    details={"lr": 0.1}),
+                    other_training_datasets=(), details={"lr": 0.1}),
     context_offsets=(0, -1))
 
 
@@ -435,7 +435,8 @@ def test_model_needs_only_a_method_name_and_splits():
 
     loaded = from_arrow_table(_change_header(to_arrow_table(_predictions()), change))
     assert loaded.header.model == ModelInfo(method_name="m", training_splits=None,
-                                            early_stopping_splits=())
+                                            early_stopping_splits=(),
+                                            other_training_datasets=None)
     assert loaded.header.model.label == "m"
     assert loaded.header.model.method_display_name is None
     assert loaded.header.model.shown_method_name == "m"
@@ -445,6 +446,7 @@ def test_model_needs_only_a_method_name_and_splits():
 def test_model_round_trips(tmp_path, method_display_name):
     model = ModelInfo(method_name="m", training_splits=("train", "unlabeled_val"),
                       early_stopping_splits=("val",), seed=3,
+                      other_training_datasets=("iRAP-BH", "LVD-1689M"),
                       method_display_name=method_display_name, details={"lr": 0.1})
     predictions = dc.replace(_predictions(), header=dc.replace(HEADER, model=model))
     write_predictions(tmp_path / "m.predictions.parquet", predictions)
@@ -456,20 +458,38 @@ def test_model_round_trips(tmp_path, method_display_name):
     assert loaded.header.model.shown_method_name == (method_display_name or "m")
 
 
-def test_model_identity_ignores_details_display_name_and_split_order():
+def test_model_identity_ignores_details_display_name_and_name_order():
     model = ModelInfo(method_name="m", training_splits=("train", "extra"),
-                      early_stopping_splits=("val", "val2"), seed=1, details={"commit": "a"})
+                      early_stopping_splits=("val", "val2"), seed=1,
+                      other_training_datasets=("iRAP-BH", "ImageNet-1k"), details={"commit": "a"})
     same = ModelInfo(method_name="m", training_splits=["extra", "train"],
-                     early_stopping_splits=("val2", "val"), seed=1, method_display_name="M",
+                     early_stopping_splits=("val2", "val"), seed=1,
+                     other_training_datasets=["ImageNet-1k", "iRAP-BH"], method_display_name="M",
                      details={"commit": "b"})
     assert model == same and hash(model) == hash(same)
     assert model.training_splits == ("extra", "train")
     assert model != dc.replace(model, early_stopping_splits=())
+    assert model != dc.replace(model, other_training_datasets=None)
+    assert model != dc.replace(model, other_training_datasets=())
+
+
+@pytest.mark.parametrize("datasets", ["iRAP-BH", ("iRAP-BH", "iRAP-BH"), ("",), (" iRAP-BH",),
+                                      (1,)])
+def test_model_rejects_invalid_other_training_datasets(datasets):
+    with pytest.raises(PredictionFormatError, match="other training datasets"):
+        ModelInfo(method_name="m", training_splits=(), early_stopping_splits=(),
+                  other_training_datasets=datasets)
+
+
+def test_header_rejects_its_dataset_among_other_training_datasets():
+    model = dc.replace(HEADER.model, other_training_datasets=("LVD-1689M", HEADER.dataset))
+    with pytest.raises(PredictionFormatError, match="contain the predicted dataset"):
+        dc.replace(HEADER, model=model)
 
 
 def test_split_use():
     model = ModelInfo(method_name="m", training_splits=("train",),
-                      early_stopping_splits=("val",))
+                      early_stopping_splits=("val",), other_training_datasets=())
     assert [model.get_split_use(s) for s in ("train", "val", "test")] == \
            ["training", "early_stopping", "held_out"]
     unknown = dc.replace(model, training_splits=None)
@@ -478,7 +498,7 @@ def test_split_use():
 
 def test_check_split_names():
     model = ModelInfo(method_name="m", training_splits=("train",),
-                      early_stopping_splits=("valid",))
+                      early_stopping_splits=("valid",), other_training_datasets=())
     check_split_names(dc.replace(model, early_stopping_splits=()), {"train", "val"})
     with pytest.raises(PredictionFormatError, match=r"unknown splits \['valid'\]"):
         check_split_names(model, {"train", "val"})

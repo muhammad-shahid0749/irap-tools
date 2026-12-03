@@ -152,6 +152,8 @@ def make_composite_model_info(components: T.Iterable[ModelInfo], method_name: st
     - Its early stopping splits are the union of the components' early stopping splits that are
       not its training splits: a component that was fitted on a split makes the model fitted on
       it.
+    - Its other training datasets are the union of the components', or None if those of a
+      component are unknown.
 
     Args:
         method_name: The method name of the model, None for `make_ensemble_method_name`.
@@ -161,10 +163,13 @@ def make_composite_model_info(components: T.Iterable[ModelInfo], method_name: st
                 else set().union(*(c.training_splits for c in components)))
     early_stopping = (set().union(*(c.early_stopping_splits for c in components))
                       - (training or set()))
+    other_datasets = (None if any(c.other_training_datasets is None for c in components)
+                      else set().union(*(c.other_training_datasets for c in components)))
     if method_name is None:
         method_name = make_ensemble_method_name(components)
     return ModelInfo(method_name=method_name, training_splits=training,
                      early_stopping_splits=early_stopping, seed=seed,
+                     other_training_datasets=other_datasets,
                      method_display_name=method_display_name, details=details)
 
 

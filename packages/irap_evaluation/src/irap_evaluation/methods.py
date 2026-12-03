@@ -16,17 +16,27 @@ from .predictions import ModelInfo, PredictionHeader
 
 # Models ###########################################################################################
 
+#: The `ModelInfo` fields of the training data, which the models of a method share. They are also
+#: the keys in the JSON object of a model, and `get_model_field_name` names them in texts.
+TRAINING_DATA_FIELDS = ("training_splits", "early_stopping_splits", "other_training_datasets")
+
+
+def get_model_field_name(field: str) -> str:
+    """Return the name of a `ModelInfo` field in texts, e.g. "training splits"."""
+    return field.replace("_", " ")
+
+
 def check_method_models(models: T.Iterable[ModelInfo]) -> None:
     """Check that the models of each method can be averaged: they are distinct (different seeds,
-    or a single model without a seed), and have the same training and early stopping splits,
-    since a method is one training recipe.
+    or a single model without a seed), and have the same training data
+    (`TRAINING_DATA_FIELDS`), since a method is one training recipe.
 
     Args:
         models: The models of one dataset, e.g. of the files of one split, each once.
 
     Raises:
         ValueError: If a method has a seed twice, several models of which one lacks a seed, or
-            models with different training or early stopping splits.
+            models with different training data.
     """
     name_to_models: dict[str, list[ModelInfo]] = {}
     for model in models:
@@ -37,10 +47,11 @@ def check_method_models(models: T.Iterable[ModelInfo]) -> None:
             raise ValueError(f"Method {name!r} has {len(seeds)} models, so each needs a seed.")
         if len(set(seeds)) < len(seeds):
             raise ValueError(f"Method {name!r} has several models with the same seed.")
-        if len({(m.training_splits, m.early_stopping_splits) for m in method_models}) > 1:
-            raise ValueError(f"The models of method {name!r} have different training or early"
-                             f" stopping splits. Models trained on other data belong to another"
-                             f" method.")
+        if differing := [get_model_field_name(f) for f in TRAINING_DATA_FIELDS
+                         if len({getattr(m, f) for m in method_models}) > 1]:
+            raise ValueError(f"The models of method {name!r} differ in their"
+                             f" {' and '.join(differing)}. Models trained on other data belong to"
+                             f" another method.")
 
 
 def check_prediction_file_models(headers: T.Sequence[PredictionHeader]) -> None:
@@ -66,7 +77,8 @@ def check_prediction_file_models(headers: T.Sequence[PredictionHeader]) -> None:
         if differing := sorted(label for label, n in collections.Counter(
                 m.label for m in models).items() if n > 1):
             raise ValueError(f"The files of the models {differing} on {dataset} differ in their"
-                             f" training or early stopping splits.")
+                             f" training data"
+                             f" ({', '.join(map(get_model_field_name, TRAINING_DATA_FIELDS))}).")
         check_method_models(models)
 
 

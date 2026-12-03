@@ -13,14 +13,14 @@ The models of a method are then combined by their mean ([methods](#methods)). `c
 
 ## Terms
 
-- **Method** and **model**: a file holds the predictions of one model of a method, e.g. a network trained with one seed. Files with the same `model.method_name` are models of one method and are told apart by `model.seed` ([format](prediction_format.md#model-field)). A method with a single model needs no seed. The models of a method have the same training and early stopping splits (`check_method_models`), since a method is one training recipe.
+- **Method** and **model**: a file holds the predictions of one model of a method, e.g. a network trained with one seed. Files with the same `model.method_name` are models of one method and are told apart by `model.seed` ([format](prediction_format.md#model-field)). A method with a single model needs no seed. The models of a method have the same training and early stopping splits and other training datasets (`check_method_models`), since a method is one training recipe.
 - **Training split**: a split whose segments were used to fit a model (`model.training_splits`). Scores on it are not of held-out data. What a model used the scored split for (`ModelInfo.get_split_use`, `split_use`) is one of:
   - `training`: a training split,
   - `early_stopping`: used only for early stopping or checkpoint selection, so the scores are optimistic,
   - `unknown`: the training splits are unknown, so the model may have been fitted on it,
   - `held_out`: not used.
 
-  `irap-eval evaluate` and `compare` print a note for the first three. `summary_long.csv`, `averages_*.csv`, `method_averages_*.csv` and the JSON documents of `irap-eval evaluate` have a `split_use` column or field.
+  The split use does not depend on the other training datasets (`model.other_training_datasets`), e.g. iRAP-BH for a model predicting iRAP-Vietnam. `irap-eval evaluate` and `compare` print a note for the first three. `summary_long.csv`, `averages_*.csv`, `method_averages_*.csv` and the JSON documents of `irap-eval evaluate` have a `split_use` column or field.
 - **Road sequence**: the segments of one road in driving order, one entry of `road_id_to_segment_id_sequence.json`.
 - **Class index**: the position of a value in `attribute_value_to_irap_number` of `attribute_metadata.json`. It need not follow iRAP code order. Class 0 is the first value.
 - **Attribute prediction**: the predicted distribution of one attribute for one segment. It is invalid if the model gave no usable prediction (null in the file, see [Invalid attribute predictions](#invalid-attribute-predictions)).

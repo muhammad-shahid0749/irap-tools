@@ -67,6 +67,7 @@ from .evaluation_sets import (
 )
 from .file_names import MAX_FILE_NAME_BYTES, shorten_file_name, to_valid_file_name
 from .methods import (
+    TRAINING_DATA_FIELDS,
     check_method_models,
     check_method_results,
     check_models_have_same_metrics,
@@ -74,6 +75,7 @@ from .methods import (
     check_results_are_comparable,
     compute_mean_metrics,
     compute_method_metrics,
+    get_model_field_name,
     group_models_by_method,
 )
 from .metric_names import (
@@ -115,6 +117,7 @@ from .metrics import (
 )
 from .prediction_io import (
     copy_predictions_with_dataset,
+    copy_predictions_with_header,
     make_model_file_name,
     make_prediction_file_name,
     read_prediction_header,

@@ -17,7 +17,8 @@ REVERSED_CLASS_CODES = {"a": (2, 1)}
 def _header(method_name, offsets=None, training_splits=("train",), early_stopping_splits=(),
             seed=None):
     model = ModelInfo(method_name=method_name, training_splits=training_splits,
-                      early_stopping_splits=early_stopping_splits, seed=seed)
+                      early_stopping_splits=early_stopping_splits, seed=seed,
+                      other_training_datasets=())
     return PredictionHeader("iRAP-Vietnam-2026-11-26", "val", model, context_offsets=offsets)
 
 
@@ -71,7 +72,8 @@ def test_ensemble_uses_the_splits_of_its_members(member_splits, training, early_
      "dino+resnet_seeds1,3+vit_seed2"),
 ])
 def test_default_method_name_lists_the_methods_with_their_seeds(members, name):
-    models = [ModelInfo(method_name=m, training_splits=(), early_stopping_splits=(), seed=s)
+    models = [ModelInfo(method_name=m, training_splits=(), early_stopping_splits=(), seed=s,
+                        other_training_datasets=())
               for m, s in members]
     assert make_ensemble_method_name(models) == name
 
