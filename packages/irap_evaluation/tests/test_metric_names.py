@@ -144,7 +144,7 @@ def test_is_lower_better():
 
 def test_manual_review_proportion_metric_is_named_after_its_target():
     assert parse_metric_name("aMRP90") == ("a", "MRP90", "MRP90", None, None)
-    assert "mF1 reaches 0.9" in describe_metric("MRP90")
+    assert "mF1 to reach 0.9" in describe_metric("MRP90")
 
 
 def test_get_irap_metric_names_puts_averages_first():

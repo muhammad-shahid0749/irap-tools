@@ -79,8 +79,8 @@ NUM_CALIBRATION_BINS = 15
 PROBABILISTIC_METRICS = frozenset(
     {"NLL", "Brier", "ECE", *_PROBABILISTIC_CLASS_METRICS.values(),
      *_PROBABILISTIC_AGGREGATE_METRICS})
-#: The metric of a simulated review (`metrics.compute_review_curve`): the share of the labeled
-#: examples that a reviewer corrects, least confident first, until mF1 reaches
+#: The metric of a simulated review (`metrics.compute_review_curve`): the fraction of the labeled
+#: examples that have to be reviewed, least confident first, for mF1 to reach
 #: `MANUAL_REVIEW_TARGET_MF1`.
 MANUAL_REVIEW_TARGET_MF1 = 0.9
 MANUAL_REVIEW_PROPORTION_METRIC = f"MRP{round(MANUAL_REVIEW_TARGET_MF1 * 100)}"
@@ -372,9 +372,9 @@ _BASE_METRIC_DESCRIPTIONS = {
            f" {NUM_CALIBRATION_BINS} equal-width confidence bins, weighted by the fraction of"
            " labeled examples in each bin.",
     MANUAL_REVIEW_PROPORTION_METRIC: (
-        "Manual review proportion ({name}): the fraction of labeled examples that a reviewer has"
-        " to correct, starting with the least confident predictions, until mF1 reaches"
-        f" {MANUAL_REVIEW_TARGET_MF1}. 0 if mF1 already reaches it."),
+        "Manual review proportion ({name}): the fraction of labeled examples that have to be"
+        " reviewed, least confident first, for mF1 to reach"
+        f" {MANUAL_REVIEW_TARGET_MF1} (0 if already reached)."),
 }
 #: Per-class metric -> words for it in a class condition.
 _CLASS_CONDITION_WORDS = {

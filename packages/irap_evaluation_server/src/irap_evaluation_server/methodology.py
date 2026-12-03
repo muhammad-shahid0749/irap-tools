@@ -1,6 +1,6 @@
-"""The text of the Methodology page: how the server scores files and how to read the score
-tables, with the values of the scoring settings. `irap_evaluation/docs/evaluation.md` has the
-precise definitions.
+"""The text of the Methodology page: how the server scores files and how to read the score and
+analysis tables, with the values of the scoring settings. `irap_evaluation/docs/evaluation.md`
+has the precise definitions.
 
 The text is Markdown with TeX formulas between `$` (inline) or `$$` (display), which MathJax
 typesets after the Markdown is converted (`components.page_frame.create_markdown_text`, whose
@@ -81,14 +81,12 @@ def compute_t_quantile(probability: float, degrees_of_freedom: T.Literal[1, 2]) 
 
 
 _METHODS_MARKDOWN = r"""
-- A **model** is one trained model instance. It has at most one prediction file per split.
-- A **method** is a training configuration. Its models differ only in the seed.
-- A **metric value** (score) is the value of a metric for a model on an evaluation set, computed
-  from the model's predictions. The tables show metric values and their confidence intervals.
-- The metric value of a method is the **mean over its models**: if a method has $M$ models, whose
-  values of a metric on an evaluation set are $m_1, \dots, m_M$, its value is
-  $\overline{m} = \frac{1}{M} \sum_{i=1}^{M} m_i$. On the model-compatible sets, models with
-  different context offsets or in-split offsets are not averaged, since their sets can differ.
+- A **model** is one trained model instance, with at most one prediction file per dataset split.
+- A **method** is a training configuration; its models typically differ only in their random seed.
+- A **metric value** (score) is the value of a metric for a model on an evaluation set.
+- A method's metric value is the **mean over its $M$ models**,
+  $\overline{m} = \frac{1}{M} \sum_{i=1}^{M} m_i$, provided they are scored on the same
+  [evaluation set](#evaluation-sets) and with the same output type (hard vs. probabilistic).
 """
 
 
@@ -96,82 +94,80 @@ def _make_evaluation_sets_markdown(dataset_names: T.Sequence[str]) -> str:
     windows = "; ".join(f"{n}: {_format_reference_window(get_dataset_preset(n))}"
                         for n in dataset_names)
     return f"""
-A model predicts the attributes of a segment from the images of the segment and of other segments
-of the same road. Its **context offsets** are the positions of these segments in the road relative
-to the predicted segment, e.g. 0 for the segment itself and −1 for the previous segment. Its
-**in-split offsets**, if any, are the context offsets whose segments must also be in the split of
-the predicted segment, e.g. of a sequential model that reads the outputs of a base model on the
-neighbouring segments: the outputs on training segments are optimistic. A split and its unlabeled
-split, e.g. val and unlabeled_val, count as the same split here. An **evaluation set** is a
-subset of the labeled segments of a split. A prediction file is scored on up to three evaluation
-sets:
+A model predicts a segment's attributes from the image of that segment and nearby segments on the
+same road:
 
-- **Reference set**: the segments for which every offset of a fixed window ({windows}) points to
-  a segment of the same road with an image, and every offset of its in-split part to a segment of
-  the same split. It is the same for all models, so their metric values are comparable.
-- **Full set**: all segments of the split with an image (context offsets 0). It is also the same
-  for all models, but only the files that predict all its segments are scored on it, e.g. of
-  models without context or with padding for missing context segments.
-- **Model-compatible set**: the segments for which every offset from the smallest to the largest
-  context offset of the model points to a segment of the same road with an image, and every offset
-  in the span of the in-split offsets to a segment of the same split, as in the evaluation during
-  training. If it equals the reference set or the full set, the
-  scores on that set are also those on the model-compatible set, which "Model-compatible sets" on
-  the Scores page shows with the other models' model-compatible sets. Models with different
-  context offsets or in-split offsets are not tested against each other on their model-compatible
-  sets, since these can differ.
+- **Context offsets** are the relative positions used as input (e.g. `0` for the segment itself,
+  `−1` for the preceding segment).
+- **In-split offsets** (if any) are context offsets whose segments must be in the split of the
+  predicted segment (counting a split and its unlabeled counterpart, such as `val` and
+  `unlabeled_val`, as one). A sequential model that takes a base model's predictions on
+  neighbouring segments as input needs them, since the base model's predictions on its training
+  segments are optimistic.
 
-A model with a context offset outside the reference window, or an in-split offset outside its
-in-split part, cannot predict all segments of the reference set, so it is scored only on its
-model-compatible set, and on the full set if it predicts all its segments. Files of unlabeled
-splits are not scored.
+An **evaluation set** is a subset of a split's labeled segments (unlabeled splits are not scored).
+A file is scored on up to three sets:
 
-If a file does not predict segments of its model-compatible set, e.g. since a new build of the
-dataset metadata added them to the split, their attribute predictions count as invalid (see
-[attributes](#attributes)) on every set that the file is scored on, so that all models are still
-scored on the same segments. The Model page lists these segments, and the Scores page notes their
-number. Predictions of segments that are in no evaluation set of the split are not scored.
+- **Reference set**: the segments for which every offset of a fixed window ({windows}) points to a
+  segment of the same road with an image, and every offset of the window's in-split part to a
+  segment of the same split. It is the same for all models scored on it, so their scores are
+  comparable.
+- **Full set**: all segments of the split with an image (context offset `0`). Only files that
+  predict all of its segments are scored on it, e.g. of models without context or with padding for
+  missing context segments.
+- **Model-compatible set**: the segments for which every offset from the model's smallest to its
+  largest context offset points to a segment of the same road with an image, and every offset in
+  the span of its in-split offsets to a segment of the same split, as in the evaluation during
+  training. If it equals the reference or full set, the scores on that set are used. Models with
+  different offsets can have different model-compatible sets, so they are not compared with each
+  other.
+
+A model whose context or in-split offsets extend beyond the reference window cannot predict all
+reference segments, so it is scored only on its model-compatible set (and the full set, if it
+predicts all of its segments).
+
+If a file omits segments from its model-compatible set (for example, because a newer metadata build
+added them), those missing predictions count as invalid (see [attributes](#attributes)) on every set
+the model is scored on, so that all models are scored on the same segments. Predictions for
+segments outside all evaluation sets of the split are ignored.
 """
 
 
 def _make_attributes_markdown() -> str:
     return rf"""
-- The scored attributes are the {len(get_attrs_to_include())} canonical iRAP attributes, without
-  those that have no labels in the evaluation set. A segment without a label of an attribute is
-  not scored for that attribute.
-- The attribute filter selects the attributes that the attribute averages and totals are
-  computed over. It does not change the metric values of the individual attributes.
-- An **attribute prediction** is the prediction of one attribute for one segment. It is
-  **invalid** if the file leaves it empty, e.g. since a VLM's answer names no class of the
-  attribute. In the metrics computed from predicted classes, an invalid attribute prediction counts
-  as a prediction of the attribute's first class (in the dataset's class order). In NLL and Brier,
-  it counts as the uniform distribution, which gives $\ln C$ and $1 - 1/C$ for an attribute with
-  $C$ classes. Both are as in the evaluation during training. The Model and Method pages show the
-  number of invalid predictions of each attribute.
-- If a file does not predict an attribute, its attribute predictions count as invalid in all
-  segments ("not predicted"), so that all models are scored on the same attributes, and leaving
-  out an attribute does not remove it from the attribute averages.
+- The scored attributes are the {len(get_attrs_to_include())} canonical iRAP attributes, except
+  those without labels in the evaluation set. A segment without a label for an attribute is not
+  scored for that attribute.
+- The **attribute filter** selects the attributes that the attribute averages and totals are
+  computed over; it does not change the per-attribute scores.
+- A segment's prediction for an attribute is **invalid** if it is left empty (for example, when a
+  VLM output names no valid class). To match training-time evaluation:
+  - In metrics of predicted classes, an invalid prediction counts as the attribute's first class
+    (in dataset class order).
+  - In metrics of predicted distributions (such as NLL, Brier and ECE, and in the confidences of
+    {ie.MANUAL_REVIEW_PROPORTION_METRIC}), it counts as the uniform distribution ($1/C$ for $C$
+    classes, giving $\ln C$ for NLL and $1 - 1/C$ for Brier).
+- If a file omits an entire attribute, all of its segments count as invalid for
+  that attribute, so that every model is scored on the same set of attributes, and leaving out an
+  attribute does not remove it from the attribute averages.
 """
 
 
 def _make_manual_review_proportion_markdown() -> str:
     name, target = ie.MANUAL_REVIEW_PROPORTION_METRIC, ie.MANUAL_REVIEW_TARGET_MF1
     return f"""
-The **manual review proportion** (`{name}`) estimates how much of an attribute a reviewer still
-has to code. It simulates a review that goes through the segments from the least to the most
-confident prediction and replaces each reviewed prediction by the label. `{name}` is the proportion
-of the labeled segments that have to be reviewed for mF1 to reach {target}, and 0 if mF1 reaches it
-without a review. The confidence of a prediction is the predicted probability of its predicted
-class, and that of an invalid prediction is the lowest possible, $1/C$. The target is mF1, not
-accuracy, since accuracy can be high while the rare classes are still wrong.
+**Manual review proportion (`{name}`)**: the fraction of labeled segments that have to be
+reviewed, least confident first, for mF1 to reach {target} (`0` if already reached). A reviewed
+prediction is replaced by its label. Confidence is the predicted probability of the predicted class
+($1/C$ for invalid predictions). The target is mF1, not accuracy, since accuracy can be high while
+rare classes are wrong.
 
-The simulation reviews the segments in {ie.NUM_CONFIDENCE_BINS} groups of about equal
-size, so `{name}` differs by at most the proportion of the segments in one group from that of a
-review in the exact order. It assumes that the reviewer codes as the labels do. The Analysis page
-shows mF1 and the accuracy of an attribute against the reviewed proportion.
+The review is simulated in {ie.NUM_CONFIDENCE_BINS} groups of about equal size, so `{name}`
+differs from its value for a review in the exact order by at most the fraction of segments in one
+group.
 
-The idea is that of selective classification, where predictions with a low confidence are deferred
-to a person, and of its risk–coverage curves. Unlike the risk there, which is computed on the kept
+The metric is related to selective classification, where low-confidence predictions are deferred
+to a person, and to its risk–coverage curves. Unlike the risk there, which is computed on the kept
 predictions only, mF1 here is computed over all segments, with the reviewed ones corrected.
 """
 
@@ -194,51 +190,40 @@ def _make_metrics_markdown(shown_metrics: ShownMetrics) -> str:
     manual_review_proportion = (_make_manual_review_proportion_markdown()
                     if ie.MANUAL_REVIEW_PROPORTION_METRIC in per_attribute_names else "")
     class_condition = (
-        " The suffix `_{…}` restricts $K$ to the classes that meet a condition, e.g. `_{R>0}` to"
-        " the classes with a recall above 0." if any(p.class_condition for p in parsed) else "")
-    total = ("\n\nAn **attribute total**, with the prefix `tot`, is the sum of a count over the"
-             " selected attributes, e.g. `totnc_{R>0}`, the number of (attribute, class) pairs"
-             " with a recall above 0."
+        " The suffix `_{…}` restricts $K$ to classes meeting a condition, e.g. `_{R>0}` for"
+        " classes with recall above 0." if any(p.class_condition for p in parsed) else "")
+    total = ("\n\nAn **attribute total**, with the prefix `tot`, sums a count over the selected"
+             " attributes, e.g. `totnc_{R>0}`, the number of (attribute, class) pairs with recall"
+             " above 0."
              if shown_metrics.has_totals else "")
     distribution_names = _join_words([p.name for p in parsed if p.needs_distributions])
     needs_distributions = (f" {distribution_names} need probabilistic predictions."
                            if distribution_names else "")
     return rf"""
-A metric of an attribute is computed from all segments of the evaluation set that have a label of
-the attribute, pooled, e.g. from the attribute's confusion matrix over these segments.
+Each per-attribute metric is computed by pooling all segments in the evaluation set that have a
+label for that attribute (e.g. from its confusion matrix over those segments).
 
 A **macro** metric (`m…`) is a mean over classes, e.g.
-$\mathrm{{mF1}} = \frac{{1}}{{|K|}} \sum_{{k \in K}} \mathrm{{F1}}_k$, where $\mathrm{{F1}}_k$ is
-the F1 of class $k$ and $K$ is the set of the attribute's classes that occur as a label or as a
-prediction in the evaluation set. (mNLL averages over the classes that occur as a label.) So a
-macro metric depends on which classes the evaluation set contains, and rare classes make it noisy.
-The suffix `_suppN`, e.g. `_supp10`, restricts $K$ to the classes with at least $N$ labeled
-segments in the evaluation set.{class_condition}
+$\mathrm{{mF1}} = \frac{{1}}{{|K|}} \sum_{{k \in K}} \mathrm{{F1}}_k$, where
+$\mathrm{{F1}}_k = \frac{{2 P_k R_k}}{{P_k + R_k}}$ is the harmonic mean of precision and recall
+for class $k$, and $K$ is the set of classes that appear as a label or prediction in the evaluation
+set (for `mNLL`, only classes with labels, because class NLL is undefined without labels). Macro
+metrics therefore depend on which classes are present and are noisy when classes are rare. The
+suffix `_suppN` (e.g. `_supp10`) restricts $K$ to classes with at least $N$ labeled segments in the
+evaluation set.{class_condition}
 
-The per-attribute view of the Scores page shows counts of the labels of each attribute in the
-evaluation set, which are the same for all methods:
-
-- **Class count**: the number of classes that occur as a label.
-- **Example count**: the number of segments with a label.
-- **Minority-class example count**: the number of labeled segments outside the majority class, the
-  class with the most labeled segments.
-- **Smallest-class example count**: the number of labeled segments of the rarest of these classes.
-
-For example, an mF1 of 1 can mean that only one class occurs, and the mF1 over 15 classes of which
-the smallest has 2 labeled segments is noisy. If the minority-class example count is small compared
-with the example count, a method that predicts only the majority class has a high accuracy. The
-counts are not shown if the methods are scored on model-compatible sets of different context
-offsets. On splits whose labels are protected, only admins see the class count, the minority-class
-example count and the smallest-class example count, since they reveal the class distribution.
-
-An **attribute average**, with the prefix `a`, is the mean of a metric over the attributes, each
-with the same weight, e.g. $\mathrm{{amF1}} = \frac{{1}}{{|A|}} \sum_{{a \in A}} \mathrm{{mF1}}_a$,
-where $\mathrm{{mF1}}_a$ is the mF1 of attribute $a$ and $A$ is the set of the selected attributes
-for which the metric is defined. The main metric is
+An **attribute average** (prefix `a`) is the unweighted mean over the selected attributes for which
+the metric is defined, e.g.
+$\mathrm{{amF1}} = \frac{{1}}{{|A|}} \sum_{{a \in A}} \mathrm{{mF1}}_a$. The main metric is
 `{DEFAULT_SORT_METRIC}`.{needs_distributions}{total}
 
 {descriptions}
-{manual_review_proportion}"""
+{manual_review_proportion}
+The **label counts** of the per-attribute view help interpret scores: an `mF1` of 1 can mean that
+only one class occurs, an `mF1` over 15 classes of which the smallest has 2 labeled segments is
+noisy, and with a low minority-class example count, a predictor that always predicts the majority
+class has high accuracy.
+"""
 
 
 def _make_intervals_markdown(settings: ScoringSettings) -> str:
@@ -249,63 +234,52 @@ def _make_intervals_markdown(settings: ScoringSettings) -> str:
     two_seed_width, three_seed_width = (compute_t_quantile(upper_probability, m - 1) / math.sqrt(m)
                                         for m in (2, 3))
     return rf"""
-Below each metric value is its {confidence} confidence interval. It treats the roads of the
-evaluation set as a random sample from a population of roads like them (of the same region), and
-the models of a method as a random sample of the models that its training configuration gives with
-different seeds. It is meant to contain the following **target** with probability {confidence},
-i.e. {confidence} of the intervals computed in this way from such samples would contain it:
+Each score has a {confidence} confidence interval. It treats the roads of the evaluation set as a
+random sample from a population of similar roads (of the same region; the intervals do not cover
+other regions), and a method's models as a random sample of the models of its training
+configuration with different seeds. Its **target** is:
 
-- for a method, the expected metric value over all seeds on the population of roads, not only the
-  mean over its $M$ models,
-- for a single model, its metric value on the population of roads.
+- for a **method**, the expected metric value over all seeds on the population of roads;
+- for a **single model**, the model's metric value on the population of roads.
 
-The interval is computed from $B = {settings.num_resamples}$ resamples, which cover two sources of
-variation:
+Intervals use $B = {settings.num_resamples}$ bootstrap resamples covering two sources of variation:
 
-1. **Roads.** The segments of a road are similar, so the roads are resampled, not the segments.
-   Resample $b = 1, \dots, B$ draws $G$ roads with replacement from the $G$ roads of the evaluation
-   set: road $g$ is drawn $w^{{(b)}}_g$ times, with
-   $w^{{(b)}} \sim \mathrm{{Multinomial}}(G;\, 1/G, \dots, 1/G)$. The metric of the $i$-th model is
-   computed again from the segments of the drawn roads, each road counted as often as it is drawn,
-   which gives $m^{{(b)}}_i$. All models on an evaluation set use the same resamples.
-2. **Seeds.** For a method with $M$ models, the resampled metric value of the method in resample
-   $b$ is
+1. **Roads.** Because segments on the same road are correlated, roads are resampled rather than
+   segments. Each resample $b = 1, \dots, B$ draws $G$ roads with replacement from the $G$ roads of
+   the evaluation set (shared across all models on that set) and recomputes each model's metric
+   $m^{{(b)}}_i$ over the drawn segments.
+2. **Seeds.** For a method with $M > 1$ models, the resampled method score is
    $$v^{{(b)}} = \overline{{m}}^{{(b)}} + \frac{{s^{{(b)}}}}{{\sqrt{{M}}}}\, t^{{(b)}},$$
-   where $\overline{{m}}^{{(b)}}$ and $s^{{(b)}}$ are the mean and the sample standard deviation
-   of $m^{{(b)}}_1, \dots, m^{{(b)}}_M$, and $t^{{(b)}}$ is drawn from Student's t-distribution
-   $t_{{M-1}}$ with $M - 1$ degrees of freedom, independently for each resample and method (and the
-   same for all metrics of the method). For a fixed set of roads, this gives the usual t-interval
-   for the mean of $M$ normally distributed values. With a single model, $v^{{(b)}} = m^{{(b)}}_1$.
+   where $\overline{{m}}^{{(b)}}$ and $s^{{(b)}}$ are the mean and sample standard deviation of
+   $m^{{(b)}}_1, \dots, m^{{(b)}}_M$, and $t^{{(b)}} \sim t_{{M-1}}$ is drawn independently per
+   resample and method, the same for all metrics of the method. For fixed roads, this gives the
+   usual t-interval for the mean. For a single model, $v^{{(b)}} = m^{{(b)}}_1$.
 
-The interval runs from the ${lower}$ to the ${upper}$ quantile of $v^{{(1)}}, \dots, v^{{(B)}}$,
-with linear interpolation. A `*` after it means that some resamples are left out, since the metric
-is undefined in them, e.g. the MCC when all drawn labels of an attribute are of one class. Hover
-over it for their number.
+The interval spans the ${lower}$ to ${upper}$ quantiles of $v^{{(1)}}, \dots, v^{{(B)}}$ (linear
+interpolation). Resamples in which the metric is undefined (e.g. MCC when all drawn labels fall in
+one class) are left out.
 
-**The number of models.** With one model, the interval covers only the variation from the roads: it
-cannot show how much models with other seeds would differ, so it understates the uncertainty about
-the method's target. With $M$ models, the term $\frac{{s}}{{\sqrt{{M}}}}\, t$ alone gives an interval
-with the half-width $t_{{M-1}}({upper})\, s / \sqrt{{M}}$, where $t_{{M-1}}({upper})$ is the ${upper}$
-quantile of $t_{{M-1}}$ and $s$ is the standard deviation of the models' metric values. It is
-${two_seed_width:.1f}\, s$ with two models, since $t_1$ has very heavy tails, and
-${three_seed_width:.1f}\, s$ with three. From two models on, its expected value decreases with
+**Effect of model count ($M$).** With $M = 1$, the interval ignores seed variation and understates
+uncertainty about the method. For $M \ge 2$, the seed term alone gives an interval with the
+half-width $t_{{M-1}}({upper})\, s / \sqrt{{M}}$, where $s$ is the standard deviation of the
+models' metric values. This half-width is ${two_seed_width:.1f}\, s$ at $M = 2$, since $t_1$ has
+very heavy tails, and ${three_seed_width:.1f}\, s$ at $M = 3$. Its expected value decreases with
 each further model.
 
-**Reliability.** The intervals are approximate. In simulations with synthetic predictions on the
-Vietnam labels, in which the population was all roads of the training split and each evaluation
-set a sample of 72 of them, 95% intervals contained their target in these fractions of the
-repetitions:
+**Reliability.** These intervals are approximate. In simulations on Vietnam labels (72-road samples
+from the full training split), 95% intervals contained their target in:
 
-| Interval of | Contained the target in |
+| Interval of | Empirical coverage |
 |---|---|
-| the difference between two methods with 3–5 models each (`amF1`) | 97–100% |
-| the difference between two models | 85–96% |
-| the `amF1` of one method | 69–90% |
-| the `amF1_supp10` of one method | 0–68% |
+| difference between two methods with 3–5 models each (`amF1`) | 97–100% |
+| difference between two single models | 85–96% |
+| one method's `amF1` | 69–90% |
+| one method's `amF1_supp10` | 0–68% |
 
-The intervals of one method's metric value are often too narrow, since macro metrics depend on
-which classes the evaluation set contains. Base conclusions on differences between methods (bold
-and Δ), not on whether the intervals of two methods overlap.
+Single-method intervals are often too narrow because macro metrics depend on which classes appear
+in the sample; for `amF1_supp10`, whether rare classes meet the 10-segment threshold can change
+between a sample and the population. **Base conclusions on paired differences between methods
+(bolding and Δ), not on whether single-method intervals overlap.**
 """
 
 
@@ -313,79 +287,73 @@ def _make_comparisons_markdown(settings: ScoringSettings) -> str:
     level = _format_percent(NOT_WORSE_SIGNIFICANCE_LEVEL)
     lower, upper = (f"{p:g}" for p in _get_interval_probabilities(settings.confidence))
     return rf"""
-The metric values of methods are compared with each other in a column of the method table, or in a
-row of the per-attribute table. Below, $\overline{{m}}$ is the metric value of a method,
-$v^{{(b)}}$ its resampled metric value ([confidence intervals](#{INTERVALS_SECTION})), and
-$\sigma = 1$ if a higher value of the metric is better, $\sigma = -1$ if a lower one is.
+Below, $\overline{{m}}$ is a method's metric value, $v^{{(b)}}$ its resampled value
+([confidence intervals](#{INTERVALS_SECTION})), and $\sigma = 1$ if higher is better or
+$\sigma = -1$ if lower is better.
 
-- **Shading**: the background of a metric value is darker the better the value is among the
-  compared ones, in proportion to $(\overline{{m}} - \overline{{m}}_{{\mathrm{{worst}}}}) /
-  (\overline{{m}}_{{\mathrm{{best}}}} - \overline{{m}}_{{\mathrm{{worst}}}})$. It is not a test.
-- **Bold**: the best metric value, and those that are not significantly worse than it. With the
-  resampled advantages $d^{{(b)}} = \sigma\, (v^{{(b)}} - v^{{(b)}}_{{\mathrm{{best}}}})$ of a
-  method over the best one, the metric value is bold if
+- **Shading**: its darkness is linear in the value, from the worst to the best of the compared
+  values. It is not a statistical test.
+- **Bold**: the best value and the values that are not significantly worse than it (one-sided
+  paired bootstrap test at the {level} level). That is, a value is bold if it is at least as good
+  as the best one in at least {level} of the resamples: with the resampled advantages
+  $d^{{(b)}} = \sigma\, (v^{{(b)}} - v^{{(b)}}_{{\mathrm{{best}}}})$, it is bold when
   $q_{{{1 - NOT_WORSE_SIGNIFICANCE_LEVEL:g}}}(d) \ge 0$, where $q_p$ is the $p$ quantile of
-  $d^{{(1)}}, \dots, d^{{(B)}}$. This is a one-sided bootstrap test, at the {level} level, of
-  whether the method is worse than the best one. It is **paired**: both methods are scored on the
-  same resampled roads, so most of the variation between roads cancels in $d^{{(b)}}$, while the
-  variation between the seeds of both methods remains. Since pairing needs the same roads, a table
-  has bold values only if all its methods are scored on the same evaluation set.
-- **Δ** ("Compare with", on the reference set and the full set): for a method and a reference
-  method with the metric value $\overline{{m}}_{{\mathrm{{ref}}}}$, the difference
-  $\Delta = \overline{{m}} - \overline{{m}}_{{\mathrm{{ref}}}}$. Its
-  {_format_percent(settings.confidence)} interval runs from the ${lower}$ to the ${upper}$ quantile
-  of the paired differences
-  $v^{{(b)}} - v^{{(b)}}_{{\mathrm{{ref}}}}$, $b = 1, \dots, B$. "better" or "worse" means that the
-  interval excludes 0, on the side where $\sigma \Delta > 0$ or $\sigma \Delta < 0$.
+  $d^{{(1)}}, \dots, d^{{(B)}}$. The test is paired: both methods are scored on the same resampled
+  roads, so most of the variation between roads cancels in $d^{{(b)}}$, while the variation between
+  seeds remains. Pairing requires that all methods are scored on the same evaluation set.
+- **Δ** ("Compare with"): the difference
+  $\Delta = \overline{{m}} - \overline{{m}}_{{\mathrm{{ref}}}}$ from a chosen reference method, with
+  a {_format_percent(settings.confidence)} interval from the ${lower}$ to ${upper}$ quantiles of the
+  paired differences $v^{{(b)}} - v^{{(b)}}_{{\mathrm{{ref}}}}$. A method is marked **better** or
+  **worse** when this interval excludes 0 in the corresponding direction ($\sigma \Delta > 0$ or
+  $\sigma \Delta < 0$).
 
-With many metrics, attributes or methods, some differences are significant by chance. Take
-`{DEFAULT_SORT_METRIC}` as the main metric, and the others as exploratory.
+With many metrics, attributes or methods, some differences are significant by chance. Treat
+`{DEFAULT_SORT_METRIC}` as the primary metric and the others as exploratory.
 """
 
 
 _CLASS_DISCRIMINATION_MARKDOWN = r"""
-The class tables of the Analysis page show how well a model tells each class of an attribute from
-the other classes of the attribute, one vs. rest, with two measures whose value by chance does not
-depend on the size of the class:
+The per-attribute class table and the **Class analysis** panel on the Analysis page measure how well
+a model separates each class of an attribute from all other classes of that attribute (one-vs-rest),
+with two measures whose value for a predictor that ignores the image does not depend on the
+proportion of the class:
 
-- **AUROC**: the area under the ROC curve of the predicted probability of the class, which is the
-  probability that a segment labeled with the class gets a higher probability of it than a segment
-  labeled with another class, with ties counting half. It does not depend on a decision threshold,
-  so it measures what the predicted probabilities know about the class.
-- **J**: the informedness (Youden's J) of the predicted classes,
-  $J = \mathrm{TPR} - \mathrm{FPR}$: the recall of the class minus the proportion of the segments
-  of the other classes that are predicted as it.
+- **AUROC**: the area under the ROC curve of the class's predicted probability, which is the
+  probability that a segment labeled with the class gets a higher probability for it than a
+  segment of another class (ties count half). It does not depend on a decision threshold, so it
+  measures how well the predicted probabilities separate the class.
+- **J**: Youden's informedness of the predicted classes, $J = \mathrm{TPR} - \mathrm{FPR}$ (the
+  recall of the class minus the fraction of the other classes' segments that are predicted as it).
 
-A predictor that ignores the image, e.g. one that always predicts the class or one that draws
-classes at their proportions, has AUROC = 0.5 and J = 0 for every class, and a perfect one has 1
-and 1. Both measures depend only on how the predictions are distributed within the class and
-within the other classes, so the proportion $p$ of the class among the labeled segments does not
-enter them. F1 does not have this property: a predictor that ignores the image gets an F1 between
-$p$ (drawing classes at their proportions) and $2p/(1+p)$ (always predicting the class), so the F1
-of a large class is high and that of a rare class is low without any skill. The Class analysis
-panel lists the classes of the selected attributes, by default with the lowest AUROC first.
+A predictor that ignores the image (e.g. one that always predicts the class or one that draws
+classes at their proportions) has $\mathrm{AUROC} = 0.5$ and $J = 0$ for every class, and a perfect
+predictor has $1$ and $1$. Both measures depend only on how the predictions are distributed within
+the class and within the other classes, not on the proportion $p$ of the class. F1 does depend on
+it: a predictor that ignores the image has an F1 between $p$ (drawing classes at their proportions)
+and $2p/(1+p)$ (always predicting the class), so F1 is high for a common class and low for a rare
+one without any skill.
 
-The two measures differ where the decision misses what the probabilities know. A class with a high
-AUROC and a J near 0 is ranked well but rarely predicted, e.g. because another class is more
-probable for most of its segments. A class with a low AUROC is not told apart at all, and one with
-an AUROC below 0.5 gets lower probabilities on its own segments than on the others, which can point
-to labels that mean something else than what the model learned. For hard predictions without
-invalid ones, the AUROC is $(1 + J)/2$.
+The two measures differ where the predicted classes miss what the probabilities know: a high AUROC
+with $J \approx 0$ means that the probabilities rank the class well, but another class usually has
+a higher probability, so the class is rarely predicted. A low AUROC means that the model does not
+separate the class, and $\mathrm{AUROC} < 0.5$ that it gives the class lower probabilities on its
+own segments than on the others, which can indicate that the labels mean something other than what
+the model learned. For hard predictions without invalid predictions, $\mathrm{AUROC} = (1 + J)/2$
+(an invalid prediction gets the probability $1/C$, not $0$ or $1$).
 
-The other classes are pooled, so a class that is confused with one neighbouring class can still
-have a high AUROC, and the **Mostly as** column shows that class. In an attribute with two classes,
-both have the same values. An invalid prediction counts as the first class and as the uniform
-distribution, as in the scores. Attributes that the model does not predict are not listed in the
-Class analysis panel. The values of classes with few labeled segments are noisy.
+Because the other classes are pooled, a class confused mainly with one specific class can still have
+a high AUROC; the **Mostly as** column identifies that class. In binary (two-class) attributes, both
+classes share the same AUROC and $J$. Invalid predictions are treated as in the score tables, and
+estimates for classes with few labeled segments are noisy.
 """
 
 
 _SPLIT_USE_MARKDOWN = """
-Metric values on a split that a model used are not of held-out data. The tables mark the methods
-whose models used the shown split:
+Metric values on a split that a model used do not reflect held-out performance. The tables mark
+methods whose models used the shown split:
 
-- **trained on the split**: the models were fitted to its labels. The Scores page hides these
-  methods unless "Show methods trained on …" is checked.
+- **trained on the split**: the models were fitted to its labels.
 - **early stopping on the split**: the split was used to choose when to stop training or which
   checkpoint to keep, so the scores are optimistic.
 - **training splits unknown**: the models may have been trained on the split.

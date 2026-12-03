@@ -31,8 +31,8 @@ def _make_document_markdown(sections: T.Sequence[MethodologySection]) -> str:
     contents = "\n".join(f"{i}. [{s.title}](#{s.id})" for i, s in enumerate(sections, start=1))
     body = "\n\n".join(f'<h2 id="{s.id}">{html.escape(s.title)}</h2>\n\n{s.markdown}'
                        for s in sections)
-    return (f"# Methodology\n\nHow the server scores the prediction files, and how to read the"
-            f" score tables.\n\n{contents}\n\n{body}")
+    return (f"# Methodology\n\nHow the server scores prediction files, and how to read the"
+            f" score and analysis tables.\n\n{contents}\n\n{body}")
 
 
 def register_methodology_page(settings: ScoringSettings, dataset_names: T.Sequence[str],

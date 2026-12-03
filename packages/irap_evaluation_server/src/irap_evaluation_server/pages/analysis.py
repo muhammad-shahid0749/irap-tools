@@ -598,9 +598,9 @@ class _AnalysisPage:
                     js_handler=make_data_click_js_handler("data-class-row"))
             _create_discrimination_note()
         with self.panels["curve"]:
-            ui.label("The scores after a reviewer has corrected a proportion of the segments,"
-                     " the least confident predictions first. A dot marks the manual review"
-                     " proportion.").classes("muted")
+            ui.label("The scores after a proportion of the segments is reviewed, least confident"
+                     " first. A reviewed prediction is replaced by its label. A dot marks the"
+                     " manual review proportion.").classes("muted")
             self.review_curve_html = ui.html("", sanitize=False)
         with self.panels["label_errors"]:
             self.label_error_panel = LabelErrorPanel(
