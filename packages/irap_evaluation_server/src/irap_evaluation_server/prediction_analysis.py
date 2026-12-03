@@ -14,7 +14,7 @@ import typing as T
 
 import irap_evaluation as ie
 import numpy as np
-from irap_data.metadata import IGNORE_LABEL_INDEX, IRAPMetadata
+from irap_data.metadata import IGNORE_LABEL_INDEX, IRAPMetadata, get_segment_ids_around
 
 from .archive import ModelArchive, Submission
 from .scoring import ScoringSettings, select_scored_attributes
@@ -247,10 +247,8 @@ def get_context_segment_ids(metadata: IRAPMetadata, segment_id: str,
     None outside the sequence."""
     if segment_id not in metadata.sequence_index:
         return [segment_id if offset == 0 else None for offset in context_offsets]
-    road_id, position = metadata.sequence_index[segment_id]
-    sequence = metadata.road_id_to_segment_id_sequence[road_id]
-    return [sequence[position + o] if 0 <= position + o < len(sequence) else None
-            for o in context_offsets]
+    return list(get_segment_ids_around(metadata.road_id_to_segment_id_sequence,
+                                       metadata.sequence_index, segment_id, context_offsets))
 
 
 def find_adjacent_road_segment(metadata: IRAPMetadata, segment_id: str,
