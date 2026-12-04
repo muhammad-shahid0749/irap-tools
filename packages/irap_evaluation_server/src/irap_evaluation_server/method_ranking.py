@@ -188,10 +188,12 @@ def _get_value_sort_key(value: float | None, is_descending: bool) -> tuple[bool,
     return False, -value if is_descending else value
 
 
-def _get_sort_key(metrics: ie.MetricValues[float] | None, metric: str,
-                  name: str) -> tuple[bool, float, str]:
+def _get_aggregate(metrics: ie.MetricValues[float] | None, metric: str) -> float | None:
+    return None if metrics is None else metrics.aggregates.get(metric)
+
+
+def _get_sort_key(value: float | None, metric: str, name: str) -> tuple[bool, float, str]:
     """Return the sort key of `sort_method_scores` and `sort_scored_models`."""
-    value = None if metrics is None else metrics.aggregates.get(metric)
     return (*_get_value_sort_key(value, is_descending=not ie.is_lower_better(metric)), name)
 
 
@@ -204,7 +206,8 @@ def sort_method_scores(rows: T.Iterable[MethodScores], metric: str) -> list[Meth
     Rows without a value (an error, a metric that the method lacks, or NaN) are last. Ties are
     ordered by shown method name.
     """
-    return sorted(rows, key=lambda r: _get_sort_key(r.metrics, metric, r.shown_method_name))
+    return sorted(rows, key=lambda r: _get_sort_key(_get_aggregate(r.metrics, metric), metric,
+                                                    r.shown_method_name))
 
 
 def select_model_metrics(model: ScoredModel,
@@ -217,12 +220,22 @@ def select_model_metrics(model: ScoredModel,
     return ie.select_metric_attributes(model.scores.metrics, attributes)
 
 
+def compute_model_aggregates(models: T.Iterable[ScoredModel], metric: str,
+                             attributes: T.Sequence[str]) -> dict[int, float | None]:
+    """Compute the attribute aggregate `metric` of each model over `attributes`
+    (`select_model_metrics`), by submission ID, None if a model lacks it. A model takes about
+    2 ms on Vietnam."""
+    return {m.submission.id: _get_aggregate(select_model_metrics(m, attributes), metric)
+            for m in models}
+
+
 def sort_scored_models(models: T.Iterable[ScoredModel], metric: str,
-                       attributes: T.Sequence[str]) -> list[ScoredModel]:
-    """Sort models best first by the attribute aggregate `metric` over `attributes`
-    (`select_model_metrics`), as `sort_method_scores` sorts methods. Ties are ordered by shown
-    model label."""
-    return sorted(models, key=lambda m: _get_sort_key(select_model_metrics(m, attributes),
+                       submission_id_to_value: T.Mapping[int, float | None]
+                       ) -> list[ScoredModel]:
+    """Sort models best first by their values of the attribute aggregate `metric`
+    (`compute_model_aggregates`), as `sort_method_scores` sorts methods. Ties are ordered by
+    shown model label."""
+    return sorted(models, key=lambda m: _get_sort_key(submission_id_to_value[m.submission.id],
                                                       metric, m.submission.shown_label))
 
 

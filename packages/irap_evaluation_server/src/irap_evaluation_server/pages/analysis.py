@@ -99,8 +99,8 @@ from ..label_reviews import (
 from ..method_ranking import (
     DEFAULT_SORT_METRIC,
     collect_scored_attributes,
+    compute_model_aggregates,
     describe_split_use,
-    select_model_metrics,
     sort_scored_models,
 )
 from ..method_scores import ScoredModel, get_model_evaluation_set
@@ -247,18 +247,10 @@ def _create_view_controls(context: DatasetContext, analysis_datasets: T.Sequence
                              view.evaluation_set, lambda v: open_view(evaluation_set=v))
 
 
-def _get_ranking_average(scored_model: ScoredModel,
-                         attributes: T.Sequence[str]) -> float | None:
-    """Return the average of `_RANKING_METRIC` over `attributes`, None if the model lacks it."""
-    metrics = select_model_metrics(scored_model, attributes)
-    return None if metrics is None else metrics.aggregates.get(_RANKING_METRIC)
-
-
-def _make_model_label(scored_model: ScoredModel, attributes: T.Sequence[str]) -> str:
-    """Make the option text of a model: its shown label, its score and a mark if it used the
-    split (`method_ranking.describe_split_use`)."""
+def _make_model_label(scored_model: ScoredModel, average: float | None) -> str:
+    """Make the option text of a model: its shown label, its average of `_RANKING_METRIC` and a
+    mark if it used the split (`method_ranking.describe_split_use`)."""
     submission = scored_model.submission
-    average = _get_ranking_average(scored_model, attributes)
     score = ("" if average is None
              else f" · {_RANKING_METRIC}={format_optional_metric_value(average, 3)}")
     mark = describe_split_use(submission.model_info.get_split_use(submission.split),
@@ -267,14 +259,21 @@ def _make_model_label(scored_model: ScoredModel, attributes: T.Sequence[str]) ->
 
 
 def _group_model_options(models: T.Sequence[ScoredModel],
-                         attributes: T.Sequence[str]) -> dict[str, dict[str, str]]:
+                         submission_id_to_average: T.Mapping[int, float | None]
+                         ) -> dict[str, dict[str, str]]:
     """Group the options of a grouped select by method: shown method name -> model id -> option
     text. The groups are in the order of their first model, so for models sorted best first, the
-    method of the best model is first."""
+    method of the best model is first.
+
+    Args:
+        submission_id_to_average: The averages of `_RANKING_METRIC` of the models
+            (`method_ranking.compute_model_aggregates`).
+    """
     groups: dict[str, dict[str, str]] = {}
     for model in models:
         groups.setdefault(model.submission.model.shown_method_name, {})[
-            str(model.submission.model.id)] = _make_model_label(model, attributes)
+            str(model.submission.model.id)] = _make_model_label(
+            model, submission_id_to_average[model.submission.id])
     return groups
 
 
@@ -381,7 +380,8 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
                    offers_default_view=False)
         return
     subset = AttributeSubset.from_query(attribute_query, collect_scored_attributes(models))
-    models = sort_scored_models(models, _RANKING_METRIC, subset.selected)
+    models = sort_scored_models(
+        models, _RANKING_METRIC, compute_model_aggregates(models, _RANKING_METRIC, subset.selected))
     try:
         resolved = resolve_view(view, models, subset,
                                 functools.partial(get_model_evaluation_set, context))
@@ -622,18 +622,19 @@ class _AnalysisPage:
     # Controls #####################################################################################
 
     def _show_model_selects(self) -> None:
-        attributes = self.attribute_filter.subset.selected
-        models = sort_scored_models(self.models, _RANKING_METRIC, attributes)
+        averages = compute_model_aggregates(self.models, _RANKING_METRIC,
+                                            self.attribute_filter.subset.selected)
+        models = sort_scored_models(self.models, _RANKING_METRIC, averages)
         with ui.element("div").classes("wide model-select-row"):
             create_native_grouped_select(
-                "Model A", _group_model_options(models, attributes), str(self.model_a.model_id),
+                "Model A", _group_model_options(models, averages), str(self.model_a.model_id),
                 self._on_model_changed)
             _create_model_details_link(self.model_a)
         with ui.element("div").classes("wide model-select-row"):
             create_native_grouped_select(
                 "Model B (to compare)",
                 _group_model_options(list_compared_models(models, self.model_a.scored),
-                                     attributes),
+                                     averages),
                 "" if self.model_b is None else str(self.model_b.model_id),
                 self._on_compared_model_changed, ungrouped={"": "–"})
             if self.model_b is not None:

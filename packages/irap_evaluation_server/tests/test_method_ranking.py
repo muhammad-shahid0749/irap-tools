@@ -28,6 +28,7 @@ from irap_evaluation_server.method_ranking import (
     CellHighlight,
     ShownMetrics,
     compute_highlights,
+    compute_model_aggregates,
     is_not_significantly_worse,
     rank_methods,
     select_model_metrics,
@@ -130,9 +131,10 @@ def test_sort_scored_models_by_the_average_over_a_subset():
     assert select_model_metrics(models[0], ["x", "y"]).aggregates["amF1"] == pytest.approx(0.55)
     assert select_model_metrics(models[2], ["x", "y"]) is None  # It is not scored on y.
     assert select_model_metrics(models[0], []) is None
-    assert [m.submission.id for m in sort_scored_models(models, "amF1", ["x"])] == [2, 3, 1]
-    assert [m.submission.id for m in sort_scored_models(models, "amF1", ["x", "y"])] == [
-        1, 2, 3]
+    for attributes, expected_ids in [(["x"], [2, 3, 1]), (["x", "y"], [1, 2, 3])]:
+        values = compute_model_aggregates(models, "amF1", attributes)
+        assert [m.submission.id for m in sort_scored_models(models, "amF1", values)] == (
+            expected_ids)
 
 
 def test_select_shown_methods():
