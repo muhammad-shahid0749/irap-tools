@@ -1,10 +1,10 @@
-# Agent Instructions
+# Agent instructions
 
-Version: 2026-12-02
+Version: 2026-12-04
 
 These are the user rules that all coding agents should follow in this repository.
 
-See [docs/conventions.md](docs/conventions.md) for code style and other conventions.
+See [docs/conventions.md](docs/conventions.md) for code style, writing style and other conventions. Follow its section 5 for all prose: documentation, docstrings, comments, page text and commit messages.
 
 ## Working style
 
@@ -55,4 +55,4 @@ See [docs/conventions.md](docs/conventions.md) for code style and other conventi
 ## API changes and deletions
 
 - You may break APIs freely to improve design, naming, and structure.
-- Don’t worry about backward compatibility and migration unless explicitly requested.
+- Don't worry about backward compatibility and migration unless explicitly requested.
