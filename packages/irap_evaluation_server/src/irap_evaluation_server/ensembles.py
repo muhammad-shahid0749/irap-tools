@@ -13,7 +13,7 @@ import typing as T
 
 import irap_evaluation as ie
 
-from .archive import Model, ModelArchive, ModelUpdate, NewSubmission, Submission
+from .archive import Model, ModelArchive, NewSubmission, PlannedModelUpdate, Submission
 from .datasets import DatasetContext
 
 
@@ -101,7 +101,7 @@ def prepare_ensemble(
     attribute_combination: ie.MemberCombination,
     description: str | None,
     missing_segment_policy: ie.MissingSegmentPolicy,
-) -> ModelUpdate:
+) -> PlannedModelUpdate:
     """Make the ensemble of each split of a plan, check each as an upload
     (`DatasetContext.check_new_predictions`), and plan storing them as the submissions of their
     model (`ModelArchive.plan_model_update`). They replace all files of the model, so that its
@@ -109,7 +109,7 @@ def prepare_ensemble(
     it is applied.
 
     The files are in `archive.uploads_dir` until the update is applied. The caller removes those
-    that remain (`archive.discard_model_update`).
+    that remain (`PlannedModelUpdate.discard`).
 
     Args:
         context: The dataset of the plan.
@@ -151,10 +151,11 @@ def prepare_ensemble(
                                 for s, w in zip(submissions, weights, strict=True)],
                     "segment_combination": segment_combination,
                     "attribute_combination": attribute_combination}, notes=notes))
-        return archive.plan_model_update(
+        update = archive.plan_model_update(
             new_submissions, action="ensemble", description=description, replaces_all_files=True,
             source_submissions=[s for ss in plan.split_to_submissions.values() for s in ss])
     except BaseException:
         for path in paths:
             path.unlink(missing_ok=True)
         raise
+    return PlannedModelUpdate(update, tuple(paths))

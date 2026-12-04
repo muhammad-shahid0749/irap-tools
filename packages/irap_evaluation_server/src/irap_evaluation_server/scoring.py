@@ -33,7 +33,7 @@ from irap_evaluation.reports.evaluation_report import to_json_dict
 
 from .archive import DATABASE_FILE_NAME as ARCHIVE_DATABASE_FILE_NAME
 from .archive import ModelArchive, Submission, get_training_data_json
-from .database import begin_write, connect, get_utc_now, initialize_schema
+from .database import NotFoundError, begin_write, connect, get_utc_now, initialize_schema
 from .datasets import DatasetContext
 
 _logger = logging.getLogger(__name__)
@@ -404,9 +404,9 @@ class ScoreStore:
     A cache of another version than `SCORE_CACHE_VERSION` is created again, so that
     `scoring_worker.ScoringWorker.update_all_submissions` scores all files again.
 
-    The scorings of deleted submissions are deleted by
-    `delete_scorings_of_deleted_submissions`, since a foreign key cannot refer to the archive
-    database.
+    The scorings of deleted submissions stay until `delete_scorings_of_deleted_submissions` at
+    the next start of the server, since a foreign key cannot refer to the archive database. They
+    are not read, since submission ids are not reused.
 
     Raises:
         ValueError: If the tables of the cache differ from those of its version
@@ -430,11 +430,8 @@ class ScoreStore:
 
     def delete_scorings_of_deleted_submissions(self) -> None:
         """Delete the scorings of the submissions that are no longer in the archive, with their
-        scores.
-
-        One statement reads the archive and deletes, so a scoring that is stored before a
-        deletion of its submission is deleted either now or by a call after the deletion.
-        """
+        scores. One statement reads the archive and deletes, so a submission that is added
+        meanwhile keeps its scoring."""
         with connect(self.database_path) as connection:
             connection.execute("ATTACH DATABASE ? AS archive", (str(self.archive_database_path),))
             connection.execute("DELETE FROM submission_scorings WHERE submission_id NOT IN"
@@ -468,9 +465,7 @@ class ScoreStore:
     def set_scoring(self, scoring: SubmissionScoring,
                     reports: T.Mapping[str, T.Mapping[str, T.Any]],
                     resamples: T.Mapping[str, ie.MetricValues[np.ndarray]]) -> None:
-        """Store a scoring, replacing the previous one of the submission. If the submission has
-        been deleted, e.g. while it was scored, the scoring is deleted again
-        (`delete_scorings_of_deleted_submissions`).
+        """Store a scoring, replacing the previous one of the submission.
 
         Args:
             reports: Evaluation set name -> its `evaluation_report.to_json_dict` document, for
@@ -504,7 +499,6 @@ class ScoreStore:
                      json.dumps(list(scores.missing_segment_ids)),
                      json.dumps(reports[scores.evaluation_set]),
                      resamples_to_bytes(resamples[scores.evaluation_set])))
-        self.delete_scorings_of_deleted_submissions()
 
     def get_score_report(self, submission_id: int,
                          evaluation_set: str) -> dict[str, T.Any] | None:
@@ -521,7 +515,7 @@ class ScoreStore:
         """Return the resampled values (`resample_result`) of a submission on an evaluation set.
 
         Raises:
-            LookupError: If they are not stored for the set with this fingerprint, e.g. since the
+            NotFoundError: If they are not stored for the set with this fingerprint, e.g. since the
                 submission has been deleted or scored again since its scores were read.
         """
         with connect(self.database_path) as connection:
@@ -530,8 +524,8 @@ class ScoreStore:
                 " evaluation_set = ? AND evaluation_set_fingerprint = ?",
                 (submission_id, evaluation_set, evaluation_set_fingerprint)).fetchone()
         if row is None:
-            raise LookupError(f"File #{submission_id} has no resamples on the {evaluation_set}"
-                              f" set that it was scored on.")
+            raise NotFoundError(f"File #{submission_id} has no resamples on the {evaluation_set}"
+                                f" set that it was scored on.")
         return resamples_from_bytes(row["resamples"])
 
 

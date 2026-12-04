@@ -19,7 +19,6 @@ from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server import uploads
 from irap_evaluation_server.uploads import (
-    apply_upload,
     is_archive_upload,
     plan_upload,
     read_upload_headers,
@@ -122,9 +121,11 @@ def test_discarded_upload_keeps_only_the_uploaded_file(archive, dataset_contexts
 def test_upload_of_an_archive(archive, two_split_contexts, tmp_path):
     planned = plan_archive(archive, two_split_contexts,
                            make_model_files(two_split_contexts, model_seed=1), tmp_path)
-    member_sha256s = read_member_sha256s(planned.uploaded_path)
-    submissions = apply_upload(archive, planned, submitter="Alice")
+    [uploaded_path] = planned.consumed_paths
+    member_sha256s = read_member_sha256s(uploaded_path)
+    submissions = planned.apply(archive, submitter="Alice")
 
+    # The extracted files are stored, and the uploaded archive is removed.
     assert not list(archive.uploads_dir.iterdir())
     assert [(s.split, s.label, s.model.description) for s in submissions] == [
         (SPLIT, "m/seed1", "all splits"), (OTHER_SPLIT, "m/seed1", "all splits")]
@@ -166,7 +167,7 @@ def test_read_upload_headers_refuses_invalid_files(archive, two_split_contexts, 
 def test_archive_seed_replaces_the_seeds_of_all_files(archive, two_split_contexts, tmp_path):
     planned = plan_archive(archive, two_split_contexts,
                            make_model_files(two_split_contexts, model_seed=1), tmp_path, seed=5)
-    submissions = apply_upload(archive, planned, submitter="Alice")
+    submissions = planned.apply(archive, submitter="Alice")
     assert [s.label for s in submissions] == ["m/seed5", "m/seed5"]
     for submission in submissions:
         stored = ie.read_predictions(archive.get_predictions_path(submission.id))
@@ -190,7 +191,7 @@ def test_files_with_unknown_training_data_adopt_the_methods(archive, two_split_c
         f"{split}: The file's {name} are unknown, so they are the method's: {value}."
         for split in (SPLIT, OTHER_SPLIT)
         for name, value in [("training splits", "train"), ("other training datasets", "iRAP-BH")]]
-    for submission in apply_upload(archive, planned, submitter="Al"):
+    for submission in planned.apply(archive, submitter="Al"):
         stored = ie.read_predictions(archive.get_predictions_path(submission.id))
         assert stored.header.model == submission.model_info
         assert (submission.training_splits, submission.other_training_datasets) == (

@@ -8,7 +8,7 @@ import typing as T
 
 import irap_evaluation as ie
 from fastapi import Request
-from nicegui import run, ui
+from nicegui import ui
 
 from ..accounts import can_write
 from ..archive import ActionLogEntry, ModelArchive, describe_description_change
@@ -52,6 +52,7 @@ from ..components.score_tables import (
     make_method_scores_html,
     make_method_scores_note_html,
 )
+from ..database import NotFoundError
 from ..datasets import DatasetContext, format_context_window
 from ..display_settings import DisplaySettingsStore
 from ..method_ranking import ShownMetrics
@@ -91,7 +92,7 @@ class _MethodSnapshot:
             with_actions: Whether to load the actions, which are otherwise empty.
 
         Raises:
-            LookupError: See `ModelArchive.get_method_models`.
+            NotFoundError: See `ModelArchive.get_method_models`.
         """
         models = archive.get_method_models(dataset, method_name)
         [group] = summarize_models_by_method(
@@ -157,16 +158,14 @@ class _MethodPage:
         self.refreshes: list[T.Callable[[], None]] = []
 
     async def run_change(self, change: T.Callable[[str], T.Any], status_label: ui.label) -> None:
-        """Run a change of the method (`run_change_in_thread`), rescore what it affects and
-        show the method as it is then, also after a refused change, e.g. of a method that another
-        user has changed. Go to the Models page if the method no longer has models.
+        """Run a change of the method (`run_change_in_thread`), and show the method as it is
+        then, also after a refused change, e.g. of a method that another user has changed. Go to
+        the Models page if the method no longer has models.
 
         Args:
             change: Gets the actor (`get_actor`).
         """
-        if await run_change_in_thread(change, self.get_actor, status_label):
-            await run.io_bound(self.worker.update_method_submissions, self.dataset,
-                               self.method_name)
+        await run_change_in_thread(change, self.get_actor, status_label)
         snapshot = await load_after_change(
             functools.partial(_MethodSnapshot.load, self.archive, self.dataset, self.method_name,
                               self.can_write),
@@ -378,7 +377,7 @@ def register_method_page(archive: ModelArchive,
                 dataset = parse_dataset(query, dataset_contexts)
                 snapshot = _MethodSnapshot.load(archive, dataset, query.get("method", ""),
                                                 can_write(account))
-            except (ValueError, LookupError) as e:
+            except (ValueError, NotFoundError) as e:
                 ui.label(str(e)).classes("error")
                 return
             page = _MethodPage(archive, dataset_contexts[dataset], worker,

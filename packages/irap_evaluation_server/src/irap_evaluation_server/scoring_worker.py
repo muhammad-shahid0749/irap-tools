@@ -14,7 +14,8 @@ import typing as T
 import irap_evaluation as ie
 import numpy as np
 
-from .archive import Model, ModelArchive, Submission
+from .archive import ModelArchive, Submission
+from .database import NotFoundError
 from .datasets import EVALUATION_SET_NAMES, DatasetContext
 from .method_scores import (
     MethodScores,
@@ -96,7 +97,7 @@ class ScoringWorker:
     (`run_pending`, e.g. in tests).
 
     Pages read the scorings from the store and the resampled values of methods with
-    `get_method_resamples`, and report changed submissions with `update_model_submissions`.
+    `get_method_resamples`, and queue new submissions with `enqueue_submissions`.
     """
 
     def __init__(self, archive: ModelArchive, store: ScoreStore,
@@ -120,11 +121,6 @@ class ScoringWorker:
             maxsize=NUM_CACHED_METHOD_RESAMPLES)(self._compute_method_resamples)
 
     # Queue ########################################################################################
-
-    def _enqueue(self, submission_id: int) -> None:
-        with self._condition:
-            self._queued_ids.setdefault(submission_id)
-            self._condition.notify_all()
 
     def _pop_queued_id(self, block: bool) -> int | None:
         """Pop the id of the next submission to score and mark it as running. Return None if
@@ -238,7 +234,7 @@ class ScoringWorker:
     def _score(self, submission_id: int) -> None:
         try:
             submission = self.archive.get_submission(submission_id)
-        except LookupError:  # Deleted since it was queued.
+        except NotFoundError:  # Deleted since it was queued.
             return
         context = self._get_context(submission)
         # Current if it was queued again while it was being scored.
@@ -254,34 +250,24 @@ class ScoringWorker:
                 submission_id, "error", _format_unexpected_error(e), self.settings), {}, {}
         self.store.set_scoring(scoring, reports, resamples)
 
-    def update_submissions(self, submissions: T.Collection[Submission]) -> None:
-        """Delete the scorings of deleted submissions
-        (`ScoreStore.delete_scorings_of_deleted_submissions`), and queue the scoring of the
-        submissions whose scoring is not current, e.g. after they are added.
-
-        Args:
-            submissions: As they are in the archive after the change.
-        """
-        self.store.delete_scorings_of_deleted_submissions()
-        current = self.get_current_scorings(submissions)
-        for submission in submissions:
-            if self._get_context(submission) is not None and submission.id not in current:
-                self._enqueue(submission.id)
-
-    def update_model_submissions(self, model: Model) -> None:
-        """Call `update_submissions` with all submissions of a model after a change, e.g. an
-        upload that replaced some of them."""
-        self.update_submissions(self.archive.list_model_submissions(model.id))
-
-    def update_method_submissions(self, dataset: str, method_name: str) -> None:
-        """Call `update_submissions` with all submissions of a method on a dataset after a
-        change, e.g. a deletion of the method."""
-        self.update_submissions(self.archive.list_method_submissions(dataset, method_name))
+    def enqueue_submissions(self, submission_ids: T.Iterable[int]) -> None:
+        """Queue the scoring of submissions, e.g. new ones (`ModelArchive.apply_model_update`).
+        Other archive changes keep the scorings current."""
+        with self._condition:
+            for submission_id in submission_ids:
+                self._queued_ids.setdefault(submission_id)
+            self._condition.notify_all()
 
     def update_all_submissions(self) -> None:
-        """Call `update_submissions` with every submission, e.g. at the start of the
-        server, since the metadata, the settings or the scoring code may have changed."""
-        self.update_submissions(self.archive.list_submissions())
+        """Delete the scorings of deleted submissions
+        (`ScoreStore.delete_scorings_of_deleted_submissions`), and queue the scoring of the
+        submissions whose scoring is not current, at the start of the server, since the metadata,
+        the settings or the scoring code may have changed."""
+        self.store.delete_scorings_of_deleted_submissions()
+        submissions = self.archive.list_submissions()
+        current = self.get_current_scorings(submissions)
+        self.enqueue_submissions(s.id for s in submissions
+                                 if self._get_context(s) is not None and s.id not in current)
 
     # Resampled values #############################################################################
 
@@ -313,7 +299,7 @@ class ScoringWorker:
         """
         try:
             model_resamples = [self._get_model_resamples(*m) for m in models]
-        except LookupError:
+        except NotFoundError:
             return None
         return combine_method_resamples(method_name, model_resamples, attributes, metric_names,
                                         self.settings.bootstrap_seed)

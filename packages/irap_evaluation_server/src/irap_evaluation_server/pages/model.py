@@ -14,7 +14,7 @@ from pathlib import Path
 import irap_evaluation as ie
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from nicegui import app, run, ui
+from nicegui import app, ui
 from starlette.background import BackgroundTask
 
 from ..accounts import Account, can_see_class_scores, can_write
@@ -91,6 +91,7 @@ from ..components.score_tables import (
     make_model_scores_note_html,
 )
 from ..components.split_scores_panel import ShownSplitScores, create_split_scores_panel
+from ..database import NotFoundError
 from ..datasets import DatasetContext, format_context_window
 from ..display_settings import DisplaySettingsStore
 from ..method_ranking import ShownMetrics
@@ -120,7 +121,7 @@ class _ModelSnapshot:
     def load(cls, archive: ModelArchive, model_id: int) -> T.Self:
         """
         Raises:
-            LookupError: If there is no such model.
+            NotFoundError: If there is no such model.
         """
         return cls(archive.get_model(model_id), archive.list_model_submissions(model_id),
                    archive.list_actions(model_ids=[model_id]))
@@ -218,19 +219,17 @@ class _ModelPage:
         self.refreshes: list[T.Callable[[], T.Any]] = []
 
     async def run_change(self, change: T.Callable[[str], T.Any], status_label: ui.label) -> None:
-        """Run a change of the model (`run_change_in_thread`), rescore what it affects and show
-        the model as it is then, also after a refused change, e.g. of a model that another user
-        has changed. Go to the Models page if the model has been deleted.
+        """Run a change of the model (`run_change_in_thread`), and show the model as it is then,
+        also after a refused change, e.g. of a model that another user has changed. Go to the
+        Models page if the model has been deleted.
 
         Args:
             change: Gets the actor (`get_actor`).
         """
-        model = self.snapshot.model
-        if await run_change_in_thread(change, self.get_actor, status_label):
-            await run.io_bound(self.worker.update_model_submissions, model)
+        await run_change_in_thread(change, self.get_actor, status_label)
         snapshot = await load_after_change(
             functools.partial(_ModelSnapshot.load, self.archive, self.model_id),
-            get_models_path(model.dataset), self.client)
+            get_models_path(self.snapshot.model.dataset), self.client)
         if snapshot is not None:
             self.snapshot = snapshot
             await run_refreshes(self.refreshes)
@@ -545,7 +544,7 @@ def register_model_page(archive: ModelArchive,
     def download_model_predictions(model_id: int) -> FileResponse:
         try:
             model = archive.get_model(model_id)
-        except LookupError as e:
+        except NotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
 
         def write_zip(path: Path) -> None:
@@ -561,7 +560,7 @@ def register_model_page(archive: ModelArchive,
     def download_scores(submission_id: int, evaluation_set: str) -> JSONResponse:
         try:
             submission = archive.get_submission(submission_id)
-        except LookupError as e:
+        except NotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
         report = worker.store.get_score_report(submission_id, evaluation_set)
         # Without the configuration of the dataset, it is not known whether the split is
@@ -586,7 +585,7 @@ def register_model_page(archive: ModelArchive,
         with create_page_frame(MODELS_PATH, account):
             try:
                 snapshot = _ModelSnapshot.load(archive, model_id)
-            except LookupError as e:
+            except NotFoundError as e:
                 ui.label(str(e)).classes("error")
                 return
             page = _ModelPage(archive, dataset_contexts, worker, coding_tables,

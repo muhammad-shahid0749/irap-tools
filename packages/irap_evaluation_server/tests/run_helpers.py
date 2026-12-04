@@ -13,7 +13,7 @@ from synthetic_vietnam import DATASET, SPLIT, make_predictions, to_hard_predicti
 from irap_evaluation_server.archive import ModelArchive
 from irap_evaluation_server.method_scores import select_scored_models
 from irap_evaluation_server.scoring import score_predictions
-from irap_evaluation_server.uploads import apply_upload, plan_upload
+from irap_evaluation_server.uploads import plan_upload
 
 #: The second split of the `two_split_contexts` fixture.
 OTHER_SPLIT = "test"
@@ -67,7 +67,7 @@ def assert_intervals_close(actual, expected):
 
 def score_and_get_models(worker, submission_ids, evaluation_set="reference"):
     """Score the submissions with the worker. Return the scored models of all submissions."""
-    worker.update_submissions([worker.archive.get_submission(i) for i in submission_ids])
+    worker.enqueue_submissions(submission_ids)
     worker.run_pending()
     submissions = worker.archive.list_submissions()
     return select_scored_models(submissions, worker.get_current_scorings(submissions),
@@ -109,7 +109,7 @@ def add_model(archive, dataset_contexts, predictions, description=None):
     planned = plan_upload(archive, dataset_contexts, write_upload(archive, predictions),
                           file_name="model.parquet", missing_segment_policy="invalid",
                           description=description)
-    [submission] = apply_upload(archive, planned, submitter="Al")
+    [submission] = planned.apply(archive, submitter="Al")
     return submission
 
 

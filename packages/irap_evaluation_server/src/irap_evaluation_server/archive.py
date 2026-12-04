@@ -5,7 +5,8 @@ A model (`Model`) is one model of a method on a dataset, e.g. one trained networ
 its dataset, method name and seed. Its submissions (`Submission`) are its prediction files, at most
 one per split. A submission of a split that the model already has replaces the old one, which is
 deleted. Deletion is permanent: deleting a submission removes its row and its file, and the score
-cache then deletes its scores (`scoring.ScoreStore.delete_scorings_of_deleted_submissions`).
+cache deletes its scores at the next start of the server
+(`scoring.ScoreStore.delete_scorings_of_deleted_submissions`).
 Deleting a model removes it with all its submissions, and deleting a method removes all its models
 on a dataset. The last submission of a model is deleted only with the model, so each model has a
 submission. The action log keeps the actions on deleted models and submissions. Each action
@@ -52,6 +53,7 @@ import irap_evaluation as ie
 
 from .database import (
     Migration,
+    NotFoundError,
     begin_write,
     connect,
     get_database_path,
@@ -702,11 +704,48 @@ def _get_method_display_name(headers: T.Iterable[ie.PredictionHeader]) -> str | 
     return next(iter(names), None)
 
 
-def discard_model_update(update: ModelUpdate) -> None:
-    """Remove the files of the new submissions of an update that is not applied, or those that
-    remain after it is applied (the others are moved into the archive)."""
-    for new in update.new_submissions:
-        new.file_path.unlink(missing_ok=True)
+@dc.dataclass(frozen=True)
+class PlannedModelUpdate:
+    """A model update with the files that were made for it, e.g. the files of an ensemble or an
+    upload rewritten with another seed (`ensembles.prepare_ensemble`, `uploads.plan_upload`).
+
+    Attributes:
+        temporary_paths: The files made for the update, which `discard` removes after the update
+            is applied (`apply`) or dropped. Those of applied new submissions have been moved
+            into the archive.
+        consumed_paths: The input files of the update, e.g. an uploaded file, which `apply`
+            removes after the update is stored. `discard` keeps them, so that a refused or
+            cancelled update can be planned again.
+    """
+
+    update: ModelUpdate
+    temporary_paths: tuple[Path, ...]
+    consumed_paths: tuple[Path, ...] = ()
+
+    @property
+    def notes(self) -> list[str]:
+        """The notes of the files (`NewSubmission.notes`), with their splits."""
+        return [f"{new.header.split}: {note}" for new in self.update.new_submissions
+                for note in new.notes]
+
+    def apply(self, archive: "ModelArchive", *, submitter: str) -> list[Submission]:
+        """Apply the update (`ModelArchive.apply_model_update`) and discard it. Remove the
+        consumed files if the update is stored.
+
+        Raises:
+            ValueError: See `ModelArchive.apply_model_update`.
+        """
+        try:
+            submissions = archive.apply_model_update(self.update, submitter=submitter)
+        finally:
+            self.discard()
+        for path in self.consumed_paths:  # Unless moved into the archive.
+            path.unlink(missing_ok=True)
+        return submissions
+
+    def discard(self) -> None:
+        for path in self.temporary_paths:
+            path.unlink(missing_ok=True)
 
 
 class _DryRunFinished(Exception):
@@ -811,7 +850,7 @@ def _check_seed(seed: int | None) -> int:
 def _get_model(connection: sqlite3.Connection, model_id: int) -> Model:
     row = connection.execute(f"{_MODEL_QUERY} WHERE m.id = ?", (model_id,)).fetchone()
     if row is None:
-        raise LookupError(f"There is no model #{model_id}.")
+        raise NotFoundError(f"There is no model #{model_id}.")
     return _to_model(row)
 
 
@@ -829,14 +868,14 @@ def _get_method_models(connection: sqlite3.Connection, dataset: str,
         f"{_MODEL_QUERY} WHERE m.dataset = ? AND m.method_name = ? ORDER BY m.id",
         (dataset, method_name))
     if not (models := [_to_model(row) for row in rows]):
-        raise LookupError(f"The method {method_name!r} has no models on {dataset}.")
+        raise NotFoundError(f"The method {method_name!r} has no models on {dataset}.")
     return models
 
 
 def _get_submission(connection: sqlite3.Connection, submission_id: int) -> Submission:
     row = connection.execute(f"{_SUBMISSION_QUERY} WHERE s.id = ?", (submission_id,)).fetchone()
     if row is None:
-        raise LookupError(f"There is no file #{submission_id}.")
+        raise NotFoundError(f"There is no file #{submission_id}.")
     return _to_submission(row)
 
 
@@ -1135,7 +1174,7 @@ class ModelArchive:
     def get_model(self, model_id: int) -> Model:
         """
         Raises:
-            LookupError: If there is no such model, e.g. since it has been deleted.
+            NotFoundError: If there is no such model, e.g. since it has been deleted.
         """
         with connect(self.database_path) as connection:
             return _get_model(connection, model_id)
@@ -1153,7 +1192,7 @@ class ModelArchive:
     def get_submission(self, submission_id: int) -> Submission:
         """
         Raises:
-            LookupError: If there is no such submission, e.g. since it has been deleted.
+            NotFoundError: If there is no such submission, e.g. since it has been deleted.
         """
         with connect(self.database_path) as connection:
             return _get_submission(connection, submission_id)
@@ -1162,7 +1201,7 @@ class ModelArchive:
         """Return the models of a method on a dataset, by id.
 
         Raises:
-            LookupError: If the method has no models on the dataset, e.g. since they have been
+            NotFoundError: If the method has no models on the dataset, e.g. since they have been
                 deleted.
         """
         with connect(self.database_path) as connection:
@@ -1396,7 +1435,7 @@ class ModelArchive:
         Return it as it was.
 
         Raises:
-            LookupError: If there is no such submission, e.g. since another user deleted it.
+            NotFoundError: If there is no such submission, e.g. since another user deleted it.
             ValueError: If `actor` is empty, or it is the last submission of its model, which is
                 deleted with `delete_model` instead.
         """
@@ -1418,7 +1457,7 @@ class ModelArchive:
         dataset remains. Return the deleted submissions.
 
         Raises:
-            LookupError: If there is no such model, e.g. since another user deleted it.
+            NotFoundError: If there is no such model, e.g. since another user deleted it.
             ValueError: If `actor` is empty.
         """
         actor = _check_actor(actor)
@@ -1434,7 +1473,7 @@ class ModelArchive:
         their display name. Return the deleted submissions.
 
         Raises:
-            LookupError: If the method has no models on the dataset, e.g. since another user
+            NotFoundError: If the method has no models on the dataset, e.g. since another user
                 deleted them.
             ValueError: If `actor` is empty.
         """
@@ -1453,7 +1492,7 @@ class ModelArchive:
         one model.
 
         Raises:
-            LookupError: If there is no such model.
+            NotFoundError: If there is no such model.
         """
         with connect(self.database_path) as connection:
             _get_model(connection, model_id)
@@ -1467,7 +1506,7 @@ class ModelArchive:
         """Change the description of a model and log it.
 
         Raises:
-            LookupError: If there is no such model.
+            NotFoundError: If there is no such model.
             ValueError: If `actor` is empty, or the description is unchanged.
         """
         actor = _check_actor(actor)
@@ -1488,7 +1527,7 @@ class ModelArchive:
             The models of the method, with the new description, by id.
 
         Raises:
-            LookupError: If the method has no models on the dataset.
+            NotFoundError: If the method has no models on the dataset.
             ValueError: If `actor` is empty, or all models already have the description.
         """
         actor = _check_actor(actor)
@@ -1513,7 +1552,7 @@ class ModelArchive:
             The models of the method, with the new display name, by id.
 
         Raises:
-            LookupError: If the method has no models on the dataset.
+            NotFoundError: If the method has no models on the dataset.
             ValueError: If `actor` is empty, or the display name is unchanged.
         """
         actor = _check_actor(actor)
@@ -1540,7 +1579,7 @@ class ModelArchive:
             The submissions of the method, newest first.
 
         Raises:
-            LookupError: If the method has no models on the dataset.
+            NotFoundError: If the method has no models on the dataset.
             ValueError: If `actor` is empty, or the training data is unchanged.
             irap_evaluation.PredictionFormatError: If the training data is invalid, e.g. has a
                 split both as a training and an early stopping split, or the other training

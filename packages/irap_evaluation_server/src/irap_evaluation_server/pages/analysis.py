@@ -84,7 +84,7 @@ from ..components.routes import (
 )
 from ..components.row_sorting import SORT_CLICK_JS_HANDLER
 from ..components.score_tables import format_optional_metric_value
-from ..database import get_utc_now
+from ..database import NotFoundError, get_utc_now
 from ..datasets import DatasetContext
 from ..image_previews import make_image_preview
 from ..label_errors import (
@@ -237,7 +237,7 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
         try:
             predictions = make_review_predictions(label_reviews.get_reviews(dataset),
                                                   full_set, get_utc_now())
-        except LookupError as e:  # No label of the split is reviewed.
+        except NotFoundError as e:  # No label of the split is reviewed.
             raise HTTPException(status_code=404, detail=str(e)) from e
         return make_prepared_download_response(
             worker.archive.make_download_path(PREDICTIONS_SUFFIX),

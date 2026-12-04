@@ -6,7 +6,6 @@ import pytest
 from run_helpers import OTHER_SPLIT, add_model, make_model, with_split
 from synthetic_vietnam import DATASET, SPLIT
 
-from irap_evaluation_server.archive import discard_model_update
 from irap_evaluation_server.ensembles import (
     EnsembleMember,
     plan_ensemble,
@@ -54,12 +53,12 @@ def test_plan(archive, submissions):
 def test_create_ensemble(archive, two_split_contexts, submissions):
     members = [member(submissions, "a", 2.0), member(submissions, "b")]
     plan = plan_ensemble(archive.list_submissions(), DATASET, members, SPLITS)
-    update = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
-                              method_display_name="Ensemble", seed=7,
-                              segment_combination="same", attribute_combination="same",
-                              description="test", missing_segment_policy="invalid")
-    assert update.confirmations == []
-    created = archive.apply_model_update(update, submitter="Bo")
+    planned = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
+                               method_display_name="Ensemble", seed=7,
+                               segment_combination="same", attribute_combination="same",
+                               description="test", missing_segment_policy="invalid")
+    assert planned.update.confirmations == []
+    created = planned.apply(archive, submitter="Bo")
     assert [(s.split, s.label, s.shown_label, s.model.description) for s in created] == [
         (SPLIT, "ens/seed7", "Ensemble/seed7", "test"),
         (OTHER_SPLIT, "ens/seed7", "Ensemble/seed7", "test")]
@@ -84,12 +83,12 @@ def test_create_ensemble(archive, two_split_contexts, submissions):
     assert not list(archive.uploads_dir.iterdir())
 
     # The model exists now, so another ensemble with its name and seed replaces its files.
-    update = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
-                              method_display_name=None, seed=7,
-                              segment_combination="same", attribute_combination="same",
-                              description=None, missing_segment_policy="invalid")
-    assert len(update.confirmations) == 2
-    discard_model_update(update)
+    planned = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name="ens",
+                               method_display_name=None, seed=7,
+                               segment_combination="same", attribute_combination="same",
+                               description=None, missing_segment_policy="invalid")
+    assert len(planned.update.confirmations) == 2
+    planned.discard()
     assert not list(archive.uploads_dir.iterdir())
 
 
@@ -97,11 +96,11 @@ def test_an_ensemble_gets_the_default_method_name(archive, two_split_contexts, s
     plan = plan_ensemble(archive.list_submissions(), DATASET,
                          [member(submissions, "b"), member(submissions, "a")], SPLITS)
     assert plan.make_model_info().method_name == "a_seed1+b_seed0"
-    update = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name=None,
-                              method_display_name=None, seed=0,
-                              segment_combination="same", attribute_combination="same",
-                              description=None, missing_segment_policy="invalid")
-    created = archive.apply_model_update(update, submitter="Bo")
+    planned = prepare_ensemble(archive, two_split_contexts[DATASET], plan, method_name=None,
+                               method_display_name=None, seed=0,
+                               segment_combination="same", attribute_combination="same",
+                               description=None, missing_segment_policy="invalid")
+    created = planned.apply(archive, submitter="Bo")
     assert {(s.label, s.model.method_display_name) for s in created} == {
         ("a_seed1+b_seed0/seed0", None)}
 
@@ -116,14 +115,15 @@ def _prepare(archive, two_split_contexts, submissions, names):
 
 
 def test_an_ensemble_replaces_all_files_of_its_model(archive, two_split_contexts, submissions):
-    [first, second] = archive.apply_model_update(
-        _prepare(archive, two_split_contexts, submissions, "ab"), submitter="Bo")
+    [first, second] = _prepare(archive, two_split_contexts, submissions, "ab").apply(
+        archive, submitter="Bo")
     # c has no file of OTHER_SPLIT, so the ensemble of a and c has only SPLIT.
-    update = _prepare(archive, two_split_contexts, submissions, "ac")
+    planned = _prepare(archive, two_split_contexts, submissions, "ac")
+    update = planned.update
     assert (list(update.replaced), list(update.replaced_other_splits)) == ([SPLIT], [OTHER_SPLIT])
     assert any(f"Permanently deletes the {OTHER_SPLIT} prediction file #{second.id}" in c
                for c in update.confirmations)
-    [third] = archive.apply_model_update(update, submitter="Bo")
+    [third] = planned.apply(archive, submitter="Bo")
     assert archive.list_submissions() == [third, *archive.list_submissions()[1:]]
     assert archive.list_model_submissions(third.model.id) == [third]
     assert not archive.get_predictions_path(second.id).parent.exists()
@@ -135,28 +135,26 @@ def test_an_ensemble_replaces_all_files_of_its_model(archive, two_split_contexts
 
 
 def test_an_ensemble_is_refused_if_a_member_changes(archive, two_split_contexts, submissions):
-    update = _prepare(archive, two_split_contexts, submissions, "ab")
+    planned = _prepare(archive, two_split_contexts, submissions, "ab")
     archive.delete_submission(submissions[("b", OTHER_SPLIT)].id, actor="Al")
     with pytest.raises(ValueError, match=f"{OTHER_SPLIT} file #.* of b/seed0, which the new files"
                                          f" are made of, has been replaced or deleted"):
-        archive.apply_model_update(update, submitter="Bo")
-    discard_model_update(update)
+        planned.apply(archive, submitter="Bo")
+    assert not list(archive.uploads_dir.iterdir())
 
 
 def test_an_ensemble_is_refused_if_its_model_gets_another_split(archive, two_split_contexts,
                                                                  submissions):
-    archive.apply_model_update(_prepare(archive, two_split_contexts, submissions, "ac"),
-                               submitter="Bo")
-    update = _prepare(archive, two_split_contexts, submissions, "ac")
+    _prepare(archive, two_split_contexts, submissions, "ac").apply(archive, submitter="Bo")
+    planned = _prepare(archive, two_split_contexts, submissions, "ac")
     # Another user adds a file of the other split meanwhile.
     other = _prepare(archive, two_split_contexts, submissions, "ab")
     archive.apply_model_update(archive.plan_model_update(
-        [n for n in other.new_submissions if n.split == OTHER_SPLIT], action="upload",
+        [n for n in other.update.new_submissions if n.split == OTHER_SPLIT], action="upload",
         description=None), submitter="Al")
-    discard_model_update(other)
+    other.discard()
     with pytest.raises(ValueError, match="files of ens/seed0 have changed"):
-        archive.apply_model_update(update, submitter="Bo")
-    discard_model_update(update)
+        planned.apply(archive, submitter="Bo")
 
 
 def test_ensemble_files_are_removed_if_it_fails(archive, two_split_contexts, submissions,

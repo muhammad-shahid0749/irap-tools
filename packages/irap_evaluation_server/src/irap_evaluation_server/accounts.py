@@ -23,7 +23,14 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import DOWNLOAD_LEVELS
-from .database import Migration, begin_write, connect, get_utc_now, initialize_schema
+from .database import (
+    Migration,
+    NotFoundError,
+    begin_write,
+    connect,
+    get_utc_now,
+    initialize_schema,
+)
 
 Permission = T.Literal["view", "write", "admin"]
 #: From the least to the most.
@@ -220,10 +227,10 @@ def get_account(connection: sqlite3.Connection, name: str) -> Account:
     """Return an account, whose name may differ from `name` in case.
 
     Raises:
-        LookupError: If there is no such account.
+        NotFoundError: If there is no such account.
     """
     if (account := _find_account(connection, name)) is None:
-        raise LookupError(f"There is no account {name!r}.")
+        raise NotFoundError(f"There is no account {name!r}.")
     return account
 
 
@@ -236,7 +243,7 @@ def get_account_changed_by_admin(connection: sqlite3.Connection, name: str, acto
 
     Raises:
         ValueError: If `actor` is not an admin, e.g. after another admin changed it.
-        LookupError: If there is no such account.
+        NotFoundError: If there is no such account.
     """
     if not is_admin(_find_account(connection, actor)):
         raise ValueError(refusal)
@@ -333,7 +340,7 @@ class AccountStore:
         Raises:
             ValueError: If `permission` is not one of `PERMISSIONS`, `actor` is not an admin, or
                 no admin would remain.
-            LookupError: If there is no such account.
+            NotFoundError: If there is no such account.
         """
         if permission not in PERMISSIONS:
             raise ValueError(f"The permission must be one of {PERMISSIONS}, got {permission!r}.")
@@ -355,7 +362,7 @@ class AccountStore:
 
         Raises:
             ValueError: If `actor` is not an admin, or no admin would remain.
-            LookupError: If there is no such account.
+            NotFoundError: If there is no such account.
         """
         with begin_write(self.database_path) as connection:
             account = get_account_changed_by_admin(connection, name, actor)

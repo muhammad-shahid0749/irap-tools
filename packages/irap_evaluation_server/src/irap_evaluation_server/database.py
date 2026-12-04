@@ -19,6 +19,12 @@ _logger = logging.getLogger(__name__)
 Migration = T.Callable[[sqlite3.Connection], T.Callable[[], None] | None]
 
 
+class NotFoundError(LookupError):
+    """A record that a store looks up does not exist, e.g. a deleted model. Callers catch it
+    rather than `LookupError`, so that a `KeyError` or `IndexError` of a bug is not taken for a
+    missing record."""
+
+
 def get_utc_now() -> datetime:
     """Return the current time in UTC, to whole seconds."""
     return datetime.now(UTC).replace(microsecond=0)

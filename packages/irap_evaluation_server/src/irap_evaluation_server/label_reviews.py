@@ -17,7 +17,14 @@ import numpy as np
 from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary
 
 from .archive import DATASET_RENAMES
-from .database import Migration, begin_write, connect, get_utc_now, initialize_schema
+from .database import (
+    Migration,
+    NotFoundError,
+    begin_write,
+    connect,
+    get_utc_now,
+    initialize_schema,
+)
 
 DATABASE_FILE_NAME = "label_reviews.sqlite3"
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
@@ -222,7 +229,7 @@ def make_review_predictions(reviews: T.Mapping[LabelKey, LabelReview],
         reviews: The corrections of the dataset (`LabelReviewStore.get_reviews`).
 
     Raises:
-        LookupError: If no segment of the set has a correction that is not left out.
+        NotFoundError: If no segment of the set has a correction that is not left out.
     """
     vocabulary = evaluation_set.vocabulary
     segment_to_index = {s: i for i, s in enumerate(evaluation_set.segment_ids)}
@@ -234,7 +241,7 @@ def make_review_predictions(reviews: T.Mapping[LabelKey, LabelReview],
     if not exported:
         skipped_note = (f", apart from {len(skipped)} of attributes or classes that are not in"
                         f" its vocabulary" if skipped else "")
-        raise LookupError(f"No segment of {evaluation_set.dataset}/{evaluation_set.split} has a"
+        raise NotFoundError(f"No segment of {evaluation_set.dataset}/{evaluation_set.split} has a"
                           f" label review{skipped_note}.")
     segment_ids = list(dict.fromkeys(r.segment_id for r in exported))
     segment_to_position = {s: i for i, s in enumerate(segment_ids)}

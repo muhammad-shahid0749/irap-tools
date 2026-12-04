@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .accounts import Account, get_account, get_account_changed_by_admin, is_admin
 from .config import DOWNLOAD_LEVELS, DownloadLevel, includes_level
-from .database import begin_write, connect, get_utc_now
+from .database import NotFoundError, begin_write, connect, get_utc_now
 
 TOKEN_LIFETIME = timedelta(days=30)
 MAX_TOKEN_LABEL_LENGTH = 100
@@ -123,7 +123,7 @@ class DownloadAccessStore:
         Raises:
             ValueError: If `level` is unknown or `actor` is not an admin, e.g. after another
                 admin changed it.
-            LookupError: If there is no such account.
+            NotFoundError: If there is no such account.
         """
         if level is not None and level not in DOWNLOAD_LEVELS:
             raise ValueError(f"The level must be one of {DOWNLOAD_LEVELS} or None, got"
@@ -169,7 +169,7 @@ class DownloadAccessStore:
 
         Raises:
             ValueError: If the label is empty or longer than `MAX_TOKEN_LABEL_LENGTH`.
-            LookupError: If there is no such account.
+            NotFoundError: If there is no such account.
         """
         label = label.strip()
         if not label or len(label) > MAX_TOKEN_LABEL_LENGTH:
@@ -200,7 +200,7 @@ class DownloadAccessStore:
         """Delete a token of an account. Also delete the expired tokens.
 
         Raises:
-            LookupError: If the account has no such token.
+            NotFoundError: If the account has no such token.
         """
         with begin_write(self.database_path) as connection:
             deleted = connection.execute(
@@ -209,7 +209,7 @@ class DownloadAccessStore:
             connection.execute("DELETE FROM download_tokens WHERE expires_at <= ?",
                                (get_utc_now().isoformat(),))
         if not deleted:
-            raise LookupError(f"The account {account_name!r} has no token {token_id}.")
+            raise NotFoundError(f"The account {account_name!r} has no token {token_id}.")
 
     def find_token_account_name(self, token: str) -> str | None:
         """Return the name of the account of a token, or None if the token is unknown or has

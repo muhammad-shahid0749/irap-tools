@@ -2,18 +2,19 @@
 `ensembles`)."""
 
 import dataclasses as dc
+import functools
 import typing as T
 
 import irap_evaluation as ie
 from nicegui import run, ui
 
-from ..archive import Model, ModelArchive, Submission, discard_model_update
+from ..archive import Model, ModelArchive, Submission
 from ..datasets import DatasetContext
 from ..ensembles import EnsembleMember, EnsemblePlan, plan_ensemble, prepare_ensemble
 from ..model_listing import ModelSummary
 from ..scoring_worker import ScoringWorker
 from ..uploads import parse_optional_text, parse_seed
-from .confirmation_dialog import confirm_changes
+from .changes import store_model_update
 from .formatting import format_splits, make_truncated_model_link_html
 from .native_controls import (
     create_native_button,
@@ -236,31 +237,23 @@ class EnsembleForm:
         set_status(self._status_label, "Creating the ensemble…")
         self._set_creating(True)
         try:
-            created = await _create(
-                self.archive, self.dataset_contexts[plan.dataset], plan,
-                method_name=parse_optional_text(self.inputs.method_name),
-                method_display_name=parse_optional_text(self.inputs.display_name),
-                seed=seed, segment_combination=self.inputs.segment_combination,
-                attribute_combination=self.inputs.attribute_combination,
-                description=parse_optional_text(self.inputs.description),
-                missing_segment_policy=self.worker.settings.missing_segment_policy, actor=actor)
-        except ValueError as e:  # Also irap_evaluation.PredictionFormatError.
-            if not client.is_deleted:
-                set_status(self._status_label, str(e), is_error=True)
-            return
-        except Exception as e:
-            if not client.is_deleted:
-                set_status(self._status_label, f"Internal error: {e!r}. See the server log.",
-                           is_error=True)
-            raise
+            created = await store_model_update(
+                functools.partial(
+                    prepare_ensemble, self.archive, self.dataset_contexts[plan.dataset], plan,
+                    method_name=parse_optional_text(self.inputs.method_name),
+                    method_display_name=parse_optional_text(self.inputs.display_name),
+                    seed=seed, segment_combination=self.inputs.segment_combination,
+                    attribute_combination=self.inputs.attribute_combination,
+                    description=parse_optional_text(self.inputs.description),
+                    missing_segment_policy=self.worker.settings.missing_segment_policy),
+                "Ensemble", archive=self.archive, worker=self.worker, submitter=actor,
+                status_label=self._status_label)
         finally:
             if not client.is_deleted:
                 self._set_creating(False)
-        if created:
-            await run.io_bound(self.worker.update_model_submissions, created[0].model)
-        if client.is_deleted:
+        if created is None or client.is_deleted:  # Refused, or the server is stopping.
             return
-        if not created:  # Cancelled, or the server is stopping.
+        if not created:  # Cancelled.
             set_status(self._status_label, "The ensemble is not stored.")
             return
         self._status_label.set_text("")
@@ -313,45 +306,3 @@ class EnsembleForm:
                                                                self._on_create_clicked)
                     self._status_label = ui.label().classes("muted")
                 self._result_html = ui.html("", sanitize=False)
-
-
-async def _create(archive: ModelArchive, context: DatasetContext, plan: EnsemblePlan, *,
-                  method_name: str | None, method_display_name: str | None, seed: int | None,
-                  segment_combination: ie.MemberCombination,
-                  attribute_combination: ie.MemberCombination, description: str | None,
-                  missing_segment_policy: ie.MissingSegmentPolicy,
-                  actor: str) -> list[Submission]:
-    """Make the ensemble files (`ensembles.prepare_ensemble`), ask the user to confirm the
-    changes, if any, and store them.
-
-    Args:
-        method_name, method_display_name, segment_combination, attribute_combination,
-            description, missing_segment_policy: See `ensembles.prepare_ensemble`.
-        actor: The name of the signed-in account.
-
-    Returns:
-        The new submissions, or [] if the user cancelled, closed the page, or the server is
-        stopping.
-
-    Raises:
-        ValueError: See `ensembles.prepare_ensemble` and
-            `archive.ModelArchive.apply_model_update`.
-    """
-    client = ui.context.client
-    update = await run.io_bound(prepare_ensemble, archive, context, plan,
-                                method_name=method_name, method_display_name=method_display_name,
-                                seed=seed, segment_combination=segment_combination,
-                                attribute_combination=attribute_combination,
-                                description=description,
-                                missing_segment_policy=missing_segment_policy)
-    if update is None:  # The server is stopping.
-        return []
-    try:
-        if client.is_deleted:
-            return []
-        if update.confirmations and not await confirm_changes(
-                f"Ensemble {update.label} on {update.dataset}", update.confirmations, "Store"):
-            return []
-        return await run.io_bound(archive.apply_model_update, update, submitter=actor) or []
-    finally:
-        discard_model_update(update)  # The files that are not moved into the archive.

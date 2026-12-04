@@ -25,24 +25,29 @@ from irap_evaluation_server.archive import (
     get_description_summary,
     make_label_file_name,
 )
-from irap_evaluation_server.database import connect
-from irap_evaluation_server.uploads import apply_upload, plan_upload
+from irap_evaluation_server.database import NotFoundError, connect
+from irap_evaluation_server.uploads import plan_upload
 
 
-def plan(archive, dataset_contexts, predictions, **kwargs):
-    return plan_upload(archive, dataset_contexts, write_upload(archive, predictions),
+def plan_file(archive, dataset_contexts, uploaded_path, **kwargs):
+    return plan_upload(archive, dataset_contexts, uploaded_path,
                        file_name="m.predictions.parquet", missing_segment_policy="invalid",
                        **kwargs)
 
 
+def plan(archive, dataset_contexts, predictions, **kwargs):
+    return plan_file(archive, dataset_contexts, write_upload(archive, predictions), **kwargs)
+
+
 def test_upload_creates_a_model(archive, dataset_contexts):
     predictions = make_model(dataset_contexts, model_seed=1, training_splits=())
-    planned = plan(archive, dataset_contexts, predictions, description=" first model ")
+    uploaded_path = write_upload(archive, predictions)
+    planned = plan_file(archive, dataset_contexts, uploaded_path, description=" first model ")
     assert planned.update.model is None and planned.update.confirmations == []
-    uploaded_sha256 = hashlib.sha256(planned.uploaded_path.read_bytes()).hexdigest()
-    [submission] = apply_upload(archive, planned, submitter="Al")
+    uploaded_sha256 = hashlib.sha256(uploaded_path.read_bytes()).hexdigest()
+    [submission] = planned.apply(archive, submitter="Al")
 
-    assert not planned.uploaded_path.exists()
+    assert not uploaded_path.exists()  # Moved into the archive.
     stored_path = archive.get_predictions_path(submission.id)
     assert hashlib.sha256(stored_path.read_bytes()).hexdigest() == uploaded_sha256
     model = submission.model
@@ -78,10 +83,10 @@ def test_reupload_replaces_the_split(archive, dataset_contexts):
     # The dry run of the plan keeps the file.
     assert archive.get_submission(first.id) == first
     assert archive.get_predictions_path(first.id).exists()
-    [second] = apply_upload(archive, planned, submitter="Bo")
+    [second] = planned.apply(archive, submitter="Bo")
 
     assert second.model == first.model
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.get_submission(first.id)
     assert not archive.get_predictions_path(first.id).parent.exists()
     assert archive.list_submissions() == [second]
@@ -100,7 +105,7 @@ def test_description_change_needs_confirmation(archive, dataset_contexts):
     planned = plan(archive, dataset_contexts, predictions, description="second")
     assert any("Changes the description of m/seed0 from 'first' to 'second'" in c
                for c in planned.update.confirmations)
-    second = apply_upload(archive, planned, submitter="Al")[0]
+    second = planned.apply(archive, submitter="Al")[0]
     assert second.model.description == "second"
     assert [a.action for a in archive.list_actions()[:3]] == [
         "upload", "delete", "edit_description"]
@@ -136,7 +141,7 @@ def test_set_method_description(archive, dataset_contexts):
     cleared = archive.set_method_description(DATASET, "m", " ", actor="Bo")
     assert [m.description for m in cleared] == ["", ""]
     assert archive.get_model(first.model.id).description == ""
-    with pytest.raises(LookupError, match="no models"):
+    with pytest.raises(NotFoundError, match="no models"):
         archive.set_method_description(DATASET, "other", "O", actor="Bo")
 
 
@@ -157,15 +162,15 @@ def test_files_set_the_method_display_name(archive, dataset_contexts):
         make_model(dataset_contexts, model_seed=3), method_display_name="M"))
     assert any(f"Changes the display name of the method 'm' on {DATASET} from 'Model M' to 'M'" in c
                for c in planned.update.confirmations)
-    apply_upload(archive, planned, submitter="Al")
+    planned.apply(archive, submitter="Al")
     assert {m.label: m.method_display_name for m in archive.list_models()} == {
         "m/seed1": "M", "m/seed2": "M", "m/seed3": "M", "other/seed0": None}
 
 
 def test_an_entered_method_display_name_replaces_the_files(archive, dataset_contexts):
     predictions = with_model(make_model(dataset_contexts), method_display_name="From file")
-    [first] = apply_upload(archive, plan(archive, dataset_contexts, predictions,
-                                         method_display_name=" Entered "), submitter="Al")
+    [first] = plan(archive, dataset_contexts, predictions,
+                   method_display_name=" Entered ").apply(archive, submitter="Al")
     assert first.model.method_display_name == "Entered"
     stored = ie.read_predictions(archive.get_predictions_path(first.id))
     assert stored.header.model.method_display_name == "From file"
@@ -201,7 +206,7 @@ def test_set_method_display_name(archive, dataset_contexts):
             if a.action == "edit_method_display_name"] == [
         (first.model.id, {"old_display_name": "Model M", "display_name": None}),
         (first.model.id, {"old_display_name": None, "display_name": "Model M"})]
-    with pytest.raises(LookupError, match="no models"):
+    with pytest.raises(NotFoundError, match="no models"):
         archive.set_method_display_name(DATASET, "other", "O", actor="Bo")
     assert archive.get_method_models(DATASET, "m") == [m.model for m in (first, second)]
     assert [a.action for a in archive.list_actions(model_ids=[second.model.id])] == ["upload"]
@@ -213,15 +218,16 @@ def test_a_display_name_change_after_the_planning_is_refused(archive, dataset_co
     planned = plan(archive, dataset_contexts, make_model(dataset_contexts, model_seed=2))
     archive.set_method_display_name(DATASET, "m", "M", actor="Bo")
     with pytest.raises(ValueError, match="display name of the method 'm' has changed"):
-        apply_upload(archive, planned, submitter="Al")
+        planned.apply(archive, submitter="Al")
 
 
 def test_seed_override_adds_another_model(archive, dataset_contexts):
     first = add_model(archive, dataset_contexts, make_model(dataset_contexts, model_seed=1))
-    planned = plan(archive, dataset_contexts, make_model(dataset_contexts, model_seed=1), seed=2)
-    uploaded_sha256 = hashlib.sha256(planned.uploaded_path.read_bytes()).hexdigest()
+    uploaded_path = write_upload(archive, make_model(dataset_contexts, model_seed=1))
+    planned = plan_file(archive, dataset_contexts, uploaded_path, seed=2)
+    uploaded_sha256 = hashlib.sha256(uploaded_path.read_bytes()).hexdigest()
     assert planned.update.model is None
-    [second] = apply_upload(archive, planned, submitter="Al")
+    [second] = planned.apply(archive, submitter="Al")
 
     assert second.model.label == "m/seed2" and second.model != first.model
     stored = ie.read_predictions(archive.get_predictions_path(second.id))
@@ -229,6 +235,7 @@ def test_seed_override_adds_another_model(archive, dataset_contexts):
     assert second.file_sha256 != uploaded_sha256
     details = archive.list_actions()[0].details
     assert (details["original_seed"], details["uploaded_file_sha256"]) == (1, uploaded_sha256)
+    # The rewritten file is stored, and the uploaded one is removed.
     assert not list(archive.uploads_dir.iterdir())
 
 
@@ -240,7 +247,7 @@ def test_a_model_needs_a_seed(archive, dataset_contexts):
     assert list(archive.uploads_dir.iterdir()) == [path]  # Kept for a retry.
     planned = plan_upload(archive, dataset_contexts, path, file_name="m",
                           missing_segment_policy="invalid", seed=0)
-    [submission] = apply_upload(archive, planned, submitter="Al")
+    [submission] = planned.apply(archive, submitter="Al")
     assert submission.model.seed == 0
 
 
@@ -305,7 +312,7 @@ def test_an_invalid_training_data_edit_changes_nothing(archive, two_split_contex
     with pytest.raises(ie.PredictionFormatError, match="predicted dataset"):
         archive.set_method_training_data(DATASET, "m", **{**edit, "other_training_datasets":
                                                           (DATASET,)}, actor="Bo")
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.set_method_training_data(DATASET, "x", **edit, actor="Bo")
     assert sorted(archive.list_submissions(), key=lambda s: s.id) == submissions
 
@@ -359,19 +366,19 @@ def test_files_of_a_model_must_agree(archive, two_split_contexts):
 
 
 def test_a_change_after_the_planning_is_refused(archive, dataset_contexts):
-    planned = plan(archive, dataset_contexts, make_model(dataset_contexts, random_seed=1))
+    uploaded_path = write_upload(archive, make_model(dataset_contexts, random_seed=1))
+    planned = plan_file(archive, dataset_contexts, uploaded_path)
     other = plan(archive, dataset_contexts, make_model(dataset_contexts, random_seed=2))
-    apply_upload(archive, other, submitter="Bo")
+    other.apply(archive, submitter="Bo")
     with pytest.raises(ValueError, match="model m/seed0 has changed since the files were checked"):
-        apply_upload(archive, planned, submitter="Al")
-    assert planned.uploaded_path.exists()  # Kept for a retry.
+        planned.apply(archive, submitter="Al")
+    assert uploaded_path.exists()  # Kept for a retry.
 
-    replanned = plan_upload(archive, dataset_contexts, planned.uploaded_path, file_name="m",
-                            missing_segment_policy="invalid")
+    replanned = plan_file(archive, dataset_contexts, uploaded_path)
     newer = plan(archive, dataset_contexts, make_model(dataset_contexts, random_seed=3))
-    apply_upload(archive, newer, submitter="Bo")
+    newer.apply(archive, submitter="Bo")
     with pytest.raises(ValueError, match="files of m/seed0 have changed"):
-        apply_upload(archive, replanned, submitter="Al")
+        replanned.apply(archive, submitter="Al")
 
 
 def test_delete_a_submission(archive, two_split_contexts):
@@ -381,9 +388,9 @@ def test_delete_a_submission(archive, two_split_contexts):
 
     assert archive.delete_submission(first.id, actor="Bo").id == first.id
     assert not archive.get_predictions_path(first.id).parent.exists()
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.get_submission(first.id)
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.delete_submission(first.id, actor="Bo")
 
     assert archive.list_submissions() == [other]
@@ -410,7 +417,7 @@ def test_delete_a_model(archive, two_split_contexts):
         ("delete_model", "m/seed1", None, {}),
         ("delete", "m/seed1", first.id, {"split": SPLIT, "by": "delete_model"}),
         ("delete", "m/seed1", second.id, {"split": OTHER_SPLIT, "by": "delete_model"})]
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.delete_model(model.id, actor="Bo")
 
     # The method keeps its display name until its last model is deleted.
@@ -440,7 +447,7 @@ def test_delete_a_method(archive, two_split_contexts):
         ("delete_model", "m/seed1", None, {"by": "delete_method"}),
         ("delete", "m/seed1", first.id, {"split": SPLIT, "by": "delete_model"}),
         ("delete", "m/seed1", second.id, {"split": OTHER_SPLIT, "by": "delete_model"})]
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.delete_method(DATASET, "m", actor="Bo")
     # The display name is deleted with the method.
     again = add_model(archive, two_split_contexts, make_model(two_split_contexts, model_seed=1))
@@ -456,12 +463,12 @@ def test_download_and_upload_the_files_of_a_model(archive, two_split_contexts):
     with path.open("wb") as file:
         archive.write_model_predictions_zip(model.id, file)
     archive.delete_model(model.id, actor="Bo")
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.write_model_predictions_zip(model.id, io.BytesIO())
 
     planned = plan_upload(archive, two_split_contexts, path, file_name="m.zip",
                           missing_segment_policy="invalid")
-    uploaded = apply_upload(archive, planned, submitter="Al")
+    uploaded = planned.apply(archive, submitter="Al")
     assert ({(s.split, s.file_sha256) for s in uploaded}
             == {(s.split, s.file_sha256) for s in submissions})
 
@@ -469,7 +476,7 @@ def test_download_and_upload_the_files_of_a_model(archive, two_split_contexts):
 def test_actions_need_an_actor(archive, dataset_contexts):
     planned = plan(archive, dataset_contexts, make_model(dataset_contexts))
     with pytest.raises(ValueError, match="actor of an action"):
-        apply_upload(archive, planned, submitter=" ")
+        planned.apply(archive, submitter=" ")
     submission = add_model(archive, dataset_contexts, make_model(dataset_contexts))
     for change in (lambda: archive.delete_submission(submission.id, actor=""),
                    lambda: archive.delete_model(submission.model.id, actor=""),
@@ -479,9 +486,9 @@ def test_actions_need_an_actor(archive, dataset_contexts):
                    lambda: archive.set_method_display_name(DATASET, "m", "x", actor="")):
         with pytest.raises(ValueError, match="actor of an action"):
             change()
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.get_submission(submission.id + 1)
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         archive.get_model(submission.model.id + 1)
 
 
@@ -527,7 +534,7 @@ def test_a_deletion_while_a_failed_update_moves_back_keeps_its_file(archive, dat
     monkeypatch.setattr(archive_module, "_get_submission", fail)
     monkeypatch.setattr(archive_module.os, "replace", delete_other_then_replace)
     with pytest.raises(RuntimeError, match="after the moves"):
-        apply_upload(archive, planned, submitter="Al")
+        planned.apply(archive, submitter="Al")
     assert new.file_path.exists()
     assert archive.list_models() == []
     assert not archive.get_predictions_path(other.id).parent.exists()
@@ -543,7 +550,7 @@ def test_a_failed_replacement_keeps_the_old_file(archive, dataset_contexts, monk
     with monkeypatch.context() as patch:
         patch.setattr(archive_module, "_get_submission", fail)
         with pytest.raises(RuntimeError, match="after the moves"):
-            apply_upload(archive, planned, submitter="Al")
+            planned.apply(archive, submitter="Al")
     assert archive.list_submissions() == [first]
     assert archive.get_predictions_path(first.id).exists()
 
@@ -558,7 +565,7 @@ def test_a_replaced_file_that_cannot_be_removed_is_removed_later(archive, datase
 
     with monkeypatch.context() as patch:
         patch.setattr(archive_module.shutil, "rmtree", fail)
-        [second] = apply_upload(archive, planned, submitter="Al")
+        [second] = planned.apply(archive, submitter="Al")
     assert archive.list_submissions() == [second]
     assert archive.get_predictions_path(first.id).exists()
     assert f"deleted submission #{first.id} failed" in caplog.text

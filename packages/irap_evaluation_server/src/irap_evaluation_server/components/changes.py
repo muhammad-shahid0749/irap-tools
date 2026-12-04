@@ -3,13 +3,20 @@ of an account, with refusals shown in a status label."""
 
 import functools
 import inspect
+import logging
 import typing as T
 
 from nicegui import Client, run, ui
 
 from ..accounts import is_admin
+from ..archive import ModelArchive, PlannedModelUpdate, Submission
+from ..database import NotFoundError
+from ..scoring_worker import ScoringWorker
 from .account_sessions import AccountSessions
+from .confirmation_dialog import confirm_changes
 from .native_controls import set_status
+
+_logger = logging.getLogger(__name__)
 
 R = T.TypeVar("R")
 
@@ -26,17 +33,22 @@ def _show_internal_error(status_label: ui.label, text: str) -> None:
 async def run_in_thread_showing_errors(function: T.Callable[[], R],
                                        status_label: ui.label) -> R | None:
     """Run `function` in a thread, e.g. since it may wait for a database lock or take seconds.
-    Show a refusal or an internal error in `status_label`.
+    Show a refusal or an internal error in `status_label`. A `ValueError` is also logged with
+    its traceback, since it may come from a bug rather than a refusal.
 
     Args:
-        function: Raises `ValueError` or `LookupError` if the work is refused.
+        function: Raises `ValueError` or `database.NotFoundError` if the work is refused.
 
     Returns:
         The result of `function`, or None if it was refused or the server is stopping.
     """
     try:
         return await run.io_bound(function)
-    except (ValueError, LookupError) as e:
+    except NotFoundError as e:
+        _show_error(status_label, str(e))
+        return None
+    except ValueError as e:
+        _logger.warning("Refused, or a bug: %s", e, exc_info=True)
         _show_error(status_label, str(e))
         return None
     except Exception as e:
@@ -71,7 +83,7 @@ async def run_change_in_thread(change: T.Callable[[str], T.Any], get_actor: T.Ca
 
     Args:
         change: Gets the actor. It returns something other than None, and raises `ValueError`
-            or `LookupError` if the change is refused.
+            or `NotFoundError` if the change is refused.
         get_actor: Returns the name of the signed-in account that may make the change, e.g.
             `AccountSessions.require_writer_name`, or raises `ValueError`. It is called on the
             event loop, since the user storage is not available in the thread of the change.
@@ -107,13 +119,52 @@ async def run_admin_change(change: T.Callable[[str], T.Any], sessions: AccountSe
     refresh()
 
 
+def _apply_and_enqueue(archive: ModelArchive, worker: ScoringWorker, planned: PlannedModelUpdate,
+                       submitter: str) -> list[Submission]:
+    submissions = planned.apply(archive, submitter=submitter)
+    worker.enqueue_submissions(s.id for s in submissions)
+    return submissions
+
+
+async def store_model_update(plan: T.Callable[[], PlannedModelUpdate], title: str, *,
+                             archive: ModelArchive, worker: ScoringWorker, submitter: str,
+                             status_label: ui.label) -> list[Submission] | None:
+    """Plan a model update, ask the user to confirm its changes, if any
+    (`ModelUpdate.confirmations`), then apply it (`PlannedModelUpdate.apply`) and queue the
+    scoring of its new submissions. Plan and apply with `run_in_thread_showing_errors`, and
+    discard the update in any case (`PlannedModelUpdate.discard`).
+
+    Args:
+        plan: E.g. `uploads.plan_upload`. Raises `ValueError` if the update is refused.
+        title: The start of the title of the confirmation dialog, e.g. 'Upload of'.
+        submitter: The name of the signed-in account.
+
+    Returns:
+        The new submissions, [] if the user cancelled or closed the page, or None if the update
+        was refused or the server is stopping.
+    """
+    planned = await run_in_thread_showing_errors(plan, status_label)
+    if planned is None:
+        return None
+    try:
+        update = planned.update
+        if status_label.client.is_deleted or (update.confirmations and not await confirm_changes(
+                f"{title} {update.label} on {update.dataset}", update.confirmations, "Store")):
+            return []
+        return await run_in_thread_showing_errors(
+            functools.partial(_apply_and_enqueue, archive, worker, planned, submitter),
+            status_label)
+    finally:
+        planned.discard()
+
+
 async def load_after_change(load: T.Callable[[], R], missing_path: str,
                             client: Client) -> R | None:
     """Load what a page shows again in a thread after a change, also after a refused one, e.g.
     of something that another user has changed. Go to `missing_path` if it no longer exists.
 
     Args:
-        load: Raises `LookupError` if what the page shows no longer exists.
+        load: Raises `NotFoundError` if what the page shows no longer exists.
         client: The client of the page.
 
     Returns:
@@ -122,7 +173,7 @@ async def load_after_change(load: T.Callable[[], R], missing_path: str,
     """
     try:
         loaded = await run.io_bound(load)
-    except LookupError:  # E.g. deleted by the change or by another user.
+    except NotFoundError:  # E.g. deleted by the change or by another user.
         if not client.is_deleted:
             ui.navigate.to(missing_path)
         return None

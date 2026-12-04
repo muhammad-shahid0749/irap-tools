@@ -2,18 +2,18 @@
 of selected models), and the endpoints for uploading and downloading prediction files."""
 
 import dataclasses as dc
+import functools
 import typing as T
 from pathlib import Path
 
-import irap_evaluation as ie
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from nicegui import app, run, ui
 
 from ..accounts import can_write
-from ..archive import ModelArchive, Submission, get_download_file_name
+from ..archive import ModelArchive, get_download_file_name
 from ..components.account_sessions import AccountSessions
-from ..components.confirmation_dialog import confirm_changes
+from ..components.changes import store_model_update
 from ..components.downloads import PARQUET_MEDIA_TYPE
 from ..components.ensemble_form import EnsembleForm
 from ..components.formatting import make_code_spans_html
@@ -41,13 +41,13 @@ from ..components.routes import (
     get_models_path,
 )
 from ..components.view_queries import select_matching_names
+from ..database import NotFoundError
 from ..datasets import DatasetContext
 from ..model_listing import MethodGroup, ModelSummary, summarize_models_by_method
 from ..scoring_worker import ScoringWorker
 from ..uploads import (
     MAX_UPLOAD_NUM_BYTES,
     MAX_UPLOAD_SIZE_TEXT,
-    apply_upload,
     parse_optional_text,
     parse_seed,
     plan_upload,
@@ -211,37 +211,28 @@ def _create_upload_form(archive: ModelArchive,
 
         set_status(status_label, f"Checking {file_name}…")
         set_checking(True)
+        submissions = None
         try:
-            submissions = await _check_and_store(archive, dataset_contexts, upload_path,
-                                                 file_name=file_name,
-                                                 missing_segment_policy=(
-                                                     worker.settings.missing_segment_policy),
-                                                 seed=seed,
-                                                 description=form.description,
-                                                 method_display_name=form.method_display_name,
-                                                 actor=actor)
-        except ValueError as e:  # Also irap_evaluation.PredictionFormatError.
-            give_back_upload()
-            if not client.is_deleted:
-                set_status(status_label, f"{file_name} is not stored: {e}", is_error=True)
-            return
-        except Exception as e:
-            give_back_upload()
-            if not client.is_deleted:
-                set_status(status_label, f"Internal error while checking {file_name}: {e!r}."
-                                         f" See the server log.", is_error=True)
-            raise
+            submissions = await store_model_update(
+                functools.partial(plan_upload, archive, dataset_contexts, upload_path,
+                                  file_name=file_name,
+                                  missing_segment_policy=worker.settings.missing_segment_policy,
+                                  seed=seed, description=parse_optional_text(form.description),
+                                  method_display_name=parse_optional_text(
+                                      form.method_display_name)),
+                "Upload of", archive=archive, worker=worker, submitter=actor,
+                status_label=status_label)
         finally:
             if not client.is_deleted:
                 set_checking(False)
-        if not submissions:  # Cancelled, or the server is stopping.
-            give_back_upload()
-            if not client.is_deleted:
-                set_status(status_label, f"{file_name} is not stored.")
+            if not submissions:  # Refused, cancelled, failed, or the server is stopping.
+                give_back_upload()
+        if submissions is None or client.is_deleted:  # Refused, or the server is stopping.
             return
-        await run.io_bound(worker.update_model_submissions, submissions[0].model)
-        if not client.is_deleted:
-            ui.navigate.to(get_model_path(submissions[0].model.id, submissions[0].split))
+        if not submissions:  # Cancelled.
+            set_status(status_label, f"{file_name} is not stored.")
+            return
+        ui.navigate.to(get_model_path(submissions[0].model.id, submissions[0].split))
 
     ui.context.client.on_delete(remove_pending_upload)
 
@@ -267,45 +258,6 @@ def _create_upload_form(archive: ModelArchive,
                                 placeholder="blank: keep the model's", size=40)
             add_button = create_native_button("Add", on_add_clicked)
         status_label = ui.label().classes("muted")
-
-
-async def _check_and_store(archive: ModelArchive,
-                           dataset_contexts: T.Mapping[str, DatasetContext], upload_path: Path, *,
-                           file_name: str, missing_segment_policy: ie.MissingSegmentPolicy,
-                           seed: int | None, description: str,
-                           method_display_name: str, actor: str) -> list[Submission]:
-    """Plan an upload, ask the user to confirm its changes, if any, and apply it.
-
-    Args:
-        file_name, missing_segment_policy, seed: See `uploads.plan_upload`.
-        description, method_display_name: As entered, blank to keep the stored one.
-        actor: The name of the signed-in account.
-
-    Returns:
-        The new submissions, or [] if the user cancelled, closed the page, or the server is
-        stopping.
-
-    Raises:
-        ValueError: See `uploads.plan_upload` and `uploads.apply_upload`.
-    """
-    client = ui.context.client
-    planned = await run.io_bound(plan_upload, archive, dataset_contexts, upload_path,
-                                 file_name=file_name,
-                                 missing_segment_policy=missing_segment_policy, seed=seed,
-                                 description=parse_optional_text(description),
-                                 method_display_name=parse_optional_text(method_display_name))
-    if planned is None:  # The server is stopping.
-        return []
-    update = planned.update
-    try:
-        if client.is_deleted:
-            return []
-        if update.confirmations and not await confirm_changes(
-                f"Upload of {update.label} on {update.dataset}", update.confirmations, "Store"):
-            return []
-        return await run.io_bound(apply_upload, archive, planned, submitter=actor) or []
-    finally:
-        planned.discard()  # Also if the page is closed, or the server is stopping.
 
 
 @dc.dataclass(frozen=True)
@@ -370,7 +322,7 @@ def register_models_pages(archive: ModelArchive,
     def download_predictions(submission_id: int) -> FileResponse:
         try:
             submission = archive.get_submission(submission_id)
-        except LookupError as e:
+        except NotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
         return FileResponse(archive.get_predictions_path(submission_id),
                             filename=get_download_file_name(submission),

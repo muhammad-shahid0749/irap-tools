@@ -27,7 +27,7 @@ from irap_evaluation_server.config import load_server_config
 from irap_evaluation_server.datasets import load_dataset_contexts
 from irap_evaluation_server.ensembles import EnsembleMember, plan_ensemble, prepare_ensemble
 from irap_evaluation_server.scoring import SCORING_SETTINGS
-from irap_evaluation_server.uploads import apply_upload, plan_upload
+from irap_evaluation_server.uploads import plan_upload
 
 SUBMITTER = "synthetic data script"
 CONTEXT_OFFSETS = (0, -1, -4)
@@ -151,7 +151,7 @@ def main():
                               missing_segment_policy=SCORING_SETTINGS.missing_segment_policy,
                               description=f"Synthetic predictions of {method.name!r}, seed"
                                           f" {model_seed} (add_synthetic_predictions.py).")
-        [submission] = apply_upload(archive, planned, submitter=SUBMITTER)
+        [submission] = planned.apply(archive, submitter=SUBMITTER)
         print(f"#{submission.id} {file_name}"
               + "".join(f"\n    {note}" for note in planned.notes))
 
@@ -160,12 +160,12 @@ def main():
                if s.model.dataset == dataset and s.model.method_name == "strong-probs"
                and s.split == "val"]
     plan = plan_ensemble(submissions, dataset, members, LABELED_SPLITS)
-    update = prepare_ensemble(archive, context, plan, method_name=None,
-                              method_display_name="Strong ensemble", seed=0,
-                              segment_combination="same", attribute_combination="same",
-                              description="Ensemble of strong-probs seeds 1-3.",
-                              missing_segment_policy=SCORING_SETTINGS.missing_segment_policy)
-    created = archive.apply_model_update(update, submitter=SUBMITTER)
+    planned = prepare_ensemble(archive, context, plan, method_name=None,
+                               method_display_name="Strong ensemble", seed=0,
+                               segment_combination="same", attribute_combination="same",
+                               description="Ensemble of strong-probs seeds 1-3.",
+                               missing_segment_policy=SCORING_SETTINGS.missing_segment_policy)
+    created = planned.apply(archive, submitter=SUBMITTER)
     print("Ensemble: " + ", ".join(f"#{s.id} {s.label} {s.split}" for s in created))
 
 

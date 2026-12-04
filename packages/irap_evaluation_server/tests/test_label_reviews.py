@@ -6,7 +6,7 @@ import pytest
 from irap_data.metadata import IGNORE_LABEL_INDEX
 from synthetic_vietnam import DATASET, SPLIT
 
-from irap_evaluation_server.database import connect
+from irap_evaluation_server.database import NotFoundError, connect
 from irap_evaluation_server.label_reviews import (
     LABEL_REVIEW_METHOD_NAME,
     LabelReviewStore,
@@ -135,13 +135,13 @@ def test_export_as_predictions(tmp_path, reference_set):
 def test_export_without_reviews_of_the_set_is_refused(tmp_path, reference_set):
     store = LabelReviewStore(tmp_path)
     exported_at = datetime(2026, 11, 16, tzinfo=UTC)
-    with pytest.raises(LookupError, match="has a label review"):
+    with pytest.raises(NotFoundError, match="has a label review"):
         make_review_predictions({}, reference_set, exported_at)
     store.set_review(DATASET, "elsewhere", "Curvature", "class", 1, None, "", "Al")
-    with pytest.raises(LookupError, match="has a label review"):
+    with pytest.raises(NotFoundError, match="has a label review"):
         make_review_predictions(store.get_reviews(DATASET), reference_set, exported_at)
     # Only a correction that is left out.
     store.set_review(DATASET, reference_set.segment_ids[0], "Removed", "unclear", None, None,
                      "", "Al")
-    with pytest.raises(LookupError, match="apart from 1 "):
+    with pytest.raises(NotFoundError, match="apart from 1 "):
         make_review_predictions(store.get_reviews(DATASET), reference_set, exported_at)

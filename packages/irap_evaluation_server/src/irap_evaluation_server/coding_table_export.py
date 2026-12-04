@@ -111,7 +111,7 @@ def plan_model_coding_table(archive: ModelArchive,
         coding_date: See `parse_coding_date`.
 
     Raises:
-        LookupError: If there is no such model.
+        NotFoundError: If there is no such model.
         ValueError: For another format, an invalid date, a dataset that is not configured, no
             splits, a split without a file, or a .csv coder name that spreadsheet programs read
             as a formula.

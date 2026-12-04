@@ -8,7 +8,7 @@ from synthetic_vietnam import DATASET
 from irap_evaluation_server import download_access
 from irap_evaluation_server.accounts import DATABASE_FILE_NAME, SCHEMA_VERSION, AccountStore
 from irap_evaluation_server.config import includes_level
-from irap_evaluation_server.database import get_utc_now
+from irap_evaluation_server.database import NotFoundError, get_utc_now
 from irap_evaluation_server.download_access import DownloadAccessStore
 
 PASSWORD = "a long password"
@@ -67,7 +67,7 @@ def test_grants(accounts, store):
 
 @pytest.mark.parametrize("account_name, level, actor, error", [
     ("Bob", "standard", "Bob", ValueError),  # Not an admin.
-    ("Nobody", "standard", "Admin", LookupError),
+    ("Nobody", "standard", "Admin", NotFoundError),
     ("Bob", "partial", "Admin", ValueError),
 ])
 def test_set_level_refuses(store, account_name, level, actor, error):
@@ -83,7 +83,7 @@ def test_tokens(store):
     assert store.find_token_account_name(token) == "Bob"
     assert store.find_token_account_name(token + "x") is None
     assert store.list_tokens("Bob") == [record]
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         store.revoke_token("Admin", record.id)  # Of another account.
     store.revoke_token("Bob", record.id)
     assert store.find_token_account_name(token) is None

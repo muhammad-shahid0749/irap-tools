@@ -21,7 +21,7 @@ from synthetic_vietnam import DATASET, SPLIT
 from irap_evaluation_server import scoring as scoring_module
 from irap_evaluation_server import scoring_worker as scoring_worker_module
 from irap_evaluation_server.config import DatasetConfig
-from irap_evaluation_server.database import connect
+from irap_evaluation_server.database import NotFoundError, connect
 from irap_evaluation_server.datasets import load_dataset_contexts
 from irap_evaluation_server.method_scores import (
     compute_method_scores,
@@ -197,7 +197,8 @@ def test_set_report_training_data(archive, dataset_contexts, store, worker):
         k: v for k, v in report.items() if k not in ("model", "split_use")}
 
 
-def test_deletion_deletes_the_cached_values(archive, dataset_contexts, store, worker):
+def test_the_start_deletes_the_values_of_deleted_submissions(archive, dataset_contexts, store,
+                                                             worker):
     submissions = [add_model(archive, dataset_contexts, make_model(dataset_contexts, "m", seed))
                    for seed in (1, 2)]
     models = score_and_get_models(worker, [s.id for s in submissions])
@@ -207,30 +208,22 @@ def test_deletion_deletes_the_cached_values(archive, dataset_contexts, store, wo
     assert worker.get_method_resamples(row, ["amF1"]) is not None
 
     archive.delete_model(deleted.model.id, actor="Bo")
-    worker.update_model_submissions(deleted.model)  # As the pages do after a change.
+    assert store.get_scoring(deleted.id) is not None  # Not read, since the id is not reused.
+    worker.update_all_submissions()  # As at the start of the server.
     assert store.get_scoring(deleted.id) is None
     assert store.get_score_report(deleted.id, "reference") is None
-    with pytest.raises(LookupError):
+    with pytest.raises(NotFoundError):
         store.get_resamples(deleted.id, "reference", models[0].scores.evaluation_set_fingerprint)
     # A page that read the scores before the deletion, with a cold cache.
     new_worker = ScoringWorker(archive, store, dataset_contexts, worker.settings)
     assert new_worker.get_method_resamples(row, ["amF1"]) is None
 
 
-def test_values_of_deleted_submissions_are_not_stored(archive, dataset_contexts, store, worker):
+def test_a_deleted_submission_is_not_scored(archive, dataset_contexts, store, worker):
     submission = add_model(archive, dataset_contexts, make_model(dataset_contexts, "m"))
-    score_and_get_models(worker, [submission.id])
-    scoring = store.get_scoring(submission.id)
-    resamples = {s.evaluation_set: store.get_resamples(submission.id, s.evaluation_set,
-                                                       s.evaluation_set_fingerprint)
-                 for s in scoring.evaluation_set_scores}
+    worker.enqueue_submissions([submission.id])
     archive.delete_model(submission.model.id, actor="Bo")
-
-    # E.g. values computed while the submission was deleted.
-    store.set_scoring(scoring, {s.evaluation_set: {} for s in scoring.evaluation_set_scores},
-                      resamples)
-    assert store.get_scoring(submission.id) is None
-    worker._score(submission.id)  # Queued before the deletion.
+    worker.run_pending()
     assert store.get_scoring(submission.id) is None
 
 
@@ -289,7 +282,7 @@ def test_scoring_errors(archive, dataset_contexts, store, worker):
     archive.get_predictions_path(submissions[0].id).write_bytes(b"not parquet")
     # A missing file is an unexpected error, which is scored again.
     archive.get_predictions_path(submissions[1].id).unlink()
-    worker.update_submissions(submissions)
+    worker.enqueue_submissions(s.id for s in submissions)
     worker.run_pending()
     failed, error = (store.get_scoring(s.id) for s in submissions)
     assert failed.status == "failed" and failed.message
@@ -314,7 +307,7 @@ def test_only_format_errors_of_the_evaluation_fail_the_file(archive, dataset_con
     assert worker.settings.fingerprint
     monkeypatch.setattr(scoring_module, "score_predictions", evaluate)
     submission = add_model(archive, dataset_contexts, make_model(dataset_contexts, "m"))
-    worker.update_submissions([submission])
+    worker.enqueue_submissions([submission.id])
     worker.run_pending()
     scoring = store.get_scoring(submission.id)
     assert scoring.status == status and "raised in the evaluation" in scoring.message
@@ -386,7 +379,7 @@ def test_worker_thread(archive, dataset_contexts, store, worker):
     submission = add_model(archive, dataset_contexts, make_model(dataset_contexts, "m"))
     worker.start()
     try:
-        worker.update_submissions([submission])
+        worker.enqueue_submissions([submission.id])
         assert worker.wait_until_idle(timeout_s=60)
         assert store.get_scoring(submission.id).status == "scored"
     finally:
