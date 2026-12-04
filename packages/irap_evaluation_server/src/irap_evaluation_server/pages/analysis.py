@@ -1107,8 +1107,10 @@ class _AnalysisPage:
     async def _load_latest_model(self, role: T.Literal["A", "B"],
                                  scored_model: ScoredModel) -> LoadedModel | None:
         """Read the predictions of a model off the event loop. Return None if they cannot be
-        read (the user is notified), the user has left the page, or another change of the same
-        role started meanwhile."""
+        read, the user has left the page, or another change of the same role started meanwhile.
+
+        If they cannot be read, the user is notified, and unless another change of the same role
+        started meanwhile, the model selects show the models of the page again."""
         self.num_model_changes[role] += 1
         change_number = self.num_model_changes[role]
         try:
@@ -1119,6 +1121,9 @@ class _AnalysisPage:
             if not self.client.is_deleted:
                 ui.notify(f"The predictions of {scored_model.submission.shown_label} cannot be"
                           f" read: {e}", type="negative")
+                if change_number == self.num_model_changes[role]:
+                    # The native select shows the chosen model, not the one of the page.
+                    self.show_model_selects.refresh()
             return None
         if self.client.is_deleted or change_number != self.num_model_changes[role]:
             return None
