@@ -376,6 +376,16 @@ class IRAPMetadata:
     segment_id_to_road_data: T.Mapping[str, T.Mapping[str, T.Any]]
     road_id_to_segment_id_sequence: T.Mapping[str, T.Sequence[str]]
 
+    def restrict_to_attributes(self, attributes: T.Iterable[str]) -> "IRAPMetadata":
+        """Return the metadata with the vocabulary restricted to `attributes`, in the given order.
+
+        A segment whose label lacks only codes of other attributes is then complete.
+
+        Raises:
+            KeyError: If an attribute is not in the vocabulary.
+        """
+        return dc.replace(self, vocabulary=self.vocabulary.restrict_to_attributes(attributes))
+
     # `cached_property` writes to the instance `__dict__`, which a frozen dataclass allows.
     @functools.cached_property
     def segment_ids_with_image(self) -> frozenset[str]:

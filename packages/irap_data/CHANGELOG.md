@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0 (2026-12-04)
+
+### Breaking changes
+- **`make_bh_data` and `make_vietnam_data` load the 43 canonical attributes by default** (`attributes=IRAP_BH_ATTRS_TO_INCLUDE`), in the canonical order, instead of every attribute of `attribute_metadata.json` (52 in the original iRAP-BH build and in iRAP-Vietnam). The targets of all builds then have the same attributes in the same order.
+  - A segment that lacks only codes of other attributes is now complete. With `allow_missing_attributes=False`, the original iRAP-BH build keeps 651 / 56 / 33 more train / val / test segments.
+### Added
+- `make_irap_data(attributes=...)` selects the target attributes and their order. The default, None, keeps every attribute.
+- `IRAPMetadata.restrict_to_attributes`.
+
 ## 0.8.0 (2026-12-03)
 
 ### Breaking changes

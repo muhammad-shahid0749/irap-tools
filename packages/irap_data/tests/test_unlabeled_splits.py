@@ -1,5 +1,7 @@
-"""Tests of unlabeled splits and of labeled-sample counts in `IRAPDataset` splits."""
+"""Tests of unlabeled splits, of the attributes of the targets, and of labeled-sample counts in
+`IRAPDataset` splits."""
 
+import inspect
 import json
 import shutil
 from pathlib import Path
@@ -8,8 +10,8 @@ import cv2
 import numpy as np
 import pytest
 
-from irap_data import ContextWindow, make_bh_data, make_vietnam_data
-from irap_data.attrs import filter_labeled_attrs
+from irap_data import ContextWindow, make_bh_data, make_irap_data, make_vietnam_data
+from irap_data.attrs import IRAP_BH_ATTRS_TO_INCLUDE, filter_labeled_attrs
 from irap_data.irap_dataset import IRAPDataset
 from irap_data.metadata import IGNORE_LABEL_INDEX, MetaFiles
 
@@ -55,10 +57,11 @@ def write_dataset(root: Path, coded_attrs=ATTRS) -> tuple[Path, Path]:
 def _make_splits(root: Path, coded_attrs=ATTRS, **kwargs):
     data_dir, meta_dir = write_dataset(root, coded_attrs)
     # A window of only the segment itself keeps the tests independent of road-boundary edge
-    # cases.
+    # cases. The test metadata lacks the canonical attributes.
     return make_bh_data(dataset_dir=data_dir, metadata_dir=meta_dir,
                         context_window=ContextWindow.required((0,)),
-                        use_ncontext_filter=False, input_dim_rgb=(16, 12, 3), **kwargs)
+                        use_ncontext_filter=False, input_dim_rgb=(16, 12, 3),
+                        **{"attributes": None, **kwargs})
 
 
 def test_every_split_is_loaded_including_empty_ones(tmp_path):
@@ -88,7 +91,7 @@ def test_vietnam_data_reads_the_metadata_from_the_dataset_directory(tmp_path):
     data_dir, meta_dir = write_dataset(tmp_path)
     for path in meta_dir.iterdir():
         shutil.copy(path, data_dir)
-    kwargs = dict(dataset_name="iRAP-Vietnam-2026-11-26",
+    kwargs = dict(dataset_name="iRAP-Vietnam-2026-11-26", attributes=None,
                   context_window=ContextWindow.required((0,)), input_dim_rgb=(16, 12, 3))
     train = make_vietnam_data(dataset_dir=data_dir, **kwargs)["train"]
     assert len(train) == 2
@@ -111,6 +114,39 @@ def test_filter_labeled_attrs_keeps_the_coded_attributes(tmp_path, coded_attrs):
     assert train_info.attr_to_num_labeled == {a: 2 if a in coded_attrs else 0 for a in ATTRS}
     assert splits["unlabeled_train"].info.attr_to_num_labeled == {a: 0 for a in ATTRS}
     assert filter_labeled_attrs(ATTRS, train_info.attr_to_num_labeled) == coded_attrs
+
+
+@pytest.mark.parametrize("attributes", [("B",), ("B", "A")])
+def test_the_attributes_are_those_of_the_targets_in_the_given_order(tmp_path, attributes):
+    splits = _make_splits(tmp_path, attributes=attributes)
+    info = splits["train"].info
+    assert list(info.attr_to_value_to_class_idx) == list(attributes)
+    assert list(info.class_counts) == [len(IRAP_CODES[a]) for a in attributes]
+    assert list(info.attr_to_num_labeled) == list(attributes)
+    assert splits["train"][0]["target"].tolist() == [0] * len(attributes)
+    assert splits["unlabeled_train"][0]["target"].tolist() == (
+        [IGNORE_LABEL_INDEX] * len(attributes))
+
+
+def test_a_segment_that_lacks_only_the_label_of_another_attribute_is_complete(tmp_path):
+    # Without the code of B, the segments are incomplete unless B is not one of the attributes.
+    assert len(_make_splits(tmp_path / "AB", coded_attrs=("A",))["train"]) == 0
+    assert len(_make_splits(tmp_path / "A", coded_attrs=("A",), attributes=("A",))["train"]) == 2
+
+
+def test_an_attribute_that_the_metadata_lacks_is_an_error(tmp_path):
+    with pytest.raises(KeyError, match="'C'"):
+        _make_splits(tmp_path, attributes=("A", "C"))
+
+
+def test_the_release_factories_default_to_the_canonical_attributes(tmp_path):
+    assert all(inspect.signature(f).parameters["attributes"].default == IRAP_BH_ATTRS_TO_INCLUDE
+               for f in (make_bh_data, make_vietnam_data))
+    assert inspect.signature(make_irap_data).parameters["attributes"].default is None
+    # The test metadata lacks them.
+    data_dir, meta_dir = write_dataset(tmp_path)
+    with pytest.raises(KeyError, match="Carriageway label"):
+        make_bh_data(dataset_dir=data_dir, metadata_dir=meta_dir, use_ncontext_filter=False)
 
 
 def test_restrict_to_segments_describes_its_examples(tmp_path):
@@ -144,7 +180,7 @@ def test_restrict_to_segments_rejects_invalid_segments(tmp_path, segment_ids, me
 def test_missing_context_frames_are_nan(tmp_path):
     data_dir, meta_dir = write_dataset(tmp_path)
     kwargs = dict(dataset_dir=data_dir, metadata_dir=meta_dir, use_ncontext_filter=False,
-                  input_dim_rgb=(16, 12, 3))
+                  input_dim_rgb=(16, 12, 3), attributes=None)
     # The first labeled segments of the road lack the frame at -4, which the default window
     # requires.
     assert len(make_bh_data(**kwargs)["train"]) == 0
