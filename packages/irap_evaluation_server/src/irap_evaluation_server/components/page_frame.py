@@ -1,8 +1,9 @@
-"""The frame of every page: the styles, the navigation and the sign-in, and the panels and
-elements shared by the pages."""
+"""The frame of every page: the styles, the navigation and the sign-in, the footer, and the
+panels and elements shared by the pages."""
 
 import contextlib
 import html
+import importlib.metadata
 import typing as T
 from pathlib import Path
 
@@ -29,6 +30,12 @@ NAVIGATION_PAGES = (("Scores", SCORES_PATH), ("Analysis", ANALYSIS_PATH),
                     ("Models", MODELS_PATH), ("Methodology", METHODOLOGY_PATH))
 #: (Title, path) of the pages in the Admin menu of the navigation, which only admins see.
 ADMIN_PAGES = (("Accounts", ACCOUNTS_PATH), ("Shown metrics", SHOWN_METRICS_PATH))
+
+#: The repository of the server's source code, which the footer links to.
+REPOSITORY_URL = "https://github.com/Ivan1248/irap-tools"
+#: The version of the installed package, which the footer shows. An editable install updates it
+#: only when it is installed again.
+_SERVER_VERSION = importlib.metadata.version("irap-evaluation-server")
 
 _STYLES = Path(__file__).with_name("styles.css").read_text(encoding="utf-8")
 
@@ -80,7 +87,8 @@ def _create_admin_menu(current_path: str) -> None:
 @contextlib.contextmanager
 def create_page_frame(current_path: str, account: Account | None,
                       fills_window: bool = False) -> T.Iterator[ui.element]:
-    """Create the top bar and the content container, in which the page creates its content.
+    """Create the top bar, the content container, in which the page creates its content, and the
+    footer with the server version and a link to the repository.
 
     Args:
         current_path: The path of the navigation entry to mark as current.
@@ -89,7 +97,8 @@ def create_page_frame(current_path: str, account: Account | None,
             scrolling, e.g. for a map. Otherwise it is a column of panels that scrolls.
     """
     ui.add_css(_STYLES)
-    ui.query(".nicegui-content").classes("p-0 gap-0" + (" h-screen" if fills_window else ""))
+    ui.query(".nicegui-content").classes(
+        "p-0 gap-0 " + ("h-screen" if fills_window else "min-h-screen"))
     pages = (NAVIGATION_PAGES
              + ((("Downloads", DOWNLOADS_PAGE_PATH),) if account is not None else ())
              + ((("Action log", ACTION_LOG_PATH),) if can_write(account) else ()))
@@ -101,8 +110,14 @@ def create_page_frame(current_path: str, account: Account | None,
             if is_admin(account):
                 _create_admin_menu(current_path)
         ui.html(_make_sign_in_html(account), sanitize=False).classes("sign-in")
-    with ui.element("main").classes(
-            "page-content fills-window" if fills_window else "page-content") as content:
+    content = ui.element("main").classes(
+        "page-content fills-window" if fills_window else "page-content")
+    # Before the page creates its content, which can await, e.g. scoring, so that the footer is
+    # on the page from the start.
+    with ui.element("footer").classes("page-footer"):
+        ui.label(f"irap-evaluation-server {_SERVER_VERSION}")
+        ui.link("GitHub", REPOSITORY_URL, new_tab=True)
+    with content:
         yield content
 
 
