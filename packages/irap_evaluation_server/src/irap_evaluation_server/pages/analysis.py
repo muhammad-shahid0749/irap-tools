@@ -74,12 +74,12 @@ from ..components.native_controls import (
 )
 from ..components.page_frame import create_page_frame, show_view_error
 from ..components.routes import (
-    ANALYSIS_PATH,
+    ANALYSIS_PAGE_PATH,
     ATTRIBUTE_PARAMETER,
     LABEL_REVIEWS_DOWNLOAD_PATH,
     SEGMENT_IMAGE_PATH,
     get_label_reviews_download_path,
-    get_methodology_path,
+    get_methodology_section_path,
     get_segment_image_path,
 )
 from ..components.row_sorting import SORT_CLICK_JS_HANDLER
@@ -148,7 +148,7 @@ def _create_side_panel_without_map() -> ui.element:
 
 def _create_discrimination_note() -> None:
     """Create a note that explains the AUROC and informedness columns of a table of classes."""
-    link_html = make_link_html(get_methodology_path(CLASS_DISCRIMINATION_SECTION),
+    link_html = make_link_html(get_methodology_section_path(CLASS_DISCRIMINATION_SECTION),
                                "tell the class from the other classes")
     ui.html(f"{AUROC_HEADER} and {INFORMEDNESS_HEADER}: how well the predicted probabilities and"
             f" the predicted classes {link_html}. By chance 0.5 and 0, at any class size.",
@@ -245,14 +245,14 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
             file_name=ie.make_prediction_file_name(LABEL_REVIEW_METHOD_NAME, None, split),
             media_type=PARQUET_MEDIA_TYPE)
 
-    @ui.page(ANALYSIS_PATH, title="Analysis · iRAP evaluation")
+    @ui.page(ANALYSIS_PAGE_PATH, title="Analysis · iRAP evaluation")
     async def analysis_page(request: Request) -> None:
-        with create_page_frame(ANALYSIS_PATH, sessions.get_account(), fills_window=True):
+        with create_page_frame(ANALYSIS_PAGE_PATH, sessions.get_account(), fills_window=True):
             try:
                 view = AnalysisView.from_query(request.query_params, dataset_contexts)
             except ValueError as e:
                 with _create_side_panel_without_map():
-                    show_view_error(str(e), ANALYSIS_PATH)
+                    show_view_error(str(e), ANALYSIS_PAGE_PATH)
                 return
             await _create_analysis(dataset_contexts, worker, predictions_cache, label_reviews,
                                    sessions, map_error, view,

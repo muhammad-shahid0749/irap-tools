@@ -1,4 +1,4 @@
-"""The dataset downloads: the Downloads page, with the files that an account may download, its
+"""The dataset downloads: the Datasets page, with the files that an account may download, its
 download tokens and, for admins, the logs, and the endpoint that Caddy asks before it serves a
 file of a build (`download_catalog`)."""
 
@@ -15,7 +15,7 @@ from ..components.changes import run_change_in_thread
 from ..components.formatting import format_utc_time, make_data_click_js_handler, make_table_html
 from ..components.native_controls import create_native_button, create_native_input, set_status
 from ..components.page_frame import create_page_frame
-from ..components.routes import DOWNLOAD_ACCESS_PATH, DOWNLOADS_PAGE_PATH, get_sign_in_path
+from ..components.routes import DATASETS_PAGE_PATH, DOWNLOAD_ACCESS_PATH, get_sign_in_page_path
 from ..config import DownloadLevel
 from ..download_access import TOKEN_LIFETIME, DownloadAccessStore
 from ..download_builds import DownloadManifest, format_size
@@ -200,9 +200,9 @@ def _create_log_panels(access: DownloadAccessStore) -> None:
                 sanitize=False)
 
 
-def register_downloads(catalog: DownloadCatalog | None, access: DownloadAccessStore,
-                       sessions: AccountSessions, is_served_over_https: bool) -> None:
-    """Register the Downloads page and, with a catalog, the endpoint of Caddy.
+def register_datasets_page(catalog: DownloadCatalog | None, access: DownloadAccessStore,
+                           sessions: AccountSessions, is_served_over_https: bool) -> None:
+    """Register the Datasets page and, with a catalog, the endpoint of Caddy.
 
     Args:
         catalog: The builds, or None if the server has no `downloads_dir`.
@@ -211,17 +211,18 @@ def register_downloads(catalog: DownloadCatalog | None, access: DownloadAccessSt
     if catalog is not None:
         _register_download_access(catalog, access, sessions)
 
-    @ui.page(DOWNLOADS_PAGE_PATH, title="Downloads · iRAP evaluation")
-    def downloads_page(request: Request) -> None:
+    @ui.page(DATASETS_PAGE_PATH, title="Datasets · iRAP evaluation")
+    def datasets_page(request: Request) -> None:
         account = sessions.get_account()
-        with create_page_frame(DOWNLOADS_PAGE_PATH, account):
+        with create_page_frame(DATASETS_PAGE_PATH, account):
             with ui.element("section").classes("panel"):
                 ui.label("Dataset downloads").classes("section-title")
                 if catalog is None or not catalog.offered_datasets:
                     ui.label("This server offers no datasets for download.").classes("muted")
                     return
                 if account is None:
-                    ui.link("Sign in to download datasets.", get_sign_in_path(DOWNLOADS_PAGE_PATH))
+                    ui.link("Sign in to download datasets.",
+                            get_sign_in_page_path(DATASETS_PAGE_PATH))
                     return
                 ui.label("A standard download has the public splits, and a full download all"
                          " splits, also the test split, whose labels are otherwise kept unseen."

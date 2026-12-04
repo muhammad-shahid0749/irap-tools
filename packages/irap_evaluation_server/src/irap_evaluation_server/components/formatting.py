@@ -7,7 +7,7 @@ from datetime import datetime
 import irap_evaluation as ie
 
 from ..archive import ActionLogEntry, Model, Submission
-from .routes import get_method_path, get_model_path
+from .routes import get_method_page_path, get_model_page_path
 
 #: The display name of each evaluation set (`datasets.EVALUATION_SET_NAMES`).
 EVALUATION_SET_LABELS = {ie.REFERENCE_SET_NAME: "Reference set", ie.FULL_SET_NAME: "Full set",
@@ -87,14 +87,14 @@ def make_link_html(path: str, text: str) -> str:
 
 def make_model_link_html(model_id: int, text: str, split: str = "",
                          attributes: T.Sequence[str] = ()) -> str:
-    """Make a link to the Model page (`routes.get_model_path`) with an escaped text."""
-    return make_link_html(get_model_path(model_id, split, attributes), text)
+    """Make a link to the Model page (`routes.get_model_page_path`) with an escaped text."""
+    return make_link_html(get_model_page_path(model_id, split, attributes), text)
 
 
 def make_method_link_html(dataset: str, method_name: str, text: str, split: str = "",
                           attributes: T.Sequence[str] = ()) -> str:
-    """Make a link to the Method page (`routes.get_method_path`) with an escaped text."""
-    return make_link_html(get_method_path(dataset, method_name, split, attributes), text)
+    """Make a link to the Method page (`routes.get_method_page_path`) with an escaped text."""
+    return make_link_html(get_method_page_path(dataset, method_name, split, attributes), text)
 
 
 def make_unscored_files_html(unscored: T.Iterable[tuple[Submission, str]],

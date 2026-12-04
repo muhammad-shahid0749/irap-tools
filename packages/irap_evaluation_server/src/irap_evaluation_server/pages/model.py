@@ -74,15 +74,15 @@ from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
     CODING_TABLE_DOWNLOAD_PATH,
-    MODEL_PATH,
+    MODEL_PAGE_PATH,
     MODEL_PREDICTIONS_DOWNLOAD_PATH,
-    MODELS_PATH,
+    MODELS_PAGE_PATH,
     SCORES_DOWNLOAD_PATH,
-    get_download_path,
-    get_method_path,
-    get_model_download_path,
-    get_model_path,
-    get_models_path,
+    get_method_page_path,
+    get_model_page_path,
+    get_model_predictions_download_path,
+    get_models_page_path,
+    get_predictions_download_path,
     get_scores_download_path,
 )
 from ..components.score_tables import (
@@ -229,7 +229,7 @@ class _ModelPage:
         await run_change_in_thread(change, self.get_actor, status_label)
         snapshot = await load_after_change(
             functools.partial(_ModelSnapshot.load, self.archive, self.model_id),
-            get_models_path(self.snapshot.model.dataset), self.client)
+            get_models_page_path(self.snapshot.model.dataset), self.client)
         if snapshot is not None:
             self.snapshot = snapshot
             await run_refreshes(self.refreshes)
@@ -243,7 +243,8 @@ class _ModelPage:
             rows: dict[str, str | tuple[str, str]] = {
                 "Dataset": model.dataset,
                 # Its display name is edited on its page.
-                "Method": (model.method_name, get_method_path(model.dataset, model.method_name)),
+                "Method": (model.method_name,
+                           get_method_page_path(model.dataset, model.method_name)),
                 "Method display name": model.method_display_name or "–",
                 "Seed": str(model.seed),
                 **format_training_split_rows(summary.model_info),
@@ -304,7 +305,7 @@ class _ModelPage:
                     f'<td class="number">{submission.num_attributes}</td>'
                     f"<td>{html.escape(submission.submitter)}</td>"
                     f"<td>{format_utc_time(submission.uploaded_at)}</td>"
-                    f'<td><a href="{get_download_path(submission.id)}">Download</a>'
+                    f'<td><a href="{get_predictions_download_path(submission.id)}">Download</a>'
                     f"{delete_button}</td>"
                     f"<td>{details}</td></tr>")
 
@@ -317,8 +318,9 @@ class _ModelPage:
             ui.label("A model has one prediction file per split. A new file of a split replaces"
                      " the old one. Replaced and deleted files are removed permanently. The last"
                      " file can only be deleted with the model.").classes("muted")
-            ui.html(f'<a href="{get_model_download_path(self.model_id)}">Download the prediction'
-                    f" files (.zip)</a>, which can be uploaded again as the files of this model.",
+            ui.html(f'<a href="{get_model_predictions_download_path(self.model_id)}">Download the'
+                    f" prediction files (.zip)</a>, which can be uploaded again as the files of"
+                    f" this model.",
                     sanitize=False)
             ui.html(make_table_html(
                 ["Split", "#", "Segments", "Attributes", "Submitter", "Upload time", "", "Notes"],
@@ -367,7 +369,7 @@ class _ModelPage:
             self.worker, "model", split_query, attribute_query, attribute_sort_query,
             context.metadata.splits,
             lambda: group_submissions_by_split([self.snapshot.summary], context.split_names),
-            lambda split, attributes, attribute_sort: get_model_path(
+            lambda split, attributes, attribute_sort: get_model_page_path(
                 self.model_id, split, attributes, attribute_sort),
             lambda set_to_models, subset, _, attribute_sort: _make_set_score_tables_html(
                 self.worker, set_to_models, subset, shown_metrics, attribute_sort),
@@ -578,11 +580,11 @@ def register_model_page(archive: ModelArchive,
         return JSONResponse(report,
                             headers={"Content-Disposition": _make_attachment_header(file_name)})
 
-    @ui.page(MODEL_PATH, title="Model · iRAP evaluation")
+    @ui.page(MODEL_PAGE_PATH, title="Model · iRAP evaluation")
     def model_page(model_id: int, request: Request) -> None:
         account = sessions.get_account()
         shown_metrics = display_settings.get_shown_metrics()
-        with create_page_frame(MODELS_PATH, account):
+        with create_page_frame(MODELS_PAGE_PATH, account):
             try:
                 snapshot = _ModelSnapshot.load(archive, model_id)
             except NotFoundError as e:

@@ -85,11 +85,11 @@ def main(argv: list[str] | None = None) -> None:
 
     from .components.account_sessions import AccountSessions
     from .components.request_checks import SameOriginMiddleware
-    from .components.routes import REGISTER_PATH, VENDOR_PATH
+    from .components.routes import REGISTER_PAGE_PATH, VENDOR_PATH
     from .pages.accounts import register_accounts_page
     from .pages.action_log import register_action_log_page
     from .pages.analysis import register_analysis_page
-    from .pages.downloads import register_downloads
+    from .pages.datasets import register_datasets_page
     from .pages.method import register_method_page
     from .pages.methodology import register_methodology_page
     from .pages.model import register_model_page
@@ -122,8 +122,8 @@ def main(argv: list[str] | None = None) -> None:
 
     accounts = AccountStore(config.data_dir)
     if not accounts.has_accounts():
-        print(f"There are no accounts yet. The first to register at {REGISTER_PATH} becomes the"
-              f" admin.")
+        print(f"There are no accounts yet. The first to register at {REGISTER_PAGE_PATH} becomes"
+              f" the admin.")
     display_settings = DisplaySettingsStore(config.data_dir, accounts)
     display_settings.warn_about_unknown_metrics()
     sessions = AccountSessions(accounts)
@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> None:
     for dataset in () if catalog is None else catalog.offered_datasets:
         if (problem := catalog.describe_problem(dataset)) is not None:
             print(f"The download of {dataset} is not served: {problem}")
-    register_downloads(catalog, download_access, sessions, config.is_served_over_https)
+    register_datasets_page(catalog, download_access, sessions, config.is_served_over_https)
     register_sign_in_pages(sessions)
     register_accounts_page(sessions, download_access,
                            {n: c.config.download_levels for n, c in dataset_contexts.items()

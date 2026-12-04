@@ -21,7 +21,8 @@ from .datasets import format_offsets
 from .method_ranking import DEFAULT_SORT_METRIC, NOT_WORSE_SIGNIFICANCE_LEVEL, ShownMetrics
 from .scoring import ScoringSettings
 
-#: The ids of the sections that the notes of other pages link to (`routes.get_methodology_path`).
+#: The ids of the sections that the notes of other pages link to
+#: (`routes.get_methodology_section_path`).
 EVALUATION_SETS_SECTION = "evaluation-sets"
 METRICS_SECTION = "metrics"
 INTERVALS_SECTION = "intervals"

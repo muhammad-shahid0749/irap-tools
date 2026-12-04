@@ -33,12 +33,12 @@ from ..components.native_controls import (
 )
 from ..components.page_frame import create_page_frame, create_write_permission_panel
 from ..components.routes import (
-    MODELS_PATH,
+    MODELS_PAGE_PATH,
     PREDICTIONS_DOWNLOAD_PATH,
-    SCORES_PATH,
+    SCORES_PAGE_PATH,
     UPLOAD_PATH,
-    get_model_path,
-    get_models_path,
+    get_model_page_path,
+    get_models_page_path,
 )
 from ..components.view_queries import select_matching_names
 from ..database import NotFoundError
@@ -232,7 +232,7 @@ def _create_upload_form(archive: ModelArchive,
         if not submissions:  # Cancelled.
             set_status(status_label, f"{file_name} is not stored.")
             return
-        ui.navigate.to(get_model_path(submissions[0].model.id, submissions[0].split))
+        ui.navigate.to(get_model_page_path(submissions[0].model.id, submissions[0].split))
 
     ui.context.client.on_delete(remove_pending_upload)
 
@@ -274,7 +274,7 @@ class _ModelsView:
     model_pattern: str = ""
 
     def to_path(self) -> str:
-        return get_models_path(self.dataset, self.model_pattern)
+        return get_models_page_path(self.dataset, self.model_pattern)
 
 
 def _load_groups(archive: ModelArchive,
@@ -330,9 +330,9 @@ def register_models_pages(archive: ModelArchive,
 
     @ui.page("/")
     def index_page() -> RedirectResponse:
-        return RedirectResponse(SCORES_PATH)
+        return RedirectResponse(SCORES_PAGE_PATH)
 
-    @ui.page(MODELS_PATH, title="Models · iRAP evaluation")
+    @ui.page(MODELS_PAGE_PATH, title="Models · iRAP evaluation")
     def models_page(dataset: str = "", models: str = "") -> None:
         """
         Args:
@@ -340,7 +340,7 @@ def register_models_pages(archive: ModelArchive,
         """
         account = sessions.get_account()
         if dataset and dataset not in dataset_contexts:
-            with create_page_frame(MODELS_PATH, account):
+            with create_page_frame(MODELS_PAGE_PATH, account):
                 ui.label(f"Unknown dataset {dataset!r}. Datasets:"
                          f" {', '.join(dataset_contexts)}.").classes("error")
             return
@@ -417,7 +417,7 @@ def register_models_pages(archive: ModelArchive,
                     table.on("change", lambda e, f=form: f.set_selected([e.args[0]], e.args[1]),
                              js_handler=MODEL_CHECKBOX_CHANGE_HANDLER)
 
-        with create_page_frame(MODELS_PATH, account):
+        with create_page_frame(MODELS_PAGE_PATH, account):
             if can_write(account):
                 _create_upload_form(archive, dataset_contexts, worker,
                                     sessions.require_writer_name)

@@ -11,7 +11,7 @@ from ..components.account_sessions import AccountSessions
 from ..components.changes import run_admin_change
 from ..components.native_controls import create_native_checkbox
 from ..components.page_frame import create_page_frame
-from ..components.routes import SHOWN_METRICS_PATH
+from ..components.routes import SHOWN_METRICS_PAGE_PATH
 from ..display_settings import DisplaySettingsStore
 from ..method_ranking import HIDEABLE_METRIC_NAMES, RANKING_METRIC_NAMES, is_shown_by_default
 
@@ -56,10 +56,10 @@ def _create_metric_checkboxes(store: DisplaySettingsStore, sessions: AccountSess
 
 
 def register_shown_metrics_page(store: DisplaySettingsStore, sessions: AccountSessions) -> None:
-    @ui.page(SHOWN_METRICS_PATH, title="Shown metrics · iRAP evaluation")
+    @ui.page(SHOWN_METRICS_PAGE_PATH, title="Shown metrics · iRAP evaluation")
     def shown_metrics_page() -> None:
         account = sessions.get_account()
-        with create_page_frame(SHOWN_METRICS_PATH, account), \
+        with create_page_frame(SHOWN_METRICS_PAGE_PATH, account), \
                 ui.element("section").classes("panel"):
             ui.label("Shown metrics").classes("section-title")
             if not is_admin(account):

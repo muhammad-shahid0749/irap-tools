@@ -46,7 +46,7 @@ from .formatting import (
     make_title_attribute,
     make_truncated_name_html,
 )
-from .routes import get_methodology_path
+from .routes import get_methodology_section_path
 from .row_sorting import (
     RowSorting,
     SortColumn,
@@ -118,7 +118,7 @@ def _compute_row_interval(resamples: RowResamples, select_value: ValueSelector,
 
 def _make_methodology_link_html(section_id: str, text: str) -> str:
     """Make a link to a section of the Methodology page with an escaped text."""
-    return make_link_html(get_methodology_path(section_id), text)
+    return make_link_html(get_methodology_section_path(section_id), text)
 
 
 def _make_note_lines_html(*lines_html: str) -> str:

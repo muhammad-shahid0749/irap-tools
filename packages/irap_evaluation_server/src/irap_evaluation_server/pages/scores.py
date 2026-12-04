@@ -30,7 +30,7 @@ from ..components.refresh_timer import RefreshTimer
 from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
-    SCORES_PATH,
+    SCORES_PAGE_PATH,
     make_query_path,
 )
 from ..components.row_sorting import SORT_CLICK_JS_HANDLER
@@ -100,7 +100,7 @@ class _ScoresView:
         Args:
             attributes: The attribute subset (`AttributeSubset.to_query`).
         """
-        return make_query_path(SCORES_PATH, {
+        return make_query_path(SCORES_PAGE_PATH, {
             "dataset": self.dataset, "split": self.split,
             "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
             "sort": "" if self.sort_metric == DEFAULT_SORT_METRIC else self.sort_metric,
@@ -140,15 +140,15 @@ def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, Dat
 def register_scores_page(dataset_contexts: T.Mapping[str, DatasetContext],
                          worker: ScoringWorker, sessions: AccountSessions,
                          display_settings: DisplaySettingsStore) -> None:
-    @ui.page(SCORES_PATH, title="Scores · iRAP evaluation")
+    @ui.page(SCORES_PAGE_PATH, title="Scores · iRAP evaluation")
     async def scores_page(request: Request) -> None:
         shown_metrics = display_settings.get_shown_metrics()
         account = sessions.get_account()
-        with create_page_frame(SCORES_PATH, account):
+        with create_page_frame(SCORES_PAGE_PATH, account):
             try:
                 view = _parse_view(request.query_params, dataset_contexts, shown_metrics)
             except ValueError as e:
-                show_view_error(str(e), SCORES_PATH)
+                show_view_error(str(e), SCORES_PAGE_PATH)
                 return
             shows_class_counts = can_see_class_scores(
                 account, dataset_contexts[view.dataset].is_private_split(view.split))

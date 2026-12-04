@@ -8,14 +8,14 @@ from ..archive import ModelArchive
 from ..components.account_sessions import AccountSessions
 from ..components.formatting import make_action_table_html
 from ..components.page_frame import create_page_frame, create_write_permission_panel
-from ..components.routes import ACTION_LOG_PATH
+from ..components.routes import ACTION_LOG_PAGE_PATH
 
 
 def register_action_log_page(archive: ModelArchive, sessions: AccountSessions) -> None:
-    @ui.page(ACTION_LOG_PATH, title="Action log · iRAP evaluation")
+    @ui.page(ACTION_LOG_PAGE_PATH, title="Action log · iRAP evaluation")
     def action_log_page() -> None:
         account = sessions.get_account()
-        with create_page_frame(ACTION_LOG_PATH, account):
+        with create_page_frame(ACTION_LOG_PAGE_PATH, account):
             if not can_write(account):
                 create_write_permission_panel(account, "Action log", "see the action log")
                 return

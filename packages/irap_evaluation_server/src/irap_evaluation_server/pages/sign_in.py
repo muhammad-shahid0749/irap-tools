@@ -13,13 +13,13 @@ from ..components.account_sessions import AccountSessions
 from ..components.page_frame import create_page_frame, make_post_form_html
 from ..components.routes import (
     REGISTER_ENDPOINT_PATH,
-    REGISTER_PATH,
-    SCORES_PATH,
+    REGISTER_PAGE_PATH,
+    SCORES_PAGE_PATH,
     SIGN_IN_ENDPOINT_PATH,
-    SIGN_IN_PATH,
+    SIGN_IN_PAGE_PATH,
     SIGN_OUT_ENDPOINT_PATH,
-    get_register_path,
-    get_sign_in_path,
+    get_register_page_path,
+    get_sign_in_page_path,
     make_query_path,
     to_local_path,
 )
@@ -60,7 +60,7 @@ def _make_registration_form_html(next_path: str) -> str:
 def _to_next_path(url: str) -> str:
     """Return the local path to return to after signing in or out (`routes.to_local_path`), by
     default the Scores page."""
-    return to_local_path(url, SCORES_PATH)
+    return to_local_path(url, SCORES_PAGE_PATH)
 
 
 def _create_form_panel(title: str, intro: str, account: Account | None, error: str | None,
@@ -95,7 +95,7 @@ def register_sign_in_pages(sessions: AccountSessions) -> None:
             # None also if the server is stopping.
             account = await run.io_bound(sessions.accounts.verify, name.strip(), password)
         if account is None:
-            return RedirectResponse(make_query_path(SIGN_IN_PATH,
+            return RedirectResponse(make_query_path(SIGN_IN_PAGE_PATH,
                                                     {"next": next_path, "failed": "1"}),
                                     status_code=303)
         sessions.sign_in(account)
@@ -113,7 +113,7 @@ def register_sign_in_pages(sessions: AccountSessions) -> None:
                 account = await run.io_bound(sessions.accounts.register, name, password)
         except ValueError as e:
             app.storage.user[_REGISTRATION_ERROR_KEY] = str(e)
-            return RedirectResponse(get_register_path(next_path), status_code=303)
+            return RedirectResponse(get_register_page_path(next_path), status_code=303)
         if account is None:
             raise HTTPException(status_code=503, detail="The server is stopping.")
         sessions.sign_in(account)
@@ -124,27 +124,27 @@ def register_sign_in_pages(sessions: AccountSessions) -> None:
         sessions.sign_out()
         return RedirectResponse(_to_next_path(next_url), status_code=303)
 
-    @ui.page(SIGN_IN_PATH, title="Sign in · iRAP evaluation")
+    @ui.page(SIGN_IN_PAGE_PATH, title="Sign in · iRAP evaluation")
     def sign_in_page(request: Request, failed: bool = False) -> None:
         next_path = _to_next_path(request.query_params.get("next", ""))
         account = sessions.get_account()
-        with create_page_frame(SIGN_IN_PATH, account):
+        with create_page_frame(SIGN_IN_PAGE_PATH, account):
             _create_form_panel(
                 "Sign in", "Anyone can view the archive. Accounts with write permission can also"
                            " change it.", account,
                 "The account name or password is wrong." if failed else None,
-                _make_sign_in_form_html(next_path), ("Register", get_register_path(next_path)),
+                _make_sign_in_form_html(next_path), ("Register", get_register_page_path(next_path)),
                 next_path)
 
-    @ui.page(REGISTER_PATH, title="Register · iRAP evaluation")
+    @ui.page(REGISTER_PAGE_PATH, title="Register · iRAP evaluation")
     def register_page(request: Request) -> None:
         next_path = _to_next_path(request.query_params.get("next", ""))
         account = sessions.get_account()
-        with create_page_frame(REGISTER_PATH, account):
+        with create_page_frame(REGISTER_PAGE_PATH, account):
             _create_form_panel(
                 "Register", "Anyone can view the archive. The first account is an admin. Later"
                             " accounts can view, until an admin gives them write permission to"
                             " change the archive.", account,
                 app.storage.user.pop(_REGISTRATION_ERROR_KEY, None),
-                _make_registration_form_html(next_path), ("Sign in", get_sign_in_path(next_path)),
-                next_path)
+                _make_registration_form_html(next_path),
+                ("Sign in", get_sign_in_page_path(next_path)), next_path)

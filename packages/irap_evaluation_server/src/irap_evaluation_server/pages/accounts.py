@@ -22,7 +22,7 @@ from ..components.native_controls import (
     create_native_select,
 )
 from ..components.page_frame import create_key_values, create_page_frame
-from ..components.routes import ACCOUNTS_PATH
+from ..components.routes import ACCOUNTS_PAGE_PATH
 from ..config import DOWNLOAD_LEVELS, DownloadLevel
 from ..download_access import DownloadAccessStore
 
@@ -129,10 +129,10 @@ def register_accounts_page(sessions: AccountSessions, download_access: DownloadA
         dataset_to_levels: The datasets offered for download, with their levels
             (`config.DatasetConfig.download_levels`).
     """
-    @ui.page(ACCOUNTS_PATH, title="Accounts · iRAP evaluation")
+    @ui.page(ACCOUNTS_PAGE_PATH, title="Accounts · iRAP evaluation")
     def accounts_page() -> None:
         account = sessions.get_account()
-        with create_page_frame(ACCOUNTS_PATH, account):
+        with create_page_frame(ACCOUNTS_PAGE_PATH, account):
             with ui.element("section").classes("panel"):
                 ui.label("Accounts").classes("section-title")
                 if not is_admin(account):
@@ -147,5 +147,5 @@ def register_accounts_page(sessions: AccountSessions, download_access: DownloadA
                     ui.label("Download access").classes("section-title")
                     ui.label("Admins can download every offered dataset in full. Lowering or"
                              " revoking a level also revokes the account's download tokens."
-                             " The Downloads page has the log of the changes.").classes("muted")
+                             " The Datasets page has the log of the changes.").classes("muted")
                     _create_download_grants(sessions, download_access, dataset_to_levels)

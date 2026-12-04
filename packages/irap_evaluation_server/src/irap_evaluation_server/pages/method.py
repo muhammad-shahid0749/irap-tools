@@ -41,10 +41,10 @@ from ..components.view_queries import parse_dataset
 from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
-    METHOD_PATH,
-    MODELS_PATH,
-    get_method_path,
-    get_models_path,
+    METHOD_PAGE_PATH,
+    MODELS_PAGE_PATH,
+    get_method_page_path,
+    get_models_page_path,
 )
 from ..components.score_tables import (
     MODEL_SCORES_METRIC_NAMES,
@@ -169,7 +169,7 @@ class _MethodPage:
         snapshot = await load_after_change(
             functools.partial(_MethodSnapshot.load, self.archive, self.dataset, self.method_name,
                               self.can_write),
-            get_models_path(self.dataset), self.client)
+            get_models_page_path(self.dataset), self.client)
         if snapshot is not None:
             self.snapshot = snapshot
             await run_refreshes(self.refreshes)
@@ -303,7 +303,7 @@ class _MethodPage:
             self.context.metadata.splits,
             lambda: group_submissions_by_split(self.snapshot.group.models,
                                                self.context.split_names),
-            lambda split, attributes, attribute_sort: get_method_path(
+            lambda split, attributes, attribute_sort: get_method_page_path(
                 self.dataset, self.method_name, split, attributes, attribute_sort),
             lambda set_to_models, subset, split, attribute_sort: _make_set_score_tables_html(
                 self.worker, self.method_name, set_to_models, subset, shown_metrics,
@@ -367,12 +367,12 @@ def register_method_page(archive: ModelArchive,
                          dataset_contexts: T.Mapping[str, DatasetContext],
                          worker: ScoringWorker, sessions: AccountSessions,
                          display_settings: DisplaySettingsStore) -> None:
-    @ui.page(METHOD_PATH, title="Method · iRAP evaluation")
+    @ui.page(METHOD_PAGE_PATH, title="Method · iRAP evaluation")
     def method_page(request: Request) -> None:
         account = sessions.get_account()
         shown_metrics = display_settings.get_shown_metrics()
         query = request.query_params
-        with create_page_frame(MODELS_PATH, account):
+        with create_page_frame(MODELS_PAGE_PATH, account):
             try:
                 dataset = parse_dataset(query, dataset_contexts)
                 snapshot = _MethodSnapshot.load(archive, dataset, query.get("method", ""),

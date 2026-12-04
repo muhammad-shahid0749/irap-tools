@@ -12,24 +12,24 @@ from nicegui.elements.mixins.text_element import TextElement
 
 from ..accounts import Account, can_write, is_admin
 from .routes import (
-    ACCOUNTS_PATH,
-    ACTION_LOG_PATH,
-    ANALYSIS_PATH,
-    DOWNLOADS_PAGE_PATH,
-    METHODOLOGY_PATH,
-    MODELS_PATH,
-    SCORES_PATH,
-    SHOWN_METRICS_PATH,
+    ACCOUNTS_PAGE_PATH,
+    ACTION_LOG_PAGE_PATH,
+    ANALYSIS_PAGE_PATH,
+    DATASETS_PAGE_PATH,
+    METHODOLOGY_PAGE_PATH,
+    MODELS_PAGE_PATH,
+    SCORES_PAGE_PATH,
+    SHOWN_METRICS_PAGE_PATH,
     SIGN_OUT_ENDPOINT_PATH,
-    get_register_path,
-    get_sign_in_path,
+    get_register_page_path,
+    get_sign_in_page_path,
 )
 
 #: (Title, path) of the pages in the navigation of everyone, also of visitors.
-NAVIGATION_PAGES = (("Scores", SCORES_PATH), ("Analysis", ANALYSIS_PATH),
-                    ("Models", MODELS_PATH), ("Methodology", METHODOLOGY_PATH))
+NAVIGATION_PAGES = (("Scores", SCORES_PAGE_PATH), ("Analysis", ANALYSIS_PAGE_PATH),
+                    ("Models", MODELS_PAGE_PATH), ("Methodology", METHODOLOGY_PAGE_PATH))
 #: (Title, path) of the pages in the Admin menu of the navigation, which only admins see.
-ADMIN_PAGES = (("Accounts", ACCOUNTS_PATH), ("Shown metrics", SHOWN_METRICS_PATH))
+ADMIN_PAGES = (("Accounts", ACCOUNTS_PAGE_PATH), ("Shown metrics", SHOWN_METRICS_PAGE_PATH))
 
 #: The repository of the server's source code, which the footer links to.
 REPOSITORY_URL = "https://github.com/Ivan1248/irap-tools"
@@ -63,8 +63,8 @@ def _make_sign_in_html(account: Account | None) -> str:
     sign-out button, all of which return to the current page."""
     page_url = _get_page_url()
     if account is None:
-        return (f'<a href="{html.escape(get_sign_in_path(page_url))}">Sign in</a> · '
-                f'<a href="{html.escape(get_register_path(page_url))}">Register</a>')
+        return (f'<a href="{html.escape(get_sign_in_page_path(page_url))}">Sign in</a> · '
+                f'<a href="{html.escape(get_register_page_path(page_url))}">Register</a>')
     return make_post_form_html(SIGN_OUT_ENDPOINT_PATH,
                                f'<span>{html.escape(account.name)}'
                                f' <span class="muted">({account.permission})</span></span>',
@@ -100,8 +100,8 @@ def create_page_frame(current_path: str, account: Account | None,
     ui.query(".nicegui-content").classes(
         "p-0 gap-0 " + ("h-screen" if fills_window else "min-h-screen"))
     pages = (NAVIGATION_PAGES
-             + ((("Downloads", DOWNLOADS_PAGE_PATH),) if account is not None else ())
-             + ((("Action log", ACTION_LOG_PATH),) if can_write(account) else ()))
+             + ((("Datasets", DATASETS_PAGE_PATH),) if account is not None else ())
+             + ((("Action log", ACTION_LOG_PAGE_PATH),) if can_write(account) else ()))
     with ui.element("header").classes("top-bar w-full"):
         ui.label("iRAP evaluation").classes("title")
         with ui.element("nav"):
@@ -132,7 +132,7 @@ def create_write_permission_panel(account: Account | None, title: str, action: s
     with ui.element("section").classes("panel"):
         ui.label(title).classes("section-title")
         if account is None:
-            ui.link(f"Sign in to {action}.", get_sign_in_path(_get_page_url()))
+            ui.link(f"Sign in to {action}.", get_sign_in_page_path(_get_page_url()))
         else:
             ui.label(f"Your account can only view. An admin can give it write permission, so"
                      f" that you can {action}.").classes("muted")

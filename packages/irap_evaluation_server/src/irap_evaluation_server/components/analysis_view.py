@@ -9,7 +9,7 @@ import irap_evaluation as ie
 from ..datasets import DatasetContext
 from ..method_scores import ScoredModel
 from .attribute_filter import AttributeSubset
-from .routes import ANALYSIS_PATH, ATTRIBUTE_PARAMETER, make_query_path
+from .routes import ANALYSIS_PAGE_PATH, ATTRIBUTE_PARAMETER, make_query_path
 from .view_queries import (
     DEFAULT_EVALUATION_SET,
     parse_dataset,
@@ -70,7 +70,7 @@ class AnalysisView:
         Args:
             attributes: The attribute subset (`AttributeSubset.to_query`).
         """
-        return make_query_path(ANALYSIS_PATH, {
+        return make_query_path(ANALYSIS_PAGE_PATH, {
             "dataset": self.dataset, "split": self.split,
             "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
             "model": "" if self.model_id is None else str(self.model_id),

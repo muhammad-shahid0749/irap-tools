@@ -10,7 +10,7 @@ A web app that stores model predictions, scores them, and compares, analyses and
 | Method | `/methods?dataset=<dataset>&method=<method>` | A method's models, the scores of their mean and of each model, its display name and description, and the actions of its models. Method names in the tables link to it. |
 | Analysis | `/analysis` | A model's predictions for one attribute, optionally compared with a second model: confusion matrix, class analysis, review curve, map, segment details, and candidate labeling errors with label reviews. |
 | Methodology | `/methodology` | How prediction files are scored and how to read the score tables. The notes below the tables link to its sections. |
-| Downloads | `/dataset-downloads` | The [dataset downloads](#dataset-downloads) of the account, its download tokens, and for admins the logs. Signed-in accounts only. |
+| Datasets | `/datasets` | The [dataset downloads](#dataset-downloads) of the account, its download tokens, and for admins the logs. Signed-in accounts only. |
 | Action log | `/actions` | All changes, with the name of the user. Writers only. |
 | Accounts | `/accounts` | The accounts, their permissions and their download grants. Admins only, in the Admin menu. |
 | Shown metrics | `/shown-metrics` | The attribute averages and totals that the pages show. Admins only, in the Admin menu. |
@@ -103,7 +103,7 @@ This does not keep the labels secret from writers, since the scores of chosen pr
 
 ## Dataset downloads
 
-Accounts download the datasets that an admin grants them, from the Downloads page in a browser, or with command-line tools and a download token. Caddy serves the files from disk and asks the app before each request (`forward_auth`, see the [Caddyfile](deployment/Caddyfile)), so the app does not send them.
+Accounts download the datasets that an admin grants them, from the Datasets page in a browser, or with command-line tools and a download token. Caddy serves the files from disk and asks the app before each request (`forward_auth`, see the [Caddyfile](deployment/Caddyfile)), so the app does not send them.
 
 A dataset is offered at two levels:
 
@@ -133,11 +133,11 @@ A dataset without `download_levels` is not offered.
 - Only frames that the metadata references are packed, so e.g. repeated images that the data preparation left out are not.
 - The build refuses a dataset directory with a top-level entry other than the metadata files, the frame directories, `_raw/` and `_work/`, so that no file with labels is shipped by mistake.
 - A build is written into `<downloads_dir>/.building/` and replaces the earlier build when it is complete. A build that fails removes its files and keeps the earlier build. A second build of the same dataset is refused while one runs, or after one was killed, until its directory in `.building/` is deleted.
-- The server reads the builds when it starts, so restart it after a build. It serves a build only if it was made from the metadata files of the dataset directory, with the configured private splits and levels. Otherwise it says at start, and on the Downloads page, that the build is out of date.
+- The server reads the builds when it starts, so restart it after a build. It serves a build only if it was made from the metadata files of the dataset directory, with the configured private splits and levels. Otherwise it says at start, and on the Datasets page, that the build is out of date.
 
-**Grants.** An admin grants an account a level of a dataset on the Accounts page, with a note, e.g. the date of the iRAP-BH authors' approval. The Downloads page shows admins the log of the grants and of the downloads. Lowering or revoking a level also revokes the account's tokens.
+**Grants.** An admin grants an account a level of a dataset on the Accounts page, with a note, e.g. the date of the iRAP-BH authors' approval. The Datasets page shows admins the log of the grants and of the downloads. Lowering or revoking a level also revokes the account's tokens.
 
-**Tokens.** A token lets command-line tools download what its account may download, for 30 days. It is shown once, when it is created on the Downloads page, and `accounts.sqlite3` stores only its SHA-256. The page also shows the URL list and the commands, e.g.:
+**Tokens.** A token lets command-line tools download what its account may download, for 30 days. It is shown once, when it is created on the Datasets page, and `accounts.sqlite3` stores only its SHA-256. The page also shows the URL list and the commands, e.g.:
 
 ```bash
 aria2c --header="Authorization: Bearer $TOKEN" -c -x4 -i urls-full.txt
