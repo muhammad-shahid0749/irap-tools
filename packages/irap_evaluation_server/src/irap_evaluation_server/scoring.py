@@ -582,9 +582,9 @@ def score_submission(
 ) -> tuple[SubmissionScoring, dict[str, dict[str, T.Any]], dict[str, ie.MetricValues[np.ndarray]]]:
     """Score a stored submission on its evaluation sets.
 
-    A `ValueError`, e.g. of a file without context offsets that lacks segments of a new metadata
-    build or of a split that is not in the metadata, gives a 'failed' scoring with its message.
-    Other errors are raised.
+    A `ValueError` of the split, of reading the file or of selecting its evaluation sets, or a
+    `PredictionFormatError` of the evaluation, e.g. of iRAP codes that differ from the metadata's,
+    gives a 'failed' scoring with its message. Other errors are raised.
 
     Returns:
         The scoring, the reports and the resampled values for `ScoreStore.set_scoring`.
@@ -595,14 +595,21 @@ def score_submission(
             context, submission.split, submission.context_offsets, submission.in_split_offsets)
     except ValueError as e:  # The split is not in the metadata, so the scoring is not current.
         return make_unscored_scoring(submission.id, "failed", str(e), settings), {}, {}
+
+    def refuse(error: ValueError):
+        return make_unscored_scoring(submission.id, "failed", str(error), settings,
+                                     sets_fingerprint), {}, {}
+
     try:
         predictions = ie.read_predictions(archive.get_predictions_path(submission.id))
         selection = context.select_evaluation_sets(predictions, settings.missing_segment_policy)
-        results = [score_predictions(predictions, s, settings) for s in selection.evaluation_sets]
-        resamples = {r.evaluation_set.name: resample_result(r, settings) for r in results}
     except ValueError as e:  # Also irap_evaluation.PredictionFormatError.
-        return make_unscored_scoring(submission.id, "failed", str(e), settings,
-                                     sets_fingerprint), {}, {}
+        return refuse(e)
+    try:
+        results = [score_predictions(predictions, s, settings) for s in selection.evaluation_sets]
+    except ie.PredictionFormatError as e:
+        return refuse(e)
+    resamples = {r.evaluation_set.name: resample_result(r, settings) for r in results}
     scoring = SubmissionScoring(
         submission_id=submission.id, status="scored", message="", notes=selection.notes,
         model_compatible_set=selection.model_compatible_set_name,

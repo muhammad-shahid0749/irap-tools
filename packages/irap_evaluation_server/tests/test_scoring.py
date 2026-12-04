@@ -282,6 +282,25 @@ def test_scoring_errors(archive, dataset_contexts, store, worker):
     worker.run_pending()
 
 
+@pytest.mark.parametrize("error_type, status", [(ie.PredictionFormatError, "failed"),
+                                                (ValueError, "error")])
+def test_only_format_errors_of_the_evaluation_fail_the_file(archive, dataset_contexts, store,
+                                                            worker, monkeypatch, error_type,
+                                                            status):
+    # E.g. iRAP codes that differ from those of a new metadata build, or a bug.
+    def evaluate(*args, **kwargs):
+        raise error_type("raised in the evaluation")
+
+    # Computed with the scoring code, which the test replaces.
+    assert worker.settings.fingerprint
+    monkeypatch.setattr(scoring_module, "score_predictions", evaluate)
+    submission = add_model(archive, dataset_contexts, make_model(dataset_contexts, "m"))
+    worker.update_submissions([submission])
+    worker.run_pending()
+    scoring = store.get_scoring(submission.id)
+    assert scoring.status == status and "raised in the evaluation" in scoring.message
+
+
 def test_get_unscored_reason():
     scoring = SubmissionScoring(submission_id=1, status="scored", message="", notes=(),
                                 model_compatible_set=None, settings_fingerprint="s",
