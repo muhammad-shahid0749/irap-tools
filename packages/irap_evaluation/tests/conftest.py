@@ -5,7 +5,13 @@ import pytest
 from irap_data.metadata import load_irap_metadata
 from irap_evaluation.evaluation_sets import get_full_set, get_reference_set
 
-from synthetic_vietnam import DATASET, SPLIT, make_predictions, write_metadata_dir
+from synthetic_vietnam import (DATASET, SPLIT, make_predictions, use_synthetic_preset,
+                               write_metadata_dir)
+
+
+@pytest.fixture(autouse=True)
+def synthetic_preset(monkeypatch):
+    use_synthetic_preset(monkeypatch)
 
 
 @pytest.fixture

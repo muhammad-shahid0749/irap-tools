@@ -140,7 +140,7 @@ def get_evaluation_set(metadata: IRAPMetadata, dataset: str, split: str,
         raise ValueError(f"{context_window} has optional offsets, but the window of an"
                          f" evaluation set has only required ones.")
     selection = select_preset_split_segments(metadata, dataset, split, context_window)
-    vocabulary = metadata.vocabulary
+    vocabulary = selection.vocabulary
     labels = compute_label_matrix(selection.segment_id_to_labels, selection.segment_ids,
                                   len(vocabulary.attribute_names))
     return EvaluationSet(

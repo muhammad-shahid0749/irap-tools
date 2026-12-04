@@ -18,17 +18,14 @@ from irap_data.metadata import load_irap_metadata
 from ..bootstrap import BootstrapInterval, compare_methods, compute_bootstrap_intervals
 from ..ensembling import MEMBER_COMBINATIONS, ensemble_predictions
 from ..evaluation import (
-    ATTRIBUTE_SELECTIONS,
     MISSING_ATTRIBUTE_POLICIES,
     NULL_POLICIES,
-    AttributeSelection,
     EvaluationResult,
     MissingAttributePolicy,
     NullPolicy,
     check_metric_names,
     evaluate_predictions,
     get_default_metric_names,
-    select_evaluated_attributes,
 )
 from ..evaluation_sets import (
     FULL_SET_NAME,
@@ -162,7 +159,6 @@ def run_validate(args: argparse.Namespace) -> None:
 
 
 def _score(predictions: Predictions, evaluation_set: EvaluationSet, *, null_policy: NullPolicy,
-           attribute_selection: AttributeSelection,
            missing_attribute_policy: MissingAttributePolicy,
            missing_segment_policy: MissingSegmentPolicy, metric_names: T.Sequence[str],
            num_resamples: int, confidence: float, seed: int) -> EvaluationResult:
@@ -171,7 +167,6 @@ def _score(predictions: Predictions, evaluation_set: EvaluationSet, *, null_poli
         predictions, evaluation_set, null_policy=null_policy,
         missing_attribute_policy=missing_attribute_policy,
         missing_segment_policy=missing_segment_policy,
-        attributes=select_evaluated_attributes(evaluation_set, attribute_selection),
         metric_names=metric_names)
     if result.missing_attributes:
         print(f"Model {result.model.label!r}, {evaluation_set.name} set: scored as invalid, since"
@@ -266,8 +261,7 @@ def run_evaluate(args: argparse.Namespace) -> None:
     shared_sets_f = functools.cache(functools.partial(get_shared_evaluation_sets, metadata))
     model_compatible_set_f = functools.cache(functools.partial(get_model_compatible_set, metadata))
     score = functools.partial(
-        _score, null_policy=args.null_policy, attribute_selection=args.attributes,
-        missing_attribute_policy=args.missing_attribute_policy,
+        _score, null_policy=args.null_policy, missing_attribute_policy=args.missing_attribute_policy,
         missing_segment_policy=args.missing_segment_policy, num_resamples=args.bootstrap,
         confidence=args.confidence, seed=args.seed)
     results = [
@@ -337,11 +331,9 @@ def run_compare(args: argparse.Namespace) -> None:
             raise ValueError(f"Model {predictions.header.model.label!r} has no predictions for"
                              f" {len(missing)} of the {evaluation_set.num_segments} segments of"
                              f" the {args.set} set{hint}.")
-    attributes = select_evaluated_attributes(evaluation_set, args.attributes)
 
     def evaluate_models(method_name: str) -> list[EvaluationResult]:
-        return [evaluate_predictions(p, evaluation_set, attributes=attributes,
-                                     null_policy="first_class")
+        return [evaluate_predictions(p, evaluation_set, null_policy="first_class")
                 for p in predictions_seq if p.header.model.method_name == method_name]
 
     models_a, models_b = evaluate_models(args.a), evaluate_models(args.b)
@@ -406,10 +398,6 @@ def run_export_coding_table(args: argparse.Namespace) -> None:
 # Argument parsing #################################################################################
 
 def _add_scoring_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--attributes", choices=ATTRIBUTE_SELECTIONS, default="canonical",
-                        help="canonical: the iRAP attribute subset."
-                             " all: every attribute of the dataset. Attributes without a label"
-                             " in the evaluation set are left out. Default: canonical.")
     parser.add_argument("--seed", type=int, default=0, help="Bootstrap seed. Default: 0.")
     parser.add_argument("--confidence", type=float, default=0.95,
                         help="Confidence level of the intervals. Default: 0.95.")

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from irap_data.metadata import ClassVocabulary, IRAPMetadata, MetaFiles
+from irap_data.attrs import get_attrs_to_include
+from irap_data.metadata import DATASET_PRESETS, ClassVocabulary, IRAPMetadata, MetaFiles
 from irap_evaluation.evaluation import EvaluationResult, evaluate_predictions
 from irap_evaluation.evaluation_sets import EvaluationSet
 from irap_evaluation.predictions import (
@@ -25,6 +26,15 @@ NUM_ROADS, ROAD_LENGTH = 4, 15
 SPLIT = "val"
 #: The dataset of the synthetic metadata, a Vietnam build for its preset.
 DATASET = "iRAP-Vietnam-2026-11-26"
+#: The preset of `DATASET` with the canonical attributes of the synthetic metadata, which lacks
+#: the others. `use_synthetic_preset` sets it.
+SYNTHETIC_PRESET = dc.replace(
+    DATASET_PRESETS[DATASET],
+    attributes=tuple(a for a in get_attrs_to_include() if a in ATTRIBUTE_CODES))
+
+
+def use_synthetic_preset(monkeypatch) -> None:
+    monkeypatch.setitem(DATASET_PRESETS, DATASET, SYNTHETIC_PRESET)
 
 
 def _write_json(path: Path, obj) -> None:

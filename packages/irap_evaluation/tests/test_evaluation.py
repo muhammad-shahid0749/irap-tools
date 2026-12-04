@@ -37,8 +37,6 @@ from synthetic_vietnam import (
 def test_evaluated_attributes_are_the_labeled_canonical_ones(reference_set, predictions):
     assert select_evaluated_attributes(reference_set) == ("Carriageway label", "Number of lanes",
                                                           "Lane width", "Curvature")
-    with pytest.raises(ValueError, match=r"not in the dataset: \['Lane widht'\]"):
-        select_evaluated_attributes(reference_set, ["Lane width", "Lane widht"])
     with pytest.raises(ValueError, match="not in the dataset"):
         evaluate_predictions(predictions, reference_set, attributes=["Lane width", "Speed limit"])
 

@@ -39,7 +39,7 @@ The N-context filter of BH (`use_ncontext_filter`) is not applied. The BH refere
 A file is scored on up to three sets:
 
 - **Reference set**: offsets −4 … 0 for Vietnam, without in-split offsets, and −14 … 10 for BH, with in-split offsets −10 … 10 (`DATASET_PRESETS`). It is the same for every model, so its scores are comparable across models. The BH set holds the segments that the sequential enhancement of Kačan et al. can predict: a window of 10 segments on each side in the split, each of which needs the base model's frames at −1 and −4. Their code scores the base model on the same segments.
-- **Full set**: offsets 0, i.e. every segment of the split with an image and labels (`get_full_set`). It is also the same for every model, and contains every other set. Only models that predict all its segments are scored on it, e.g. models without context or with padding for missing context segments. Such a model has the context offsets `[0]` (see the [header](prediction_format.md#header)), so the full set is also its model-compatible set.
+- **Full set**: offsets 0, i.e. every segment of the split with an image and labels (`get_full_set`). On iRAP-BH, a segment needs the labels of all attributes of the release (see [Attributes](#attributes)). It is also the same for every model, and contains every other set. Only models that predict all its segments are scored on it, e.g. models without context or with padding for missing context segments. Such a model has the context offsets `[0]` (see the [header](prediction_format.md#header)), so the full set is also its model-compatible set.
 - **Model-compatible set**: the model's own offsets, from the file header or `--context-offsets` and `--in-split-offsets`. This is the set of the training-time evaluation. If the context offsets lie within the reference window and the in-split offsets within the reference in-split offsets, the model-compatible set contains the reference set.
 
 `select_evaluation_sets` (used by `irap-eval evaluate`) selects the sets as follows:
@@ -62,7 +62,7 @@ The segments of a shared set outside the model-compatible set are not expected f
 
 ## Attributes
 
-The scored attributes are the canonical iRAP subset (`irap_data.attrs.get_attrs_to_include`, 43 attributes), in its order, minus those without a label in the evaluation set. On Vietnam validation, 35 remain. `--attributes all` starts from every attribute of the dataset.
+An evaluation set has the attributes of its release (`irap_data.DatasetPreset.attributes`): the 43 canonical iRAP attributes (`irap_data.attrs.get_attrs_to_include`), in their order. Other attributes of a build or of the predictions, e.g. the speed limits of the original iRAP-BH build, are ignored. The scored attributes are those with a label in the evaluation set, 35 on Vietnam validation.
 
 ### Missing attributes
 

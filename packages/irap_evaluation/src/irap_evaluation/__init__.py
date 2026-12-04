@@ -34,7 +34,6 @@ from .ensembling import (
     make_ensemble_method_name,
 )
 from .evaluation import (
-    AttributeSelection,
     ClassMetrics,
     EvaluationResult,
     MissingAttributePolicy,

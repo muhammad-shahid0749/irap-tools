@@ -5,8 +5,8 @@ import typing as T
 
 import numpy as np
 
-from irap_data.attrs import filter_labeled_attrs, get_attrs_to_include
-from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary
+from irap_data.attrs import filter_labeled_attrs
+from irap_data.metadata import IGNORE_LABEL_INDEX
 
 from .evaluation_sets import MISSING_SEGMENT_POLICIES, EvaluationSet, MissingSegmentPolicy
 from .metric_names import (
@@ -61,40 +61,12 @@ NULL_POLICIES: tuple[str, ...] = T.get_args(NullPolicy)
 MissingAttributePolicy = T.Literal["error", "invalid"]
 MISSING_ATTRIBUTE_POLICIES: tuple[str, ...] = T.get_args(MissingAttributePolicy)
 
-#: 'canonical': the iRAP attribute subset (`irap_data.attrs.get_attrs_to_include`). 'all': every
-#: attribute of the dataset.
-AttributeSelection = T.Literal["canonical", "all"]
-ATTRIBUTE_SELECTIONS: tuple[str, ...] = T.get_args(AttributeSelection)
 
-
-def _check_attributes_in_vocabulary(attributes: T.Iterable[str],
-                                    vocabulary: ClassVocabulary) -> None:
-    if unknown := [a for a in attributes if a not in vocabulary.attribute_names]:
-        raise ValueError(f"Attributes not in the dataset: {unknown}.")
-
-
-def select_evaluated_attributes(
-    evaluation_set: EvaluationSet,
-    attributes: AttributeSelection | T.Sequence[str] = "canonical",
-) -> tuple[str, ...]:
-    """Select the attributes to score: the candidates that have a label in `evaluation_set`.
-
-    Args:
-        attributes: The candidates, an `AttributeSelection` or attribute names. The 'canonical'
-            selection can contain attributes that the dataset lacks, which are left out.
-
-    Raises:
-        ValueError: For an unknown selection, or attribute names that are not in the dataset.
-    """
-    if isinstance(attributes, str):
-        if attributes not in ATTRIBUTE_SELECTIONS:
-            raise ValueError(f"attributes must be one of {ATTRIBUTE_SELECTIONS} or attribute"
-                             f" names, got {attributes!r}.")
-        attributes = (get_attrs_to_include() if attributes == "canonical"
-                      else evaluation_set.vocabulary.attribute_names)
-    else:
-        _check_attributes_in_vocabulary(attributes, evaluation_set.vocabulary)
-    return filter_labeled_attrs(attributes, evaluation_set.attr_to_num_labeled)
+def select_evaluated_attributes(evaluation_set: EvaluationSet) -> tuple[str, ...]:
+    """Select the attributes to score: those of `evaluation_set`, the attributes of its release
+    (`irap_data.DatasetPreset.attributes`), that have a label in it."""
+    return filter_labeled_attrs(evaluation_set.vocabulary.attribute_names,
+                                evaluation_set.attr_to_num_labeled)
 
 
 def get_default_metric_names(output_kind: OutputKind) -> tuple[str, ...]:
@@ -209,7 +181,8 @@ def align_to_evaluation_set(
     if missing_segment_policy not in MISSING_SEGMENT_POLICIES:
         raise ValueError(f"missing_segment_policy must be one of {MISSING_SEGMENT_POLICIES},"
                          f" got {missing_segment_policy!r}.")
-    _check_attributes_in_vocabulary(attributes, evaluation_set.vocabulary)
+    if unknown := [a for a in attributes if a not in evaluation_set.vocabulary.attribute_names]:
+        raise ValueError(f"Attributes not in the dataset: {unknown}.")
     attribute_to_irap_codes = evaluation_set.vocabulary.restrict_to_attributes(
         attributes).attribute_to_irap_codes
     if missing_attribute_policy == "invalid":
@@ -236,8 +209,7 @@ def evaluate_predictions(
 
     Args:
         predictions: Predictions of the same release and split as `evaluation_set`.
-        attributes: The attributes to score. None means `select_evaluated_attributes` with its
-            defaults.
+        attributes: The attributes to score. None means `select_evaluated_attributes`.
         null_policy: See `NullPolicy`.
         missing_attribute_policy: See `MissingAttributePolicy`.
         missing_segment_policy: See `MissingSegmentPolicy`.

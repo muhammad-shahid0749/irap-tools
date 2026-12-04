@@ -17,7 +17,7 @@ import numpy as np
 from irap_data.metadata import IGNORE_LABEL_INDEX, IRAPMetadata, get_segment_ids_around
 
 from .archive import ModelArchive, Submission
-from .scoring import ScoringSettings, select_scored_attributes
+from .scoring import ScoringSettings
 
 #: The outcomes of the segments for one model, by outcome code (the `MODEL_*` constants).
 MODEL_OUTCOME_NAMES = ("correct", "wrong", "invalid", "unlabeled")
@@ -58,7 +58,7 @@ def align_predictions(submission: Submission, predictions: ie.Predictions,
         irap_evaluation.PredictionFormatError: See `irap_evaluation.align_to_evaluation_set`.
     """
     aligned = ie.align_to_evaluation_set(
-        predictions, evaluation_set, select_scored_attributes(evaluation_set, settings),
+        predictions, evaluation_set, ie.select_evaluated_attributes(evaluation_set),
         missing_attribute_policy=settings.missing_attribute_policy,
         missing_segment_policy=settings.missing_segment_policy)
     return AlignedPredictions(

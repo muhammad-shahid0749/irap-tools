@@ -122,7 +122,6 @@ class ScoringSettings:
     counted as invalid, so that all models are scored on the same attributes and segments, also
     files of an older metadata build."""
 
-    attribute_selection: ie.AttributeSelection = "canonical"
     null_policy: ie.NullPolicy = "first_class"
     missing_attribute_policy: ie.MissingAttributePolicy = "invalid"
     missing_segment_policy: ie.MissingSegmentPolicy = "invalid"
@@ -132,13 +131,12 @@ class ScoringSettings:
 
     @functools.cached_property
     def fingerprint(self) -> str:
-        """A SHA-256 of the settings, of what they select from the libraries, e.g. the canonical
-        attributes and the scored metrics, and of the output of the scoring code
-        (`compute_scoring_code_fingerprint`), so that a library update that changes them makes
-        stored scorings out of date."""
+        """A SHA-256 of the settings, of what they select from the libraries, e.g. the scored
+        metrics, and of the output of the scoring code (`compute_scoring_code_fingerprint`), so
+        that a library update that changes them makes stored scorings out of date. The scored
+        attributes are those of the evaluation sets, which their fingerprints cover."""
         return compute_json_sha256({
             **dc.asdict(self),
-            "canonical_attributes": list(get_attrs_to_include()),
             "metric_names": {kind: list(get_scored_metric_names(kind))
                              for kind in T.get_args(ie.OutputKind)},
             "scoring_code": compute_scoring_code_fingerprint(self)})
@@ -147,17 +145,12 @@ class ScoringSettings:
 SCORING_SETTINGS = ScoringSettings()
 
 
-def select_scored_attributes(evaluation_set: ie.EvaluationSet,
-                             settings: ScoringSettings) -> tuple[str, ...]:
-    return ie.select_evaluated_attributes(evaluation_set, settings.attribute_selection)
-
-
 def score_predictions(predictions: ie.Predictions, evaluation_set: ie.EvaluationSet,
                       settings: ScoringSettings) -> ie.EvaluationResult:
-    """Score predictions on the metrics of their output kind (`get_scored_metric_names`)."""
+    """Score predictions on the metrics of their output kind (`get_scored_metric_names`) and
+    the attributes of `irap_evaluation.select_evaluated_attributes`."""
     return ie.evaluate_predictions(
-        predictions, evaluation_set, attributes=select_scored_attributes(evaluation_set, settings),
-        null_policy=settings.null_policy,
+        predictions, evaluation_set, null_policy=settings.null_policy,
         missing_attribute_policy=settings.missing_attribute_policy,
         missing_segment_policy=settings.missing_segment_policy,
         metric_names=get_scored_metric_names(predictions.output_kind))

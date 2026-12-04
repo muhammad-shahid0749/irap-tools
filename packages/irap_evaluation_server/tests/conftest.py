@@ -9,13 +9,18 @@ from irap_data.metadata import MetaFiles
 sys.path.insert(0, str(Path(__file__).parents[2] / "irap_evaluation" / "tests"))
 
 from run_helpers import OTHER_SPLIT
-from synthetic_vietnam import DATASET, SPLIT, write_metadata_dir
+from synthetic_vietnam import DATASET, SPLIT, use_synthetic_preset, write_metadata_dir
 
 from irap_evaluation_server.archive import ModelArchive
 from irap_evaluation_server.config import DatasetConfig
 from irap_evaluation_server.datasets import load_dataset_contexts
 from irap_evaluation_server.scoring import ScoreStore, ScoringSettings
 from irap_evaluation_server.scoring_worker import ScoringWorker
+
+
+@pytest.fixture(autouse=True)
+def synthetic_preset(monkeypatch):
+    use_synthetic_preset(monkeypatch)
 
 
 @pytest.fixture
