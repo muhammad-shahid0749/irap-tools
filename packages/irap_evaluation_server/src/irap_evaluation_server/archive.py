@@ -741,7 +741,7 @@ def _to_training_data_columns(model: ie.ModelInfo) -> tuple[str | None, ...]:
     return tuple(_to_optional_json(getattr(model, f)) for f in ie.TRAINING_DATA_FIELDS)
 
 
-def _get_training_data_json(model: ie.ModelInfo) -> dict[str, list[str] | None]:
+def get_training_data_json(model: ie.ModelInfo) -> dict[str, list[str] | None]:
     """Return the `irap_evaluation.TRAINING_DATA_FIELDS` of a model as in its JSON object."""
     model_json = model.to_json_dict()
     return {f: model_json[f] for f in ie.TRAINING_DATA_FIELDS}
@@ -1562,7 +1562,7 @@ class ModelArchive:
                 # Only the training data differs.
                 if new_info == old_info:
                     raise ValueError("The training data is unchanged.")
-                old_data, new_data = map(_get_training_data_json, (old_info, new_info))
+                old_data, new_data = map(get_training_data_json, (old_info, new_info))
                 replacement = _replace_stored_files(
                     connection, {s.id: new_data for s in submissions}, _copy_with_model_fields,
                     backup_prefix="submissions.training_data", manifest_name="training_data.json")

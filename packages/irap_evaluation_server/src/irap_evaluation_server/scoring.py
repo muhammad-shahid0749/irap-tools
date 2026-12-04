@@ -32,7 +32,7 @@ from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary
 from irap_evaluation.reports.evaluation_report import to_json_dict
 
 from .archive import DATABASE_FILE_NAME as ARCHIVE_DATABASE_FILE_NAME
-from .archive import ModelArchive, Submission
+from .archive import ModelArchive, Submission, get_training_data_json
 from .database import begin_write, connect, get_utc_now, initialize_schema
 from .datasets import DatasetContext
 
@@ -540,6 +540,17 @@ def remove_class_scores(report: T.Mapping[str, T.Any]) -> dict[str, T.Any]:
     and confusion matrices (`classes`) set to None, e.g. for a private split
     (`datasets.DatasetContext.is_private_split`)."""
     return {**report, "classes": None}
+
+
+def set_report_training_data(report: T.Mapping[str, T.Any],
+                             submission: Submission) -> dict[str, T.Any]:
+    """Return a copy of a score report (`ScoreStore.get_score_report`) of a submission with the
+    training data and the split use that the archive has now. The stored report has those of the
+    file header at scoring time, and an edit of the training data
+    (`ModelArchive.set_method_training_data`) keeps the scores."""
+    model = submission.model_info
+    return {**report, "model": {**report["model"], **get_training_data_json(model)},
+            "split_use": model.get_split_use(submission.split)}
 
 
 def is_scoring_current(scoring: SubmissionScoring, submission: Submission,

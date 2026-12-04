@@ -40,6 +40,7 @@ from irap_evaluation_server.scoring import (
     is_scoring_current,
     remove_class_scores,
     score_predictions,
+    set_report_training_data,
 )
 from irap_evaluation_server.scoring_worker import ScoringWorker
 
@@ -176,6 +177,24 @@ def test_remove_class_scores(archive, dataset_contexts, store, worker):
     assert {k: v for k, v in reduced.items() if k != "classes"} == {
         k: v for k, v in report.items() if k != "classes"}
     assert report == original
+
+
+def test_set_report_training_data(archive, dataset_contexts, store, worker):
+    submission = add_model(archive, dataset_contexts, make_model(dataset_contexts, "m"))
+    score_and_get_models(worker, [submission.id])
+    [edited] = archive.set_method_training_data(
+        DATASET, "m", training_splits=(SPLIT,), early_stopping_splits=(),
+        other_training_datasets=None, actor="Bo")
+    assert worker.get_current_scorings([edited])  # The edit keeps the scores.
+    report = store.get_score_report(submission.id, "reference")
+    assert report["split_use"] == "held_out"
+
+    updated = set_report_training_data(report, edited)
+    assert updated["split_use"] == "training"
+    assert updated["model"] == {**report["model"], "training_splits": [SPLIT],
+                                "other_training_datasets": None}
+    assert {k: v for k, v in updated.items() if k not in ("model", "split_use")} == {
+        k: v for k, v in report.items() if k not in ("model", "split_use")}
 
 
 def test_deletion_deletes_the_cached_values(archive, dataset_contexts, store, worker):

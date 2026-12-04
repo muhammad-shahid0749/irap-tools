@@ -96,7 +96,7 @@ from ..display_settings import DisplaySettingsStore
 from ..method_ranking import ShownMetrics
 from ..method_scores import ScoredModel, compute_method_scores
 from ..model_listing import ModelSummary, group_submissions_by_split
-from ..scoring import remove_class_scores
+from ..scoring import remove_class_scores, set_report_training_data
 from ..scoring_worker import ScoringWorker
 
 
@@ -570,6 +570,7 @@ def register_model_page(archive: ModelArchive,
         if report is None or context is None:
             raise HTTPException(status_code=404, detail=f"File #{submission_id} has no"
                                                         f" scores on the {evaluation_set} set.")
+        report = set_report_training_data(report, submission)
         if not can_see_class_scores(sessions.get_account(),
                                     context.is_private_split(submission.split)):
             report = remove_class_scores(report)
