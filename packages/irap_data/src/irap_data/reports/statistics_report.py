@@ -14,7 +14,8 @@ import numpy as np
 
 from . import document as rd
 from . import segment_map
-from ..metadata import IRAPMetadata, get_dataset_preset, is_unlabeled_split
+from ..metadata import (IRAPMetadata, get_dataset_preset, get_preset_vocabulary,
+                        is_unlabeled_split)
 from .statistics import (
     SELECTION_DESCRIPTIONS,
     AttributeDistribution,
@@ -159,7 +160,8 @@ def _compose_header(statistics: DatasetStatistics, selection: SelectionKind, des
     items = [
         f"Date: {report_date}",
         f"Selection: {_format_selection_name(selection)}. {SELECTION_DESCRIPTIONS[selection]}",
-        "A segment with a missing attribute code is "
+        f"Attributes: the {len(preset.attributes)} attributes of the release"
+        f" (`DatasetPreset.attributes`). A segment with a missing code of one of them is "
         + ("kept without a label for the attribute." if preset.allow_missing_attributes
            else "left out."),
     ]
@@ -587,8 +589,9 @@ def write_split_class_frequency_plot(
     class_frequency_plot = _import_class_frequency_plot()
     if is_unlabeled_split(split):
         raise ValueError(f"The split {split!r} has no labels.")
-    selected = compute_selection_statistics(metadata, select_segments(
-        metadata, dataset_name, split, selection, context_offsets))
+    selected = compute_selection_statistics(
+        metadata, get_preset_vocabulary(metadata, dataset_name),
+        select_segments(metadata, dataset_name, split, selection, context_offsets))
     if selection == "with_context":
         context_offsets = get_dataset_preset(dataset_name).reference_context_offsets
     distributions = sort_distributions(selected.distributions, attribute_order=attribute_order,

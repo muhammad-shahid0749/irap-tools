@@ -15,7 +15,8 @@ import typing as T
 import numpy as np
 
 from .document import THEME_CSS, to_html_inline
-from ..metadata import IRAPMetadata, compute_split_labels, get_split_group, is_unlabeled_split
+from ..metadata import (IRAPMetadata, compute_preset_split_labels, get_split_group,
+                        is_unlabeled_split)
 from .statistics import DatasetStatistics, SelectionKind, SplitStatistics
 
 #: Categorical colors of the split groups (a labeled split and its `unlabeled_` split share
@@ -44,7 +45,7 @@ class SplitSegmentMap:
     Attributes:
         split: The split name.
         segment_ids: (N,) the segments of the split that have an image and labels (see
-            `irap_data.metadata.compute_split_labels`) and a location (see
+            `irap_data.metadata.compute_preset_split_labels`) and a location (see
             `irap_data.metadata.IRAPMetadata.segment_coordinates`), in `splits.json` order.
         coordinates: (N, 2) float64 latitudes and longitudes in degrees.
         is_selected: (N,) bool, whether each segment is in the selection.
@@ -86,12 +87,10 @@ def compute_split_segment_maps(
     """
     if selection not in statistics.selections:
         raise ValueError(f"The statistics have no {selection!r} selection.")
-    allow_missing_attributes = statistics.preset.allow_missing_attributes
     coordinates = metadata.segment_coordinates
 
     def compute_split_map(split: SplitStatistics) -> SplitSegmentMap:
-        candidates = compute_split_labels(metadata, split.split,
-                                          allow_missing_attributes=allow_missing_attributes)
+        candidates = compute_preset_split_labels(metadata, statistics.dataset, split.split)
         # An unlabeled split has no 'labeled' selection. All its candidates are selected.
         selected = set(split.selection_to_segment_ids.get(selection, candidates))
         placed = tuple(sid for sid in candidates if sid in coordinates)

@@ -2,10 +2,13 @@
 
 import json
 
+import pytest
+
 from irap_data.metadata import MetaFiles, load_irap_metadata
 from irap_data.reports.statistics import compute_dataset_statistics
 
 
+@pytest.mark.usefixtures("presets_with_fixture_attributes")
 def test_statistics_count_the_segments_that_a_dataset_of_an_unlabeled_split_yields(
         metadata_dir):
     (metadata_dir / MetaFiles.SPLITS).write_text(json.dumps(

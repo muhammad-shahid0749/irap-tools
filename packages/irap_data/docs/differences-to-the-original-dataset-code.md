@@ -32,6 +32,8 @@ Segment counts are given as train / val / test. They were measured on 2026-11-20
 
 The filter by a valid context window is not in this table, because the two versions find the context frames differently ([§ 1](#1-context-id-resolution-mechanism)). With the N-context filter, the selected segments are still the same: 209,459 / 5,509 / 6,341 in both.
 
+The label row of the table holds for `attributes=None`. By default, `make_bh_data` reads only the 43 attributes of the release (`DatasetPreset.attributes`), so a missing code of one of the other 9 does not drop a segment. Without the N-context filter, it keeps 651 / 56 / 33 more segments than the original. With the filter, the selection is the same (measured on 2026-12-04), because the N-context subsets contain only segments that the original selects.
+
 [`_remove_filtered_out_segments`](https://github.com/mkacan/irap_gaim/blob/main/dataset_wrapper.py#L370-L381) is a no-op under identity remap, so the new version's omission of it is equivalent.
 
 The following differences also have no effect under the standard iRAP-BH configuration:

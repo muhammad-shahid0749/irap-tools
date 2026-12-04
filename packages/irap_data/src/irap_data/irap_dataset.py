@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from .attrs import IRAP_BH_ATTRS_TO_INCLUDE
 from .context_window import ContextWindow
 from .dataset import Dataset, SubDataset
 from .lazy_dict import LazyDict
@@ -24,6 +23,7 @@ from .metadata import (
     DATASET_PRESETS,
     NO_DATA_PATH,
     VIETNAM_DATASET_NAMES,
+    VIETNAM_PRESET,
     IRAPMetadata,
     compute_num_labeled_per_attribute,
     get_default_dataset_dir,
@@ -64,6 +64,7 @@ class IRAPDataset(Dataset):
         ncontext_segment_id_subset: Optional segment ID filter set.
         allow_missing_attributes: If True, missing or unmappable attribute labels are
             assigned `IGNORE_LABEL_INDEX` (-1) instead of discarding the segment.
+        attributes: The attributes of the dataset (see `make_irap_data`).
         dataset_name: The release name, stored in `info` (see `make_irap_data`).
 
     `info` also holds `split` (= `subset`) and `context_window`, which transformations of the
@@ -92,6 +93,7 @@ class IRAPDataset(Dataset):
         transforms: T.Mapping[str, T.Callable] | None = None,
         ncontext_segment_id_subset: set[str] | None = None,
         allow_missing_attributes: bool = False,
+        attributes: T.Sequence[str] | None = None,
         dataset_name: str | None = None,
     ) -> None:
         check_has_required_offset(context_window)
@@ -110,6 +112,7 @@ class IRAPDataset(Dataset):
             subset,
             context_window=context_window,
             allow_missing_attributes=allow_missing_attributes,
+            attributes=attributes,
             ncontext_segment_id_subset=ncontext_segment_id_subset,
         )
 
@@ -123,7 +126,7 @@ class IRAPDataset(Dataset):
         self.segment_id_to_context_ids = selection.segment_id_to_context_ids
         self.segment_ids = list(selection.segment_ids)
 
-        vocabulary = metadata.vocabulary
+        vocabulary = selection.vocabulary
         super().__init__(
             subset=subset,
             info=dict(
@@ -261,9 +264,9 @@ def make_irap_data(
             to `IGNORE_LABEL_INDEX` (-1) rather than dropping the segment.
         dataset_name: The release name, a key of `IRAP_DATASET_FACTORIES`, stored in the
             `info` of the datasets. None for a directory that is not a known release.
-        attributes: The attributes of the targets, in order. Labels of other attributes are
-            ignored, so a segment that lacks only those is complete. None for all attributes of
-            `attribute_metadata.json`.
+        attributes: The attributes of the datasets, in order: the columns of the targets. The
+            labels of other attributes are not read, so a segment that lacks only those is
+            complete. None for all attributes of `attribute_metadata.json`.
 
     Returns:
         LazyDict mapping split names to `IRAPDataset` instances.
@@ -273,8 +276,6 @@ def make_irap_data(
     """
     dataset_dir = Path(dataset_dir)
     metadata = load_irap_metadata(metadata_dir)
-    if attributes is not None:
-        metadata = metadata.restrict_to_attributes(attributes)
 
     # Unlabeled subsets (`unlabeled_train`, `unlabeled_val`, ...) appear only when the prep
     # pipeline wrote them. Iterating the file rather than a hardcoded tuple makes those splits
@@ -320,6 +321,7 @@ def make_irap_data(
                 None if is_unlabeled_split(split) else ncontext_segment_id_subset
             ),
             allow_missing_attributes=allow_missing_attributes,
+            attributes=attributes,
             dataset_name=dataset_name,
         )
     return LazyDict(
@@ -333,7 +335,7 @@ def make_bh_data(
     metadata_dir: str | Path | None = None,
     use_ncontext_filter: bool,
     allow_missing_attributes: bool = DATASET_PRESETS[BH_DATASET_NAME].allow_missing_attributes,
-    attributes: T.Sequence[str] | None = IRAP_BH_ATTRS_TO_INCLUDE,
+    attributes: T.Sequence[str] | None = DATASET_PRESETS[BH_DATASET_NAME].attributes,
     **kwargs,
 ):
     """Build iRAP-BH dataset splits.
@@ -345,9 +347,9 @@ def make_bh_data(
         use_ncontext_filter: Whether the labeled splits are restricted to the N-context subsets
             of the original code (see `load_ncontext_segment_ids`), as in Kačan et al. It has no
             default, so that the variant is part of every call, e.g. of experiment names.
-        attributes: See `make_irap_data`. The default, the canonical attributes, makes the
-            targets of all builds and of iRAP-Vietnam compatible, although their
-            `attribute_metadata.json` files differ.
+        attributes: See `make_irap_data`. The default, the attributes of the release, makes
+            the datasets of all builds and of iRAP-Vietnam compatible with each other and with
+            the evaluation sets, although their `attribute_metadata.json` files differ.
     """
     dataset_dir, metadata_dir = resolve_irap_paths(
         dataset_dir=dataset_dir, metadata_dir=metadata_dir
@@ -378,15 +380,15 @@ def make_vietnam_data(
     dataset_name: str,
     dataset_dir: str | Path | None = None,
     metadata_dir: str | Path | None = None,
-    allow_missing_attributes: bool | None = None,
-    attributes: T.Sequence[str] | None = IRAP_BH_ATTRS_TO_INCLUDE,
+    allow_missing_attributes: bool = VIETNAM_PRESET.allow_missing_attributes,
+    attributes: T.Sequence[str] | None = VIETNAM_PRESET.attributes,
     **kwargs,
 ):
     """Build iRAP-Vietnam dataset splits.
 
     Convenience wrapper around `make_irap_data` with the default directory
     `get_default_dataset_dir(dataset_name)`, colocated metadata, and the defaults of
-    `DATASET_PRESETS[dataset_name]`.
+    `VIETNAM_PRESET`.
 
     Args:
         dataset_name: The build, one of `VIETNAM_DATASET_NAMES`. It has no default, so that the
@@ -396,7 +398,7 @@ def make_vietnam_data(
         metadata_dir: None or `dataset_dir`, as iRAP-Vietnam keeps its metadata in the dataset
             directory. It is a parameter for the common interface of `IRAP_DATASET_FACTORIES`.
         allow_missing_attributes: Whether to retain segments with missing attribute codes
-            by assigning `IGNORE_LABEL_INDEX`. None for the default of the preset.
+            by assigning `IGNORE_LABEL_INDEX`.
         attributes: See `make_bh_data`.
         **kwargs: Additional keyword arguments forwarded to `make_irap_data`.
 
@@ -409,8 +411,6 @@ def make_vietnam_data(
     if dataset_name not in VIETNAM_DATASET_NAMES:
         raise ValueError(f"Unknown iRAP-Vietnam dataset {dataset_name!r}."
                          f" Choose from {list(VIETNAM_DATASET_NAMES)}.")
-    if allow_missing_attributes is None:
-        allow_missing_attributes = DATASET_PRESETS[dataset_name].allow_missing_attributes
     if dataset_dir is None:
         dataset_dir = get_default_dataset_dir(dataset_name)
     if metadata_dir is not None and Path(metadata_dir) != Path(dataset_dir):

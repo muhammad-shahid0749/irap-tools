@@ -1,11 +1,12 @@
 """Fixtures of a small metadata directory, shared by the tests of the metadata and the reports."""
 
+import dataclasses as dc
 import json
 from pathlib import Path
 
 import pytest
 
-from irap_data.metadata import IRAPMetadata, MetaFiles, load_irap_metadata
+from irap_data.metadata import DATASET_PRESETS, IRAPMetadata, MetaFiles, load_irap_metadata
 
 # BH stores codes as strings, and class order is the value order, not the code order.
 ATTRIBUTE_METADATA = {
@@ -47,3 +48,13 @@ def metadata_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def metadata(metadata_dir: Path) -> IRAPMetadata:
     return load_irap_metadata(metadata_dir)
+
+
+@pytest.fixture
+def presets_with_fixture_attributes(monkeypatch):
+    """Give every release preset the attributes of `ATTRIBUTE_METADATA`, which lacks those of
+    the releases."""
+    attribute_to_idx = ATTRIBUTE_METADATA["attribute_to_idx"]
+    attributes = tuple(sorted(attribute_to_idx, key=attribute_to_idx.get))
+    for name, preset in list(DATASET_PRESETS.items()):
+        monkeypatch.setitem(DATASET_PRESETS, name, dc.replace(preset, attributes=attributes))

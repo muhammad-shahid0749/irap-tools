@@ -1,9 +1,12 @@
 """Tests of `irap_data.reports.segment_map`."""
 
+import pytest
+
 from irap_data.reports.segment_map import compute_split_segment_maps
 from irap_data.reports.statistics import compute_dataset_statistics
 
 
+@pytest.mark.usefixtures("presets_with_fixture_attributes")
 def test_split_segment_maps_mark_the_selected_segments(metadata):
     statistics = compute_dataset_statistics(metadata, "iRAP-Vietnam-2026-11-26",
                                             model_context_offsets=(0, -1))

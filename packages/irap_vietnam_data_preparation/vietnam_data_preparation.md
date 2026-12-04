@@ -352,9 +352,9 @@ is `<IRAP_HOME>/IRAP_Vietnam`, and the metadata files are in it (§1).
 `irap_data.make_vietnam_data` builds the splits with `make_irap_data` and
 `IRAPDataset`, like `make_bh_data` does for BH. It requires the `dataset_name`
 of the build, e.g. `"iRAP-Vietnam-2026-11-26"` (one of `irap_data.VIETNAM_DATASET_NAMES`,
-to which a new build must be added). Its defaults come from
-`irap_data.DATASET_PRESETS[dataset_name]`: no N-context filter
-(`use_ncontext_filter=False`) and `allow_missing_attributes=True`. It reads the
+to which a new build must be added). Its defaults are no N-context filter
+(`use_ncontext_filter=False`) and those of `irap_data.VIETNAM_PRESET`, the preset
+of every build: the canonical attributes and `allow_missing_attributes=True`. It reads the
 metadata from the data root and leaves out an empty `test` split.
 
 ---

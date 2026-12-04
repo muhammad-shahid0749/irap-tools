@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from irap_data.attrs import get_attrs_to_include
 from irap_data.context_window import ContextWindow
 from irap_data.metadata import (
     DATASET_PRESETS,
@@ -20,6 +21,7 @@ from irap_data.metadata import (
     MetaFiles,
     compute_class_occurrence_counts,
     compute_num_segments_per_class,
+    compute_preset_split_labels,
     compute_segment_context_ids,
     compute_segment_labels,
     get_segment_ids_around,
@@ -77,6 +79,30 @@ def test_compute_segment_labels_maps_codes_and_handles_missing(metadata):
     strict = compute_segment_labels(metadata.vocabulary, metadata.segment_id_to_road_data,
                                     segment_ids, allow_missing_attributes=False)
     assert list(strict) == ["S0", "S1"]
+
+
+def test_the_releases_have_the_canonical_attributes():
+    assert all(preset.attributes == get_attrs_to_include()
+               for preset in DATASET_PRESETS.values())
+
+
+def test_a_release_selects_with_its_attributes_only(metadata, monkeypatch):
+    # S4 lacks only the code of B, which is not an attribute of the release.
+    monkeypatch.setitem(DATASET_PRESETS, "iRAP-BH",
+                        dc.replace(DATASET_PRESETS["iRAP-BH"], attributes=("A",)))
+    window = ContextWindow.required((0,))
+    selection = select_preset_split_segments(metadata, "iRAP-BH", "val", window)
+    assert selection.vocabulary.attribute_names == ("A",)
+    assert "S4" in selection.segment_ids
+    assert selection.segment_id_to_labels["S4"] == [1]
+    assert compute_preset_split_labels(metadata, "iRAP-BH", "val")["S4"] == [1]
+    assert "S4" not in select_split_segments(metadata, "val", context_window=window,
+                                             allow_missing_attributes=False).segment_ids
+
+
+def test_a_release_attribute_that_the_metadata_lacks_is_an_error(metadata):
+    with pytest.raises(KeyError, match="Carriageway label"):
+        select_preset_split_segments(metadata, "iRAP-BH", "val", ContextWindow.required((0,)))
 
 
 def test_class_counting_excludes_the_ignore_label():
@@ -230,10 +256,12 @@ def test_in_split_offsets_accept_the_other_split_of_the_group(metadata):
 
 def test_dataset_presets_have_in_split_offsets_within_the_context_offsets():
     with pytest.raises(ValueError, match="in_split_range range.0, 2. does not"):
-        DatasetPreset(allow_missing_attributes=True, reference_context_offsets=range(-1, 1),
+        DatasetPreset(attributes=(), allow_missing_attributes=True,
+                      reference_context_offsets=range(-1, 1),
                       reference_in_split_offsets=range(0, 2))
     with pytest.raises(ValueError, match="do not contain 0"):
-        DatasetPreset(allow_missing_attributes=True, reference_context_offsets=range(-4, 0),
+        DatasetPreset(attributes=(), allow_missing_attributes=True,
+                      reference_context_offsets=range(-4, 0),
                       reference_in_split_offsets=range(0))
     bh = DATASET_PRESETS["iRAP-BH"]
     assert (bh.reference_context_offsets, bh.reference_in_split_offsets) == (range(-14, 11),
@@ -242,6 +270,7 @@ def test_dataset_presets_have_in_split_offsets_within_the_context_offsets():
         range(-14, 11), in_split_offsets=range(-10, 11))
 
 
+@pytest.mark.usefixtures("presets_with_fixture_attributes")
 def test_select_reference_split_segments_uses_reference_offsets(metadata):
     # The -4..0 Vietnam reference window of S4 and S5 includes S3, which has no image, and r1 is
     # too short.
@@ -251,6 +280,7 @@ def test_select_reference_split_segments_uses_reference_offsets(metadata):
         select_reference_split_segments(metadata, "atlantis", "val")
 
 
+@pytest.mark.usefixtures("presets_with_fixture_attributes")
 def test_select_preset_split_segments_uses_the_given_offsets(metadata):
     window = ContextWindow.required((0,))
     model = select_preset_split_segments(metadata, "iRAP-Vietnam-2026-11-26", "val", window)

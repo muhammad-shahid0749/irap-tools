@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0 (2026-12-04)
+
+### Breaking changes
+- **The selections, statistics and segment maps of a release have only its attributes** (`DatasetPreset.attributes`, the 43 canonical attributes): those of `select_preset_split_segments`, `select_reference_split_segments` and `compute_dataset_statistics` (see `get_preset_vocabulary`). Before, a segment of iRAP-BH also needed the labels of the 9 attributes that only the original build lists (52 attributes, against 43 in the FPZ build).
+  - On the original iRAP-BH build, the labeled segments grow by 651 / 56 / 33 (train / val / test), e.g. the full set of val from 5,817 to 5,873 and of test from 6,577 to 6,610. The FPZ build and iRAP-Vietnam are unchanged. `make_bh_data` with the default attributes of 0.9.0 already selected these segments.
+  - The statistics have no class distributions of the other attributes.
+  - A build that lacks an attribute of its release is an error (`KeyError`).
+- **`DatasetPreset` has the field `attributes`**, the default `attributes` of `make_bh_data` and `make_vietnam_data`.
+- **`make_vietnam_data` takes its defaults from `VIETNAM_PRESET`**, the preset of every iRAP-Vietnam build. `allow_missing_attributes=None` is no longer accepted.
+- `SplitSelection` has the field `vocabulary`, the attributes and classes of its labels.
+- `reports.statistics.compute_selection_statistics` takes the vocabulary of the labels, e.g. `get_preset_vocabulary`.
+- `IRAPMetadata.restrict_to_attributes` is removed. `IRAPDataset` takes `attributes` instead, as `make_irap_data` does.
+
+### Added
+- `get_preset_vocabulary`, `compute_preset_split_labels` (the labeled segments of a split as a release selects them) and `VIETNAM_PRESET`.
+- The parameter `attributes` of `compute_split_labels`, `select_split_segments` and `IRAPDataset`, the attributes of the labels.
+
 ## 0.9.0 (2026-12-04)
 
 ### Breaking changes
