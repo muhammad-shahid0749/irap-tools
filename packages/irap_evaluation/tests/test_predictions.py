@@ -303,6 +303,14 @@ def test_reading_rejects_other_parquet_files(tmp_path, read):
         read(tmp_path / "x.parquet")
 
 
+@pytest.mark.parametrize("read", [read_predictions, read_prediction_header])
+@pytest.mark.parametrize("content", [b"", b"segment_id,a\n"])
+def test_reading_rejects_files_that_are_not_parquet(tmp_path, read, content):
+    (tmp_path / "x.parquet").write_bytes(content)
+    with pytest.raises(PredictionFormatError, match="not a valid Parquet file"):
+        read(tmp_path / "x.parquet")
+
+
 def test_probability_columns_are_not_dictionary_encoded(tmp_path):
     write_predictions(tmp_path / "m.predictions.parquet", _predictions())
     column = pq.read_metadata(tmp_path / "m.predictions.parquet").row_group(0).column(1)

@@ -8,6 +8,9 @@ Requires irap_data 0.10.0.
 - **An evaluation set has only the attributes of its release** (`irap_data.DatasetPreset.attributes`, the 43 canonical attributes). On iRAP-BH, a segment no longer needs the labels of the 9 attributes that only the original build (52 attributes) lists, so its sets grow, e.g. the full set of val from 5,817 to 5,873 segments and of test from 6,577 to 6,610. The fingerprints of all evaluation sets change, also on iRAP-Vietnam, whose metadata lists 52 attributes.
 - **`--attributes`, `AttributeSelection` and `ATTRIBUTE_SELECTIONS` are removed.** `select_evaluated_attributes` has no parameter `attributes`: it selects the labeled attributes of the evaluation set. `evaluate_predictions(attributes=...)` still scores given attributes. Predicted attributes outside the evaluation set are ignored, as before.
 
+### Fixes
+- `read_predictions`, `read_prediction_header` and `copy_predictions_with_header` raise `PredictionFormatError` for a file that is not a valid Parquet file, e.g. an empty file or a CSV file, rather than pyarrow's `ArrowInvalid`.
+
 ## 0.7.0 (2026-12-03)
 
 ### Breaking changes

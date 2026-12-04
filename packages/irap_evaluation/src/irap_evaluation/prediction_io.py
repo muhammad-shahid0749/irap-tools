@@ -3,6 +3,7 @@
 `docs/prediction_format.md` specifies the file layout.
 """
 
+import contextlib
 import json
 import typing as T
 from pathlib import Path
@@ -298,16 +299,29 @@ def write_predictions(path: str | Path, predictions: Predictions) -> None:
                    use_dictionary=predictions.output_kind == "hard")
 
 
+@contextlib.contextmanager
+def _open_parquet(source: str | Path | T.BinaryIO) -> T.Iterator[pq.ParquetFile]:
+    """Open a Parquet file. Raise pyarrow's refusal of a file that is not valid Parquet, e.g. an
+    empty file, also while it is read, as a `PredictionFormatError`."""
+    try:
+        with pq.ParquetFile(source) as file:
+            yield file
+    except pa.ArrowInvalid as e:
+        raise PredictionFormatError(f"The file is not a valid Parquet file: {e}") from e
+
+
 def read_predictions(path: str | Path) -> Predictions:
     """Read and validate a prediction file, e.g. one written by `write_predictions`.
 
     Raises:
-        PredictionFormatError: If the file does not match the format.
+        PredictionFormatError: If the file does not match the format, also if it is not a valid
+            Parquet file.
     """
     # Reads the header from the file metadata, since pyarrow's schema metadata lacks it for files
     # of some writers, e.g. Polars.
-    with pq.ParquetFile(path) as file:
-        return from_arrow_table(file.read(), file.metadata.metadata)
+    with _open_parquet(path) as file:
+        table, metadata = file.read(), file.metadata.metadata
+    return from_arrow_table(table, metadata)
 
 
 def copy_predictions_with_header(
@@ -333,7 +347,7 @@ def copy_predictions_with_header(
     target = Path(target)
     if target.exists():
         raise FileExistsError(f"{target} exists.")
-    with pq.ParquetFile(source) as file:
+    with _open_parquet(source) as file:
         metadata = dict(file.metadata.metadata or {})
         table = file.read()
     predictions = from_arrow_table(table, metadata)  # Validates the whole file.
@@ -390,7 +404,9 @@ def read_prediction_header(source: str | Path | T.BinaryIO) -> PredictionHeader:
         source: A path or a seekable binary file, e.g. a member of a .zip archive.
 
     Raises:
-        PredictionFormatError: If the header does not match the format.
+        PredictionFormatError: If the header does not match the format, also if the file is not a
+            valid Parquet file.
     """
-    with pq.ParquetFile(source) as file:
-        return _parse_header_metadata(file.metadata.metadata or {})[0]
+    with _open_parquet(source) as file:
+        metadata = file.metadata.metadata or {}
+    return _parse_header_metadata(metadata)[0]
