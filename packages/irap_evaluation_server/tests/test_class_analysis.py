@@ -12,7 +12,7 @@ from irap_evaluation_server.class_analysis import (
     list_class_scores,
 )
 from irap_evaluation_server.components.analysis_html import make_class_analysis_html
-from irap_evaluation_server.pages.analysis import _LoadedModel
+from irap_evaluation_server.prediction_analysis import make_loaded_model
 
 
 def test_class_discrimination_of_probabilities_with_ties():
@@ -112,7 +112,7 @@ def test_unpredicted_attributes_are_not_listed(class_reports):
         predicted_indices=dict.fromkeys(attributes, labels),
         predictions=types.SimpleNamespace(probs=attribute_to_probs))
     scored = types.SimpleNamespace(scores=types.SimpleNamespace(missing_attributes=("b",)))
-    loaded = _LoadedModel(scored, aligned, class_reports)
+    loaded = make_loaded_model(scored, aligned, class_reports)
     assert {c.attribute for c in loaded.class_scores} == {"a", "<c>"}
     # The class tables of the confusion matrix show the values of every attribute.
     assert set(loaded.attribute_to_discrimination) == set(attributes)

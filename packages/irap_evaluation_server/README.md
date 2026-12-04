@@ -389,7 +389,7 @@ irap_evaluation_server/
 ├─ method_comparison.py     Comparisons with a reference method
 ├─ label_counts.py          Counts of the labels of attributes in an evaluation set
 ├─ methodology.py           The text of the Methodology page, with the values of the settings
-├─ prediction_analysis.py   Outcomes of segments, confusion matrices, segment details
+├─ prediction_analysis.py   Loaded models, outcomes of segments, confusion matrices, segment details
 ├─ class_analysis.py        The classes of a model's attributes with their scores and confusions
 ├─ label_errors.py          Candidate labeling errors, ranked by the models' mean probability of the label
 ├─ label_reviews.py         LabelReviewStore: corrections of labels, and their export as a prediction file

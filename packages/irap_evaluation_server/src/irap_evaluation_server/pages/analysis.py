@@ -21,12 +21,6 @@ from nicegui import app, run, ui
 
 from ..accounts import can_write
 from ..archive import PREDICTIONS_SUFFIX
-from ..class_analysis import (
-    ClassDiscrimination,
-    ClassScores,
-    compute_class_discrimination,
-    list_class_scores,
-)
 from ..components.account_sessions import AccountSessions
 from ..components.analysis_html import (
     AUROC_HEADER,
@@ -112,19 +106,19 @@ from ..method_ranking import (
 from ..method_scores import ScoredModel, get_model_evaluation_set
 from ..methodology import CLASS_DISCRIMINATION_SECTION
 from ..prediction_analysis import (
-    AlignedPredictions,
     AlignedPredictionsCache,
     AttributeOutcomes,
+    LoadedModel,
     MapPoints,
     compute_attribute_outcomes,
     compute_map_points,
     find_adjacent_road_segment,
     get_predicted_columns,
     get_segment_detail,
+    load_model,
     select_cell_segments,
 )
-from ..scoring import ScoreStore
-from ..scoring_worker import ScoringWorker
+from ..scoring_worker import ScoringWorker, SubmissionScorings
 
 #: The metric that orders the models, and that their options show.
 _RANKING_METRIC = DEFAULT_SORT_METRIC
@@ -153,58 +147,6 @@ def _create_discrimination_note() -> None:
     ui.html(f"{AUROC_HEADER} and {INFORMEDNESS_HEADER}: how well the predicted probabilities and"
             f" the predicted classes {link_html}. By chance 0.5 and 0, at any class size.",
             sanitize=False).classes("muted")
-
-
-@dc.dataclass(frozen=True)
-class _LoadedModel:
-    """A model of the page with its predictions.
-
-    Attributes:
-        class_reports: Attribute -> its class scores, the `classes` of the stored
-            `evaluation_report.to_json_dict` document.
-    """
-
-    scored: ScoredModel
-    aligned: AlignedPredictions
-    class_reports: T.Mapping[str, T.Mapping[str, T.Any]]
-
-    @property
-    def model_id(self) -> int:
-        return self.scored.submission.model.id
-
-    @functools.cached_property
-    def predicted_class_reports(self) -> dict[str, T.Mapping[str, T.Any]]:
-        """The `class_reports` of the attributes that the model predicts. Those of the others
-        are of invalid predictions only, which say nothing about how hard their classes are."""
-        unpredicted = set(self.scored.scores.missing_attributes)
-        return {a: r for a, r in self.class_reports.items() if a not in unpredicted}
-
-    @functools.cached_property
-    def attribute_to_discrimination(self) -> dict[str, ClassDiscrimination]:
-        """`class_analysis.compute_class_discrimination` of each scored attribute."""
-        aligned = self.aligned
-        return {a: compute_class_discrimination(aligned.evaluation_set.class_indices[a],
-                                                predicted_indices, aligned.predictions.probs[a])
-                for a, predicted_indices in aligned.predicted_indices.items()}
-
-    @functools.cached_property
-    def class_scores(self) -> list[ClassScores]:
-        """The classes of the attributes that the model predicts
-        (`class_analysis.list_class_scores`)."""
-        return list_class_scores(self.predicted_class_reports, self.attribute_to_discrimination)
-
-
-def _load_model(predictions_cache: AlignedPredictionsCache, store: ScoreStore,
-                scored_model: ScoredModel, evaluation_set: ie.EvaluationSet) -> _LoadedModel:
-    """Read the predictions of a model, e.g. off the event loop.
-
-    Raises:
-        OSError, ValueError: If the file cannot be read (see `AlignedPredictionsCache.get`).
-    """
-    submission = scored_model.submission
-    report = store.get_score_report(submission.id, scored_model.scores.evaluation_set)
-    return _LoadedModel(scored_model, predictions_cache.get(submission, evaluation_set),
-                        {} if report is None else report["classes"])
 
 
 def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
@@ -336,7 +278,7 @@ def _group_model_options(models: T.Sequence[ScoredModel],
     return groups
 
 
-def _create_model_details_link(model: _LoadedModel) -> None:
+def _create_model_details_link(model: LoadedModel) -> None:
     """Create a link to the Model page of a model, e.g. next to its select."""
     ui.html(make_model_link_html(model.model_id, "details", model.scored.submission.split),
             sanitize=False).classes("model-details-link")
@@ -388,6 +330,16 @@ def _describe_attribute_scores(role_models: T.Sequence[tuple[str, ScoredModel]],
     return " · ".join(parts) + missing
 
 
+def _load_split(worker: ScoringWorker, context: DatasetContext,
+                split: str) -> tuple[SubmissionScorings, dict[str, int]]:
+    """Load the scorings of a split and count the segments of its shared evaluation sets
+    (`DatasetContext.count_shared_evaluation_set_segments`), e.g. off the event loop. Loading
+    the scorings takes 13–28 ms on Vietnam, and the count computes the shared sets of a split
+    without current scorings."""
+    return (worker.load_split_scorings(context.name, split),
+            context.count_shared_evaluation_set_segments(split))
+
+
 async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
                            worker: ScoringWorker, predictions_cache: AlignedPredictionsCache,
                            label_reviews: LabelReviewStore, sessions: AccountSessions,
@@ -418,12 +370,10 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
 
     # The page is sent first, since reading the files takes tenths of a second (see the README).
     await client.connected()
-    scorings = worker.load_split_scorings(view.dataset, view.split)
-    # Computes the shared sets of a split without current scorings, so not in the event loop.
-    set_to_num_segments = await run.io_bound(context.count_shared_evaluation_set_segments,
-                                             view.split)
-    if set_to_num_segments is None:  # The server is stopping.
+    loaded_split = await run.io_bound(_load_split, worker, context, view.split)
+    if loaded_split is None:  # The server is stopping.
         return
+    scorings, set_to_num_segments = loaded_split
     models = scorings.select_scored_models(view.evaluation_set)
     if not models:
         show_error(f"No models of {view.dataset}/{view.split} are scored on the"
@@ -438,15 +388,17 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
     except ValueError as e:
         show_error(str(e))
         return
-    load = functools.partial(_load_model, predictions_cache, worker.store,
+    load = functools.partial(load_model, predictions_cache, worker.store,
                              evaluation_set=resolved.evaluation_set)
     try:
-        # The first map of a dataset also locates its segments (`segment_coordinates`).
-        points, model_a, model_b = await asyncio.gather(
+        # The first map of a dataset also locates its segments (`segment_coordinates`). The road
+        # steps need the road sequences of the dataset, indexed on first use, 0.4 s for iRAP-BH.
+        points, model_a, model_b, _ = await asyncio.gather(
             run.io_bound(compute_map_points, context.metadata, resolved.evaluation_set),
             run.io_bound(load, resolved.model_a),
             run.io_bound(load, resolved.model_b) if resolved.model_b is not None
-            else asyncio.sleep(0, result=None))
+            else asyncio.sleep(0, result=None),
+            run.io_bound(getattr, context.metadata, "sequence_index"))
     except (OSError, ValueError) as e:  # Also irap_evaluation.PredictionFormatError.
         if not client.is_deleted:
             show_error(f"The predictions cannot be read: {e}")
@@ -480,7 +432,7 @@ class _AnalysisPage:
     def __init__(self, context: DatasetContext, worker: ScoringWorker,
                  predictions_cache: AlignedPredictionsCache, label_reviews: LabelReviewStore,
                  sessions: AccountSessions, view: AnalysisView, models: T.Sequence[ScoredModel],
-                 points: MapPoints, model_a: _LoadedModel, model_b: _LoadedModel | None):
+                 points: MapPoints, model_a: LoadedModel, model_b: LoadedModel | None):
         """
         Args:
             sessions: Whose signed-in account reviews labels if it can write.
@@ -529,7 +481,7 @@ class _AnalysisPage:
         #: (segment index, attribute) of the reviewed labels of the set (`list_reviewed_labels`).
         self.reviewed_labels = list_reviewed_labels(self.reviews, self.evaluation_set)
 
-    def _list_role_models(self) -> list[tuple[str, _LoadedModel]]:
+    def _list_role_models(self) -> list[tuple[str, LoadedModel]]:
         """List the shown models with their roles, 'A' and 'B'."""
         return [(role, m) for role, m in (("A", self.model_a), ("B", self.model_b))
                 if m is not None]
@@ -1067,7 +1019,7 @@ class _AnalysisPage:
         segments.
 
         Args:
-            index: The index of the class in the classes of model A (`_LoadedModel.class_scores`).
+            index: The index of the class in the classes of model A (`LoadedModel.class_scores`).
         """
         class_scores = self.model_a.class_scores
         if not 0 <= index < len(class_scores):  # E.g. from a crafted event.
@@ -1153,14 +1105,14 @@ class _AnalysisPage:
         return next(m for m in self.models if str(m.submission.model.id) == model_id_text)
 
     async def _load_latest_model(self, role: T.Literal["A", "B"],
-                                 scored_model: ScoredModel) -> _LoadedModel | None:
+                                 scored_model: ScoredModel) -> LoadedModel | None:
         """Read the predictions of a model off the event loop. Return None if they cannot be
         read (the user is notified), the user has left the page, or another change of the same
         role started meanwhile."""
         self.num_model_changes[role] += 1
         change_number = self.num_model_changes[role]
         try:
-            loaded_model = await run.io_bound(_load_model, self.predictions_cache,
+            loaded_model = await run.io_bound(load_model, self.predictions_cache,
                                               self.worker.store, scored_model,
                                               self.evaluation_set)
         except (OSError, ValueError) as e:  # Also irap_evaluation.PredictionFormatError.
