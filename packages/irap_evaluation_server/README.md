@@ -119,12 +119,14 @@ Configuration, in `server.toml`:
 ```toml
 downloads_dir = "/srv/irap-eval/downloads"
 
-[datasets.iRAP-Vietnam-2026-11-26.download]   # offers the dataset
-levels = ["standard", "full"]                 # optional, the default
+[datasets.iRAP-Vietnam-2026-11-26]
+download_levels = ["standard", "full"]
 
-[datasets.iRAP-BH.download]
-levels = ["full"]
+[datasets.iRAP-BH]
+download_levels = ["full"]
 ```
+
+A dataset without `download_levels` is not offered.
 
 **Builds.** `irap-eval-server-build-download server.toml <dataset>` packs a dataset directory into `<downloads_dir>/<dataset>/`: `.tar` files of the frames of each split (at most 32 GiB each), `metadata-full.tar`, `metadata-standard.tar`, `SHA256SUMS-standard`, `SHA256SUMS-full` and `manifest.json` (`download_builds`). The server need not stop. It takes about 30 min for 116 GB.
 

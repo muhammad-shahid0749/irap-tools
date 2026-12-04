@@ -11,15 +11,13 @@ Example::
     [datasets.iRAP-Vietnam-2026-11-26]   # a key of irap_data.DATASET_PRESETS
     dataset_dir = "/data/iRAP-Vietnam-2026-11-26"
     private_splits = ["test", "unlabeled_test"]   # optional, the default
-
-    [datasets.iRAP-Vietnam-2026-11-26.download]   # optional, offers the dataset for download
-    levels = ["standard", "full"]                 # optional, the default
+    download_levels = ["standard", "full"]        # optional, offers the dataset for download
 
     [datasets.iRAP-BH]
     dataset_dir = "/data/iRAP-BH"
+    download_levels = ["full"]
 
-    [datasets.iRAP-BH.download]
-    levels = ["full"]
+Pages whose link names no dataset show the first one.
 """
 
 import dataclasses as dc
@@ -124,26 +122,24 @@ def _to_strings(value: T.Any, where: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _to_download_levels(table: T.Any, where: str) -> tuple[DownloadLevel, ...]:
-    _check_type(table, dict, where)
-    _check_keys(table, set(), {"levels"}, where)
-    levels = _to_strings(table.get("levels", list(DOWNLOAD_LEVELS)), f"{where}.levels")
+def _to_download_levels(value: T.Any, where: str) -> tuple[DownloadLevel, ...]:
+    levels = _to_strings(value, where)
     try:
         return check_download_levels(levels)
     except ValueError as e:
-        raise ValueError(f"{where}.levels: {e}") from None
+        raise ValueError(f"{where}: {e}") from None
 
 
 def _to_dataset_config(table: T.Any, base_dir: Path, where: str) -> DatasetConfig:
     _check_type(table, dict, where)
-    _check_keys(table, {"dataset_dir"}, {"private_splits", "download"}, where)
+    _check_keys(table, {"dataset_dir"}, {"private_splits", "download_levels"}, where)
     _check_type(table["dataset_dir"], str, f"{where}.dataset_dir")
     splits = table.get("private_splits")
     return DatasetConfig(
         dataset_dir=base_dir / table["dataset_dir"],
         private_splits=None if splits is None else _to_strings(splits, f"{where}.private_splits"),
-        download_levels=(_to_download_levels(table["download"], f"{where}.download")
-                         if "download" in table else ()))
+        download_levels=(_to_download_levels(table["download_levels"], f"{where}.download_levels")
+                         if "download_levels" in table else ()))
 
 
 def load_server_config(path: str | Path) -> ServerConfig:

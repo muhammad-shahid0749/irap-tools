@@ -29,21 +29,16 @@ sudo pacman -S --needed caddy
    is_served_over_https = true
    downloads_dir = "/downloads"
 
-   [datasets.iRAP-Vietnam-2026-10-09]   # first: the dataset of pages without one in the link
-   dataset_dir = "/datasets/iRAP-Vietnam-2026-10-09"
-
-   [datasets.iRAP-Vietnam-2026-10-09.download]
-
-   [datasets.iRAP-Vietnam-2026-11-26]
+   [datasets.iRAP-Vietnam-2026-11-26]   # first: the dataset of pages without one in the link
    dataset_dir = "/datasets/iRAP-Vietnam-2026-11-26"
+   download_levels = ["standard", "full"]
 
-   [datasets.iRAP-Vietnam-2026-11-26.download]
+   [datasets.iRAP-Vietnam-2026-10-09]
+   dataset_dir = "/datasets/iRAP-Vietnam-2026-10-09"   # not offered for download
 
    [datasets.iRAP-BH]
    dataset_dir = "/datasets/iRAP-BH"
-
-   [datasets.iRAP-BH.download]
-   levels = ["full"]
+   download_levels = ["full"]
    ```
 
 2. Create the downloads directory, readable by Caddy but not by other users (the `setfacl` steps are not done yet, 2026-12-02):
