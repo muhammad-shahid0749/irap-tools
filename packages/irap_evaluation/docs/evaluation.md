@@ -13,44 +13,56 @@ The models of a method are then combined by their mean ([methods](#methods)). `c
 
 ## Terms
 
-- **Method** and **model**: a file holds the predictions of one model of a method, e.g. a network trained with one seed. Files with the same `model.method_name` are models of one method and are told apart by `model.seed` ([format](prediction_format.md#model-field)). A method with a single model needs no seed. The models of a method have the same training and early stopping splits (`check_method_models`), since a method is one training recipe.
+- **Method** and **model**: a file holds the predictions of one model of a method, e.g. a network trained with one seed. Files with the same `model.method_name` are models of one method and are told apart by `model.seed` ([format](prediction_format.md#model-field)). A method with a single model needs no seed. The models of a method have the same training and early stopping splits and other training datasets (`check_method_models`), since a method is one training recipe.
 - **Training split**: a split whose segments were used to fit a model (`model.training_splits`). Scores on it are not of held-out data. What a model used the scored split for (`ModelInfo.get_split_use`, `split_use`) is one of:
   - `training`: a training split,
   - `early_stopping`: used only for early stopping or checkpoint selection, so the scores are optimistic,
   - `unknown`: the training splits are unknown, so the model may have been fitted on it,
   - `held_out`: not used.
 
-  `irap-eval evaluate` and `compare` print a note for the first three. `summary_long.csv`, `averages_*.csv`, `method_averages_*.csv` and the JSON documents of `irap-eval evaluate` have a `split_use` column or field.
+  The split use does not depend on the other training datasets (`model.other_training_datasets`), e.g. iRAP-BH for a model predicting iRAP-Vietnam. `irap-eval evaluate` and `compare` print a note for the first three. `summary_long.csv`, `averages_*.csv`, `method_averages_*.csv` and the JSON documents of `irap-eval evaluate` have a `split_use` column or field.
 - **Road sequence**: the segments of one road in driving order, one entry of `road_id_to_segment_id_sequence.json`.
 - **Class index**: the position of a value in `attribute_value_to_irap_number` of `attribute_metadata.json`. It need not follow iRAP code order. Class 0 is the first value.
 - **Attribute prediction**: the predicted distribution of one attribute for one segment. It is invalid if the model gave no usable prediction (null in the file, see [Invalid attribute predictions](#invalid-attribute-predictions)).
 
 ## Evaluation sets
 
-For context offsets $o_1, \ldots, o_m$, the evaluation set of a split holds its segments that pass all of these filters (`irap_data.select_split_segments`):
+For context offsets $o_1, \ldots, o_m$ and in-split offsets, a subset of them, the evaluation set of a split holds its segments that pass all of these filters (`irap_data.select_split_segments` with the window `irap_data.ContextWindow.required`):
 
-1. **Image**: the segment has an entry in `segment_id_to_data_paths_rel.json`.
+1. **Image**: the segment has an `rgb` path other than `NONE` in `segment_id_to_data_paths_rel.json`.
 2. **Labels**: each iRAP code is mapped to its class index. A code is missing if it is absent, None, `'None'`, negative, or not a class of the attribute. Vietnam leaves the attribute unlabeled for that segment. BH drops the segment if any attribute is missing. Any other value, e.g. a float, is an error.
-3. **Context**: for a segment at position $p$ of a sequence of length $L$, every $p + o_j$ lies in $[0, L)$, and the segment there has an image. Context segments need no label.
-4. **N-context (BH only)**: the segment and the 10 segments on each side of it in its sequence are all in the same `seg_to_res/<split>.pickle` (train, val or test).
+3. **Context**: for a segment at position $p$ of a sequence of length $L$, every position $p + o$ for $o$ from $\min_j o_j$ to $\max_j o_j$, e.g. also −3 and −2 for the offsets 0, −1, −4, lies in $[0, L)$, and the segment there has an image. Context segments need no label.
+4. **Split**: the segments in the span of the in-split offsets are in the same split (`splits.json`) or its unlabeled split, e.g. `unlabeled_val` for `val` (`irap_data.get_split_group`). A model has in-split offsets if it uses some context segments only within the split, e.g. a sequential model that reads base-model outputs, which are optimistic on training segments (`in_split_offsets` in the [header](prediction_format.md#header)). The other context segments may be in any split.
+
+The N-context filter of BH (`use_ncontext_filter`) is not applied. The BH reference set follows the same idea, but is computed from `splits.json` and the road sequences rather than from the result files of the original code.
 
 A file is scored on up to three sets:
 
-- **Reference set**: offsets −4 … 0 for Vietnam and −10 … 10 for BH (`DATASET_PRESETS`). It is the same for every model, so its scores are comparable across models.
-- **Full set**: offsets 0, i.e. every segment of the split with an image and labels (`get_full_set`). It is also the same for every model, and contains every other set. Only models that predict all its segments are scored on it, e.g. models without context or with padding for missing context segments.
-- **Model-compatible set**: the model's own offsets, from the file header or `--context-offsets`. This is the set of the training-time evaluation. If the offsets lie within the reference window, the model-compatible set contains the reference set.
+- **Reference set**: offsets −4 … 0 for Vietnam, without in-split offsets, and −14 … 10 for BH, with in-split offsets −10 … 10 (`DATASET_PRESETS`). It is the same for every model, so its scores are comparable across models. The BH set holds the segments that the sequential enhancement of Kačan et al. can predict: a window of 10 segments on each side in the split, each of which needs the base model's frames at −1 and −4. Their code scores the base model on the same segments.
+- **Full set**: offsets 0, i.e. every segment of the split with an image and labels (`get_full_set`). On iRAP-BH, a segment needs the labels of all attributes of the release (see [Attributes](#attributes)). It is also the same for every model, and contains every other set. Only models that predict all its segments are scored on it, e.g. models without context or with padding for missing context segments. Such a model has the context offsets `[0]` (see the [header](prediction_format.md#header)), so the full set is also its model-compatible set.
+- **Model-compatible set**: the model's own offsets, from the file header or `--context-offsets` and `--in-split-offsets`. This is the set of the training-time evaluation. If the context offsets lie within the reference window and the in-split offsets within the reference in-split offsets, the model-compatible set contains the reference set.
 
 `select_evaluation_sets` (used by `irap-eval evaluate`) selects the sets as follows:
 
-- A file that lacks segments of its model-compatible set is incomplete or of another metadata build, and is refused.
+- A file that lacks segments of its model-compatible set is incomplete or of another metadata build. It is refused, or its missing segments are scored as invalid ([missing segments](#missing-segments)).
 - A model whose offsets reach beyond the reference window lacks some reference segments. It is scored only on its model-compatible set, with a note, or refused if its offsets are unknown.
-- A model that lacks segments of the full set is not scored on it, with a note.
-- If the model-compatible set equals the reference set or the full set, it is left out.
+- A model that lacks segments of the full set outside its model-compatible set is not scored on it, with a note.
+- If the model-compatible set equals the reference set or the full set, it is left out, and the scores of that set are those of the model-compatible set (`EvaluationSetSelection.model_compatible_set_name`).
 - A set without labels, e.g. of an unlabeled split, is left out with a note. The file must still cover its segments as above.
+- Predicted segments that are in no set of the split are not scored, with a note, since the file may be of another metadata build.
+
+### Missing segments
+
+A segment of the model-compatible set that the file does not predict is handled according to `missing_segment_policy` (`MissingSegmentPolicy`, `--missing-segment-policy`):
+
+- **`error`** (default): the file is refused.
+- **`invalid`**: every attribute prediction of the segment counts as invalid ([invalid attribute predictions](#invalid-attribute-predictions)), on the model-compatible set and on every shared set that the model is scored on. This keeps files of an older metadata build usable after a build adds segments to a split: all models are still scored on the same segments, so their scores remain comparable. `EvaluationResult.missing_segment_ids` (`missing_segment_ids` in the JSON documents) lists them, and `num_invalid` counts their attribute predictions. The scores are those of a file with these predictions left empty, so for exact scores, predict the missing segments.
+
+The segments of a shared set outside the model-compatible set are not expected from the model, so with either policy a model that lacks some of them is not scored on that set.
 
 ## Attributes
 
-The scored attributes are the canonical iRAP subset (`irap_data.attrs.get_attrs_to_include`, 43 attributes), in its order, minus those without a label in the evaluation set. On Vietnam validation, 35 remain. `--attributes all` starts from every attribute of the dataset.
+An evaluation set has the attributes of its release (`irap_data.DatasetPreset.attributes`): the 43 canonical iRAP attributes (`irap_data.attrs.get_attrs_to_include`), in their order. Other attributes of a build or of the predictions, e.g. the speed limits of the original iRAP-BH build, are ignored. The scored attributes are those with a label in the evaluation set, 35 on Vietnam validation.
 
 ### Missing attributes
 
@@ -61,7 +73,7 @@ A scored attribute that the file does not predict is handled according to `missi
 
 ## Matching
 
-- Every segment of the set must have a prediction. Extra predictions are ignored.
+- Every segment of the set must have a prediction, unless missing segments are scored as invalid ([missing segments](#missing-segments)). Extra predictions are ignored.
 - Classes are matched by iRAP code. The file must predict exactly the dataset's codes of each attribute, in any order.
 - The predicted class of an attribute prediction is the argmax of its distribution. On ties, it is the first maximum in dataset class order.
 
@@ -70,7 +82,7 @@ A scored attribute that the file does not predict is handled according to `missi
 An invalid attribute prediction is a null in the file: the method gave no usable prediction of the attribute for the segment. The producer of the file decides what is usable. For VLMs, `vidlu_irap_gaim` (`is_usable_prediction`) marks an attribute prediction invalid if the response leaves out the attribute or names a value that matches none of its classes. Both cases are one category, since the boundary between them depends on the response parser. An invalid attribute prediction is not the same as:
 
 - an unlabeled segment, which has no label and is not scored for the attribute,
-- a missing row, i.e. a segment without a prediction, which makes the file incomplete (see [Evaluation sets](#evaluation-sets)).
+- a missing row, i.e. a segment without a prediction, which makes the file incomplete (see [missing segments](#missing-segments)).
 
 The null policy (`NullPolicy`) selects how invalid attribute predictions are scored:
 
@@ -90,8 +102,9 @@ For each attribute and each road sequence $g$, the segments with a label for the
   $$s^{(g)}_{\mathrm{NLL},i} = \sum_{t:\,y_t=i} -\ln q_{t,y_t}, \qquad s^{(g)}_{\mathrm{Brier},i} = \sum_{t:\,y_t=i} \sum_k \left(q_{t,k} - [k = y_t]\right)^2,$$
   where $y_t$ is the label of segment $t$ and $q_t$ is its predicted distribution.
 - For `probs` files, the confidence histogram $H^{(g)}$: for each class $k$ and confidence bin $b$, the numbers of segments in the bin that are predicted correctly as $k$, that have the label $k$ and another predicted class, and that are predicted as $k$ with another label. The confidence of a segment is the predicted probability of its predicted class, $q_{t,\hat y_t}$. The 50 bins are in the order of the confidence, and their edges are quantiles of the confidences of the attribute's labeled segments, so each bin has about 2 % of them. Equal confidences are in one bin.
+- For `probs` files, the calibration sums $Z^{(g)}$: for each of 15 equal-width confidence bins $b$, $(b/15, (b+1)/15]$ (bin 0 also holds 0), $c_b - z_b$, where $c_b$ is the number of segments in the bin whose predicted class is the label, and $z_b$ the sum of their confidences.
 
-The metrics of any set of sequences are computed from the summed statistics $C = \sum_g C^{(g)}$, $s = \sum_g s^{(g)}$ and $H = \sum_g H^{(g)}$. `EvaluationResult.statistics` keeps the per-sequence statistics, from which `compute_grouped_metrics` recomputes any metric without the predictions.
+The metrics of any set of sequences are computed from the summed statistics $C = \sum_g C^{(g)}$, $s = \sum_g s^{(g)}$, $H = \sum_g H^{(g)}$ and $Z = \sum_g Z^{(g)}$. `EvaluationResult.statistics` keeps the per-sequence statistics, from which `compute_grouped_metrics` recomputes any metric without the predictions.
 
 ## Metrics
 
@@ -103,48 +116,64 @@ The metrics of an attribute are computed from $C$, with, for each class $k$:
 
 | Name | Definition |
 |---|---|
+| `supp` | the support $a_k$ |
 | `P`, `R` | $P_k = \mathrm{TP}_k / \hat a_k$, $\;R_k = \mathrm{TP}_k / a_k$ (0 if the denominator is 0) |
 | `F1` | $F_k = 2 P_k R_k / (P_k + R_k)$ (0 if $P_k + R_k = 0$) |
 | `IoU` | $\mathrm{TP}_k / (a_k + \hat a_k - \mathrm{TP}_k)$ (0 if the denominator is 0) |
 | `mP`, `mR`, `mF1`, `mIoU` | the mean over the classes $\mathcal{K} = \{k : a_k > 0 \text{ or } \hat a_k > 0\}$ |
+| `minP`, …, `maxIoU` | the minimum or maximum over $\mathcal{K}$ |
+| `sumP`, …, `sumIoU` | the sum over $\mathcal{K}$ |
 | `A` | $\sum_k \mathrm{TP}_k / n$ |
 | `n` | $n$ |
+| `nc` | the number of classes, $\lvert\mathcal{K}\rvert$ |
 | `MCC` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{\sqrt{(n^2 - \sum_k \hat a_k^2)(n^2 - \sum_k a_k^2)}}$ (NaN if all labels or all predictions are one class) |
 | `kappa` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{n^2 - \sum_k \hat a_k a_k}$ |
 | `NLL`, `Brier` | $\sum_k s_k / n$ |
 | `cNLL`, `cBrier` | $s_k / a_k$ per class (NaN if $a_k = 0$) |
 | `mNLL`, `mBrier` | the mean of `cNLL`, `cBrier` over the classes with $a_k > 0$ |
+| `minNLL`, …, `maxBrier` | the minimum or maximum of `cNLL`, `cBrier` over the classes with $a_k > 0$ |
+| `sumNLL`, `sumBrier` | the sum of `cNLL`, `cBrier` over the classes with $a_k > 0$ |
+| `ECE` | the expected calibration error $\sum_b \lvert c_b - z_b \rvert / n$ over the 15 bins of $Z$ (Guo et al., 2017) |
 | `MRP90` | the manual review proportion for `mF1` $\ge 0.9$, see [Manual review proportion](#manual-review-proportion) |
 
-A class in $\mathcal{K}$ that is labeled but never predicted, or predicted but never labeled, has $F_k = 0$. Other undefined values (0/0) are NaN. `NLL` is infinite if a valid attribute prediction gives its label probability 0. The metrics of predicted distributions (`NLL` to `mBrier`, and `MRP90`) are not defined for `hard` files, and requesting them is an error.
+A class in $\mathcal{K}$ that is labeled but never predicted, or predicted but never labeled, has $F_k = 0$. Other undefined values (0/0) are NaN. `NLL` is infinite if a valid attribute prediction gives its label probability 0. The metrics of predicted distributions (`NLL` to `MRP90` in the table) are not defined for `hard` files, and requesting them is an error.
 
 ### Manual review proportion
 
-`MRP90` estimates how much of an attribute a reviewer still has to code. It simulates a review that goes through the segments from the least to the most confident prediction and replaces each prediction by the label. `MRP90` is the smallest proportion of the labeled segments that has to be reviewed for `mF1` to reach 0.9 (`MANUAL_REVIEW_TARGET_MF1`). It is 0 if `mF1` reaches 0.9 without a review. Lower is better.
+`MRP90` is the smallest proportion of the labeled segments of an attribute that have to be reviewed, least confident first, for `mF1` to reach 0.9 (`MANUAL_REVIEW_TARGET_MF1`), and 0 if already reached. The review is simulated: each reviewed prediction is replaced by its label. Lower is better.
 
 - The target is `mF1`, not accuracy, because accuracy can reach a target while the rare classes are still wrong.
 - `mF1` after a review never decreases, and is 1 when all segments are reviewed. A class that is only predicted, never labeled, leaves $\mathcal{K}$ when its last wrong prediction is corrected.
 - An invalid attribute prediction counts as class 0 with the confidence $1/K$ of the uniform distribution, so it is reviewed early.
-- `compute_review_curve` computes `mF1` and the accuracy after the review of the first $b$ bins of the confidence histogram, for $b = 0, \ldots, 50$, and `compute_manual_review_proportion` finds where the curve reaches the target, linear in the reviewed proportion between two points. The result differs from that of a review in the exact order of the confidences by at most the proportion of the segments in one bin, about 0.02 unless many confidences are equal. If all confidences are equal, it is the manual review proportion of a review in random order, $(0.9 - \mathrm{mF1}) / (1 - \mathrm{mF1})$. The curve's reviewed proportions are `review_proportions` of `ReviewCurve` and of the JSON report's `review_curve`.
-- The simulation assumes that the reviewer codes as the labels do. It says how well the confidences find the segments that lower `mF1`, not how a reviewer would decide.
-- The idea is that of selective classification, where predictions with a low confidence are deferred to a person, and its risk–coverage curves: `MRP90` is about 1 − coverage at the target. Unlike the selective risk, which is computed on the kept predictions only, `mF1` here is computed over all segments, with the reviewed ones corrected.
+- `compute_review_curve` computes `mF1` and the accuracy after the review of the first $b$ bins of the confidence histogram, for $b = 0, \ldots, 50$, and `compute_manual_review_proportion` finds where the curve reaches the target, linear in the reviewed proportion between two points. The result differs from the manual review proportion of a review in the exact order of the confidences by at most the proportion of the segments in one bin, about 0.02 unless many confidences are equal. If all confidences are equal, it is the manual review proportion of a review in random order, $(0.9 - \mathrm{mF1}) / (1 - \mathrm{mF1})$. The curve's reviewed proportions are `review_proportions` of `ReviewCurve` and of the JSON report's `review_curve`.
+- The simulation assumes that each reviewed segment is coded as its label. It shows how well the confidences find the segments that lower `mF1`, not how a person would code them.
+- The metric is related to selective classification, where predictions with a low confidence are deferred to a person, and to its risk–coverage curves: `MRP90` is about 1 − coverage at the target. Unlike the selective risk, which is computed on the kept predictions only, `mF1` here is computed over all segments, with the reviewed ones corrected.
 
-**Support threshold.** The suffix `_suppN` restricts a mean over classes to $\mathcal{K}_N = \{k : a_k \ge N\}$, e.g. `mF1_supp10`. `nc_suppN` is $|\mathcal{K}_N|$.
+**Class selection.** Two suffixes, in this order, restrict the classes of a mean, minimum, maximum or sum over classes and of `nc`. Over an empty selection, a sum is 0, and a mean, minimum or maximum is NaN:
+
+- The support threshold `_suppN`, $N \ge 1$, keeps the classes with $a_k \ge N$, e.g. `mF1_supp10`.
+- The class condition `_{<metric><op><number>}` keeps the classes that meet one condition on a per-class metric: `supp`, `P`, `R`, `F1`, `IoU`, `cNLL` or `cBrier`, with `<`, `<=`, `=`, `>=` or `>`. For example, `nc_{R>0}` is the number of classes that are predicted correctly at least once, and `mF1_{supp<10}` the mean F1 over the classes with fewer than 10 labeled segments. `_{supp>=10}` is the same as `_supp10`. `=` compares exactly, which suits 0 and 1, the values of the undefined `P`, `R`, `F1` and `IoU`.
+
+A class is selected if it is in the classes of the metric without suffixes ($\mathcal{K}$, or the classes with $a_k > 0$ if the metric or its condition is of predicted distributions) and meets both restrictions. A class that is predicted but never labeled has $R_k = 0$, so `minR` is 0 and `nc_{R=0}` counts it if there is one. `minR_supp1` and `nc_supp1_{R=0}` only cover the labeled classes. Shells and URLs treat `>`, `<` and `{}` specially, so names with a condition have to be quoted there.
 
 **Attribute average.** The prefix `a` averages a metric over the scored attributes where it is not NaN, e.g. `amF1`. Infinite values are included. Each attribute counts equally, so `aNLL` is the mean of the per-attribute NLLs. Per-class metrics are not averaged.
 
+**Attribute total.** The prefix `tot` sums a count over the scored attributes: `n` and `nc` with any class selection, e.g. `totnc_{R>0}`, the number of (attribute, class) pairs that are predicted correctly at least once, or `totnc_supp1_{R=0}`, the number of labeled classes that are never predicted correctly. Totals of other metrics, e.g. `totmF1`, are an error, since a sum of rates over attributes has no meaning. Like the counts, the totals of a model are integers. Averages and totals are the attribute aggregates (`MetricValues.aggregates`).
+
+**Two levels of prefixes.** A name has at most one prefix over attributes (`a` or `tot`) and at most one aggregation over classes (`m`, `min`, `max` or `sum`, or the class count `nc`), in this order, e.g. `aminR`, `asumR` and `totnc_{R>0}`. `atotnc` and `totamF1` are errors.
+
 `describe_metric(name)` describes any such name in words, e.g. for a tooltip.
 
-**Averages over a subset of the attributes.** Since an average is the mean of the per-attribute values, `select_metric_attributes(result.metrics, subset)` computes it for a subset from those values, without the predictions. It needs the per-attribute value of each average, e.g. `mP` for `amP`. `evaluate_predictions` computes them by default, and `add_per_attribute_metric_names` adds them to other lists of metric names. Intervals of such averages cannot be computed from the per-attribute intervals, since the attributes of a road sequence are correlated. `select_result_attributes(result, subset)` restricts a result to the subset with its statistics, and `compute_bootstrap_intervals` and `compare_methods` then work on it as on any result.
+**Aggregates over a subset of the attributes.** Since an average or a total is computed from the per-attribute values, `select_metric_attributes(result.metrics, subset)` computes it for a subset from those values, without the predictions. It needs the per-attribute value of each aggregate, e.g. `mP` for `amP`. `evaluate_predictions` computes them by default, and `add_per_attribute_metric_names` adds them to other lists of metric names. Intervals of such aggregates cannot be computed from the per-attribute intervals, since the attributes of a road sequence are correlated. `select_result_attributes(result, subset)` restricts a result to the subset with its statistics, and `compute_bootstrap_intervals` and `compare_methods` then work on it as on any result.
 
 The iRAP protocol (`get_irap_metric_names`) reports the following. Its main metric is `amF1`.
 
 - **Attribute averages**: `amF1`, `amP`, `amR`, `aMCC`, `aA`, `amF1_supp5` and `amF1_supp10`. `probs` files also get `aNLL`, `aBrier`, `amNLL`, `amNLL_supp5` and `amNLL_supp10`.
 - **Per attribute**: `mF1`, `A`, `n`, `MCC`, `mF1_suppN` and `nc_suppN`. `probs` files also get `NLL`, `Brier` and `mNLL`.
 
-By default (`get_default_metric_names`), `evaluate_predictions` (and so `irap-eval evaluate`) also computes, for `probs` files, the manual review proportion `aMRP90` and `MRP90`, which is not part of the protocol, and the per-attribute values of the averages that the protocol lacks: `mP`, `mR` and, for `probs` files, `mNLL_suppN`.
+By default (`get_default_metric_names`), `evaluate_predictions` (and so `irap-eval evaluate`) also computes, for `probs` files, the manual review proportion `aMRP90` and `MRP90`, which is not part of the protocol, and the per-attribute values of the averages that the protocol lacks: `mP`, `mR` and, for `probs` files, `mNLL_suppN`. `irap-eval evaluate --metric-names` computes other metrics instead, e.g. `amF1 totnc_{R>0} aminR aECE`, with the per-attribute values of their aggregates.
 
-Results keep only the attribute averages and per-attribute metrics. `compute_class_metrics(result)` computes the per-class metrics (`P`, `R`, `F1`, `IoU`, `cNLL`, `cBrier`), support and confusion matrix of each attribute from its statistics, and `compute_review_curves(result)` the review curve of each attribute.
+Results keep only the attribute averages and per-attribute metrics. `compute_class_metrics(result)` computes the per-class metrics (`supp`, `P`, `R`, `F1`, `IoU`, `cNLL`, `cBrier`) and the confusion matrix of each attribute from its statistics, and `compute_review_curves(result)` the review curve of each attribute.
 
 ## Methods
 
@@ -160,7 +189,7 @@ The intervals cover two sources of variation (`--bootstrap B`, `--seed`, default
 `compute_bootstrap_intervals(models)` computes them as follows:
 
 1. Each of the $B$ resamples draws the $G$ sequences of the set $G$ times with replacement. This gives multiplicities $w \sim \mathrm{Multinomial}(G; 1/G, \ldots, 1/G)$. The draws depend only on the seed, $B$ and $G$, so all models on an evaluation set share the resamples.
-2. All metrics of each model, including the means and averages, are recomputed from $\sum_g w_g C^{(g)}$, $\sum_g w_g s^{(g)}$ and $\sum_g w_g H^{(g)}$, giving $m^*_i$ (`resample_model_metrics`). The confidence bins are those of the whole set in every resample. A sequence with weight 0 adds nothing, also if its NLL sum is infinite. Averages over a subset of the attributes can be computed from the resampled per-attribute values (`select_metric_attributes`), as from the values themselves.
+2. All metrics of each model, including the means over classes and the attribute aggregates, are recomputed from $\sum_g w_g C^{(g)}$, $\sum_g w_g s^{(g)}$, $\sum_g w_g H^{(g)}$ and $\sum_g w_g Z^{(g)}$, giving $m^*_i$ (`resample_model_metrics`). The confidence bins are those of the whole set in every resample. A sequence with weight 0 adds nothing, also if its NLL sum is infinite. Aggregates over a subset of the attributes can be computed from the resampled per-attribute values (`select_metric_attributes`), as from the values themselves.
 3. The resampled value of the method is
    $$v^* = \bar m^* + \frac{\mathrm{sd}(m^*_1, \ldots, m^*_M)}{\sqrt M}\, t^*, \qquad t^* \sim t_{M-1},$$
    with the sample standard deviation and one Student-t draw per resample, shared by the metrics of the method (`combine_model_resamples`). This is the posterior of the mean of normally distributed model values under the prior $p(\mu, \sigma) \propto 1/\sigma$. The t draws depend on the seed and the method name, so they are independent of the resamples and of the draws of other methods. With one model, $v^* = m^*_1$, and the interval covers only the road sequences. If $\bar m^*$ is infinite, $v^*$ is $\bar m^*$.
@@ -170,7 +199,7 @@ Intervals are computed for every metric of a result. Per-class metrics have no i
 
 ## Comparing methods
 
-`compare_methods(models_a, models_b)` (`irap-eval compare --a A --b B`, on the reference set, default $B = 1000$) recomputes the models of both methods on the same resamples, which pairs the comparison over road sequences (`compute_resampled_differences`):
+`compare_methods(models_a, models_b)` (`irap-eval compare --a A --b B`, on the full set or, with `--set reference`, on the reference set, default $B = 1000$) recomputes the models of both methods on the same resamples, which pairs the comparison over road sequences (`compute_resampled_differences`):
 
 - The point difference is $\Delta = \bar m_a - \bar m_b$.
 - Its interval is the percentile interval of the resampled differences $v^*_a - v^*_b$. The model terms of $a$ and $b$ use independent t draws (step 3 above).

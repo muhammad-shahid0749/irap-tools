@@ -118,7 +118,7 @@ def map_attr_names_to_indices(
     dataset_attribute_names: Sequence[str],
 ) -> list[int] | None:
     """
-    Maps a sequence of attribute names to their indices in the dataset's attribute order.
+    Map a sequence of attribute names to their indices in the dataset's attribute order.
 
     Args:
         attr_names: Sequence of attribute names to include.

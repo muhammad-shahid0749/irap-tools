@@ -13,7 +13,7 @@ import typing as T
 
 import irap_evaluation as ie
 
-from .archive import Model, ModelArchive, ModelUpdate, NewSubmission, Submission
+from .archive import Model, ModelArchive, NewSubmission, PlannedModelUpdate, Submission
 from .datasets import DatasetContext
 
 
@@ -42,11 +42,11 @@ class EnsemblePlan:
     split_to_missing: T.Mapping[str, tuple[str, ...]]
 
     def make_model_info(self) -> ie.ModelInfo:
-        """Makes the model of the ensemble, with the default method name and its training and
-        early stopping splits (`irap_evaluation.make_ensemble_model_info`). The files of a member
-        have the same training and early stopping splits, so those of any split are used."""
+        """Make the model of the ensemble, with the default method name and its training data
+        (`irap_evaluation.make_composite_model_info`). The files of a member have the same
+        training data, so those of any split are used."""
         submissions = next(iter(self.split_to_submissions.values()))
-        return ie.make_ensemble_model_info(s.model_info for s in submissions)
+        return ie.make_composite_model_info(s.model_info for s in submissions)
 
 
 def plan_ensemble(submissions: T.Iterable[Submission], dataset: str,
@@ -100,15 +100,16 @@ def prepare_ensemble(
     segment_combination: ie.MemberCombination,
     attribute_combination: ie.MemberCombination,
     description: str | None,
-) -> ModelUpdate:
-    """Makes the ensemble of each split of a plan, checks each as an upload
-    (`DatasetContext.check_new_predictions`), and plans storing them as the submissions of their
+    missing_segment_policy: ie.MissingSegmentPolicy,
+) -> PlannedModelUpdate:
+    """Make the ensemble of each split of a plan, check each as an upload
+    (`DatasetContext.check_new_predictions`), and plan storing them as the submissions of their
     model (`ModelArchive.plan_model_update`). They replace all files of the model, so that its
     files are of the same members, and the update is refused if a member's file changes before
     it is applied.
 
     The files are in `archive.uploads_dir` until the update is applied. The caller removes those
-    that remain (`archive.discard_model_update`).
+    that remain (`PlannedModelUpdate.discard`).
 
     Args:
         context: The dataset of the plan.
@@ -122,6 +123,7 @@ def prepare_ensemble(
         attribute_combination: Which attributes to combine if the members predict different
             ones (`irap_evaluation.MemberCombination`).
         description: The new description of the model, or None to keep it.
+        missing_segment_policy: `scoring.ScoringSettings.missing_segment_policy`.
 
     Raises:
         irap_evaluation.PredictionFormatError: If the members cannot be combined, e.g. they
@@ -139,7 +141,7 @@ def prepare_ensemble(
                 method_name, method_display_name=method_display_name, seed=seed, weights=weights,
                 segment_combination=segment_combination,
                 attribute_combination=attribute_combination)
-            notes = context.check_new_predictions(ensemble)
+            notes = context.check_new_predictions(ensemble, missing_segment_policy)
             paths.append(path := archive.make_upload_path("ensemble.predictions.parquet"))
             ie.write_predictions(path, ensemble)
             new_submissions.append(NewSubmission.from_predictions(
@@ -149,10 +151,11 @@ def prepare_ensemble(
                                 for s, w in zip(submissions, weights, strict=True)],
                     "segment_combination": segment_combination,
                     "attribute_combination": attribute_combination}, notes=notes))
-        return archive.plan_model_update(
+        update = archive.plan_model_update(
             new_submissions, action="ensemble", description=description, replaces_all_files=True,
             source_submissions=[s for ss in plan.split_to_submissions.values() for s in ss])
     except BaseException:
         for path in paths:
             path.unlink(missing_ok=True)
         raise
+    return PlannedModelUpdate(update, tuple(paths))

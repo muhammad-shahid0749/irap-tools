@@ -2,6 +2,7 @@
 of selected models), and the endpoints for uploading and downloading prediction files."""
 
 import dataclasses as dc
+import functools
 import typing as T
 from pathlib import Path
 
@@ -10,9 +11,10 @@ from fastapi.responses import FileResponse, RedirectResponse
 from nicegui import app, run, ui
 
 from ..accounts import can_write
-from ..archive import ModelArchive, Submission, get_download_file_name
+from ..archive import ModelArchive, get_download_file_name
 from ..components.account_sessions import AccountSessions
-from ..components.confirmation_dialog import confirm_changes
+from ..components.changes import store_model_update
+from ..components.downloads import PARQUET_MEDIA_TYPE
 from ..components.ensemble_form import EnsembleForm
 from ..components.formatting import make_code_spans_html
 from ..components.models_table import (
@@ -25,26 +27,27 @@ from ..components.native_controls import (
     create_native_button,
     create_native_input,
     create_native_select,
+    set_native_button_enabled,
     set_native_input_placeholder,
     set_status,
 )
 from ..components.page_frame import create_page_frame, create_write_permission_panel
 from ..components.routes import (
-    MODELS_PATH,
+    MODELS_PAGE_PATH,
     PREDICTIONS_DOWNLOAD_PATH,
-    SCORES_PATH,
+    SCORES_PAGE_PATH,
     UPLOAD_PATH,
-    get_model_path,
-    get_models_path,
+    get_model_page_path,
+    get_models_page_path,
 )
 from ..components.view_queries import select_matching_names
+from ..database import NotFoundError
 from ..datasets import DatasetContext
 from ..model_listing import MethodGroup, ModelSummary, summarize_models_by_method
 from ..scoring_worker import ScoringWorker
 from ..uploads import (
     MAX_UPLOAD_NUM_BYTES,
     MAX_UPLOAD_SIZE_TEXT,
-    apply_upload,
     parse_optional_text,
     parse_seed,
     plan_upload,
@@ -58,7 +61,7 @@ _UPLOAD_TOO_LARGE_MESSAGE = f"A file can have at most {MAX_UPLOAD_SIZE_TEXT}."
 _UPLOAD_FORM_TITLE = "Upload predictions"
 
 async def _write_upload(request: Request, path: Path) -> None:
-    """Writes the body of an upload request to `path`. Removes `path` if that fails, also if the
+    """Write the body of an upload request to `path`. Remove `path` if that fails, also if the
     client disconnects.
 
     Raises:
@@ -101,7 +104,7 @@ class _UploadFormState:
 
 def _make_method_display_name_placeholder(archive: ModelArchive, upload_path: Path,
                                           file_name: str) -> str:
-    """Makes the placeholder of the method display name input for an upload, with the display
+    """Make the placeholder of the method display name input for an upload, with the display
     name that a blank input keeps (`ModelArchive.get_inherited_method_display_name`)."""
     headers = read_upload_headers(upload_path, file_name=file_name)
     return f"blank: {archive.get_inherited_method_display_name(headers) or 'none'}"
@@ -110,7 +113,7 @@ def _make_method_display_name_placeholder(archive: ModelArchive, upload_path: Pa
 def _create_upload_form(archive: ModelArchive,
                         dataset_contexts: T.Mapping[str, DatasetContext],
                         worker: ScoringWorker, get_actor: T.Callable[[], str]) -> None:
-    """Creates the form for uploading a prediction file or a .zip archive of the files of one
+    """Create the form for uploading a prediction file or a .zip archive of the files of one
     model.
 
     The upload is checked and planned (`uploads.plan_upload`), and the user confirms its changes,
@@ -129,7 +132,7 @@ def _create_upload_form(archive: ModelArchive,
 
     async def show_inherited_method_display_name(upload_path: Path, upload_id: int,
                                                  file_name: str) -> None:
-        """Shows the method display name that a blank input keeps as the input's placeholder.
+        """Show the method display name that a blank input keeps as the input's placeholder.
         It shows none if the headers cannot be read, e.g. of an invalid file, since Add then
         reports why."""
         client = ui.context.client
@@ -143,8 +146,7 @@ def _create_upload_form(archive: ModelArchive,
             set_native_input_placeholder(display_name_input, placeholder)
 
     def update_add_button() -> None:
-        add_button.props["disabled"] = form.is_uploading or form.is_checking
-        add_button.update()
+        set_native_button_enabled(add_button, not (form.is_uploading or form.is_checking))
 
     async def on_upload_status_changed(status: dict) -> None:
         if status["status"] == "uploading":
@@ -209,34 +211,28 @@ def _create_upload_form(archive: ModelArchive,
 
         set_status(status_label, f"Checking {file_name}…")
         set_checking(True)
+        submissions = None
         try:
-            submissions = await _check_and_store(archive, dataset_contexts, upload_path,
-                                                 file_name=file_name, seed=seed,
-                                                 description=form.description,
-                                                 method_display_name=form.method_display_name,
-                                                 actor=actor)
-        except ValueError as e:  # Also irap_evaluation.PredictionFormatError.
-            give_back_upload()
-            if not client.is_deleted:
-                set_status(status_label, f"{file_name} is not stored: {e}", is_error=True)
-            return
-        except Exception as e:
-            give_back_upload()
-            if not client.is_deleted:
-                set_status(status_label, f"Internal error while checking {file_name}: {e!r}."
-                                         f" See the server log.", is_error=True)
-            raise
+            submissions = await store_model_update(
+                functools.partial(plan_upload, archive, dataset_contexts, upload_path,
+                                  file_name=file_name,
+                                  missing_segment_policy=worker.settings.missing_segment_policy,
+                                  seed=seed, description=parse_optional_text(form.description),
+                                  method_display_name=parse_optional_text(
+                                      form.method_display_name)),
+                "Upload of", archive=archive, worker=worker, submitter=actor,
+                status_label=status_label)
         finally:
             if not client.is_deleted:
                 set_checking(False)
-        if not submissions:  # Cancelled, or the server is stopping.
-            give_back_upload()
-            if not client.is_deleted:
-                set_status(status_label, f"{file_name} is not stored.")
+            if not submissions:  # Refused, cancelled, failed, or the server is stopping.
+                give_back_upload()
+        if submissions is None or client.is_deleted:  # Refused, or the server is stopping.
             return
-        await run.io_bound(worker.update_model_submissions, submissions[0].model)
-        if not client.is_deleted:
-            ui.navigate.to(get_model_path(submissions[0].model.id, submissions[0].split))
+        if not submissions:  # Cancelled.
+            set_status(status_label, f"{file_name} is not stored.")
+            return
+        ui.navigate.to(get_model_page_path(submissions[0].model.id, submissions[0].split))
 
     ui.context.client.on_delete(remove_pending_upload)
 
@@ -264,42 +260,6 @@ def _create_upload_form(archive: ModelArchive,
         status_label = ui.label().classes("muted")
 
 
-async def _check_and_store(archive: ModelArchive,
-                           dataset_contexts: T.Mapping[str, DatasetContext], upload_path: Path, *,
-                           file_name: str, seed: int | None, description: str,
-                           method_display_name: str, actor: str) -> list[Submission]:
-    """Plans an upload, asks the user to confirm its changes, if any, and applies it.
-
-    Args:
-        description, method_display_name: As entered, blank to keep the stored one.
-        actor: The name of the signed-in account.
-
-    Returns:
-        The new submissions, or [] if the user cancelled, closed the page, or the server is
-        stopping.
-
-    Raises:
-        ValueError: See `uploads.plan_upload` and `uploads.apply_upload`.
-    """
-    client = ui.context.client
-    planned = await run.io_bound(plan_upload, archive, dataset_contexts, upload_path,
-                                 file_name=file_name, seed=seed,
-                                 description=parse_optional_text(description),
-                                 method_display_name=parse_optional_text(method_display_name))
-    if planned is None:  # The server is stopping.
-        return []
-    update = planned.update
-    try:
-        if client.is_deleted:
-            return []
-        if update.confirmations and not await confirm_changes(
-                f"Upload of {update.label} on {update.dataset}", update.confirmations, "Store"):
-            return []
-        return await run.io_bound(apply_upload, archive, planned, submitter=actor) or []
-    finally:
-        planned.discard()  # Also if the page is closed, or the server is stopping.
-
-
 @dc.dataclass(frozen=True)
 class _ModelsView:
     """What the Models page shows, which its URL keeps.
@@ -314,12 +274,12 @@ class _ModelsView:
     model_pattern: str = ""
 
     def to_path(self) -> str:
-        return get_models_path(self.dataset, self.model_pattern)
+        return get_models_page_path(self.dataset, self.model_pattern)
 
 
 def _load_groups(archive: ModelArchive,
                  dataset_names: T.Iterable[str]) -> dict[str, list[MethodGroup]]:
-    """Loads the models of each dataset by method (`summarize_models_by_method`)."""
+    """Load the models of each dataset by method (`summarize_models_by_method`)."""
     models = archive.list_models()
     submissions = archive.list_submissions()
     return {d: summarize_models_by_method([m for m in models if m.dataset == d], submissions)
@@ -333,7 +293,7 @@ def _list_group_models(dataset_to_groups: T.Mapping[str, T.Iterable[MethodGroup]
 
 def _filter_groups(groups: T.Iterable[MethodGroup],
                    shown_labels: T.Collection[str]) -> list[MethodGroup]:
-    """Leaves out the models whose shown label is not in `shown_labels`, and the methods without
+    """Leave out the models whose shown label is not in `shown_labels`, and the methods without
     models left."""
     filtered = (dc.replace(g, models=tuple(m for m in g.models
                                            if m.model.shown_label in shown_labels))
@@ -362,17 +322,17 @@ def register_models_pages(archive: ModelArchive,
     def download_predictions(submission_id: int) -> FileResponse:
         try:
             submission = archive.get_submission(submission_id)
-        except LookupError as e:
+        except NotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
         return FileResponse(archive.get_predictions_path(submission_id),
                             filename=get_download_file_name(submission),
-                            media_type="application/vnd.apache.parquet")
+                            media_type=PARQUET_MEDIA_TYPE)
 
     @ui.page("/")
     def index_page() -> RedirectResponse:
-        return RedirectResponse(SCORES_PATH)
+        return RedirectResponse(SCORES_PAGE_PATH)
 
-    @ui.page(MODELS_PATH, title="Models · iRAP evaluation")
+    @ui.page(MODELS_PAGE_PATH, title="Models · iRAP evaluation")
     def models_page(dataset: str = "", models: str = "") -> None:
         """
         Args:
@@ -380,7 +340,7 @@ def register_models_pages(archive: ModelArchive,
         """
         account = sessions.get_account()
         if dataset and dataset not in dataset_contexts:
-            with create_page_frame(MODELS_PATH, account):
+            with create_page_frame(MODELS_PAGE_PATH, account):
                 ui.label(f"Unknown dataset {dataset!r}. Datasets:"
                          f" {', '.join(dataset_contexts)}.").classes("error")
             return
@@ -395,7 +355,7 @@ def register_models_pages(archive: ModelArchive,
             await reload()
 
         async def reload() -> None:
-            """Loads the models again, e.g. with a new ensemble, and shows them."""
+            """Load the models again, e.g. with a new ensemble, and show them."""
             nonlocal dataset_to_all_groups
             client = ui.context.client
             loaded = await run.io_bound(_load_groups, archive, dataset_contexts)
@@ -407,7 +367,7 @@ def register_models_pages(archive: ModelArchive,
             show_tables.refresh()
 
         def list_shown_groups() -> dict[str, list[MethodGroup]]:
-            """Lists the models of the shown datasets that the filter matches, by method, without
+            """List the models of the shown datasets that the filter matches, by method, without
             the datasets without such models.
 
             Raises:
@@ -422,7 +382,7 @@ def register_models_pages(archive: ModelArchive,
 
         # Only with a form.
         def check_selected_models() -> None:
-            """Shows the form's selection in the checkboxes of the tables, after a selection by
+            """Show the form's selection in the checkboxes of the tables, after a selection by
             the server."""
             ui.run_javascript(make_check_models_js(form.selected_model_ids))
 
@@ -437,7 +397,7 @@ def register_models_pages(archive: ModelArchive,
 
         @ui.refreshable
         def show_tables() -> None:
-            """Shows the tables, with checkboxes if there is an ensemble form. A click on a
+            """Show the tables, with checkboxes if there is an ensemble form. A click on a
             checkbox only selects its model in the form, since the checkbox shows it."""
             try:
                 dataset_to_groups = list_shown_groups()
@@ -457,7 +417,7 @@ def register_models_pages(archive: ModelArchive,
                     table.on("change", lambda e, f=form: f.set_selected([e.args[0]], e.args[1]),
                              js_handler=MODEL_CHECKBOX_CHANGE_HANDLER)
 
-        with create_page_frame(MODELS_PATH, account):
+        with create_page_frame(MODELS_PAGE_PATH, account):
             if can_write(account):
                 _create_upload_form(archive, dataset_contexts, worker,
                                     sessions.require_writer_name)
@@ -485,8 +445,8 @@ def register_models_pages(archive: ModelArchive,
                                              ).classes("model-selection")
                         create_native_button("Unselect shown", lambda: select_shown(False)
                                              ).classes("model-selection")
-                ui.label("A method name opens the Method page with the scores of all its seeds."
-                         " A ✓ opens the Model page with the scores of the split's file."
+                ui.label("A method name opens the Method page with the scores of all its models."
+                         " A ✓ opens the Model page with the scores of the split's prediction file."
                          " Hover over it for the file details. Below it: whether the model used"
                          " the split for training or early stopping.").classes("muted")
                 show_tables()

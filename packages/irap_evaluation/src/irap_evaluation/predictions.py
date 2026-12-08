@@ -10,6 +10,7 @@ import typing as T
 
 import numpy as np
 
+from irap_data.context_window import ContextWindow
 from irap_data.metadata import IGNORE_LABEL_INDEX, validate_irap_codes
 
 #: 'probs': predicted class distributions. 'hard': predicted classes without probabilities, e.g.
@@ -39,7 +40,7 @@ SplitUse = T.Literal["training", "early_stopping", "unknown", "held_out"]
 
 
 def explain_split_use(split_use: SplitUse, split: str) -> str | None:
-    """Explains what it means for the scores of a model on `split` that it used the split, or
+    """Explain what it means for the scores of a model on `split` that it used the split, or
     may have used it. None for 'held_out'."""
     match split_use:
         case "training":
@@ -56,20 +57,28 @@ def explain_split_use(split_use: SplitUse, split: str) -> str | None:
 
 
 def format_model_label(method_name: str, seed: int | None) -> str:
-    """The label of a model in reports (`ModelInfo.label`): `<method>` or `<method>/seed<seed>`."""
+    """Format the label of a model in reports (`ModelInfo.label`): `<method>` or
+    `<method>/seed<seed>`."""
     return method_name if seed is None else f"{method_name}/seed{seed}"
 
 
-def _to_split_names(splits: T.Iterable[str], field: str) -> tuple[str, ...]:
-    """The split names in sorted order, so that their order does not matter."""
-    if isinstance(splits, str):
-        raise PredictionFormatError(f"{field} must be a sequence of split names, not a string.")
-    splits = tuple(splits)
-    if not all(isinstance(s, str) for s in splits):
-        raise PredictionFormatError(f"{field} must be split names, got {splits}.")
-    if len(set(splits)) != len(splits):
-        raise PredictionFormatError(f"{field} {splits} have duplicates.")
-    return tuple(sorted(splits))
+def format_examples(keys: T.Sequence[str], max_num_shown: int = 5) -> str:
+    """Join the first `max_num_shown` keys, e.g. segment IDs, with ", …" if there are more."""
+    shown = ", ".join(keys[:max_num_shown])
+    return f"{shown}, …" if len(keys) > max_num_shown else shown
+
+
+def _to_sorted_names(names: T.Iterable[str], field: str) -> tuple[str, ...]:
+    """Sort names, e.g. of splits, so that their order does not matter."""
+    if isinstance(names, str):
+        raise PredictionFormatError(f"{field} must be a sequence of names, not a string.")
+    names = tuple(names)
+    if not all(isinstance(n, str) and n and n == n.strip() for n in names):
+        raise PredictionFormatError(f"{field} must be non-blank strings without surrounding"
+                                    f" whitespace, got {names}.")
+    if len(set(names)) != len(names):
+        raise PredictionFormatError(f"{field} {names} have duplicates.")
+    return tuple(sorted(names))
 
 
 @dc.dataclass(frozen=True)
@@ -85,12 +94,18 @@ class ModelInfo:
             models of one method, e.g. trained with different seeds, whose spread the bootstrap
             includes (see `bootstrap`).
         training_splits: The splits of the dataset whose segments (images or labels) were used to
-            fit the model, () for none, e.g. for a zero-shot model, or None if unknown. Other
-            training data belongs in `details`.
+            fit the model, () for none, e.g. for a zero-shot model, or None if unknown. The other
+            datasets are in `other_training_datasets`.
         early_stopping_splits: The splits that were used only for early stopping or checkpoint
             selection, () for none.
         seed: Identifies the model among the models of the method, e.g. the training seed, or None
             for a method with a single model.
+        other_training_datasets: The datasets other than the predicted one whose data, labeled or
+            not, was used to train the model or its initial parameters, e.g. ('iRAP-BH',
+            'LVD-1689M') for a model fine-tuned from DINOv3 weights on iRAP-BH and then on the
+            predicted dataset. () for none, or None if unknown. The naming and other builds of
+            the predicted dataset are in `docs/prediction_format.md#other-training-datasets`. It
+            is required although it may be None, so that no caller drops it by omission.
         method_display_name: A human-readable name of the method, shown instead of the method
             name (`shown_method_name`), or None. It is stored stripped. It does not identify the
             method, so it is not compared, and the models of a method may have different ones.
@@ -99,15 +114,16 @@ class ModelInfo:
             predictions were made, not which model made them, so they are not compared.
 
     Raises:
-        PredictionFormatError: If a split field has duplicates or is not a sequence of strings, a
-            split is both a training and an early stopping split, or the method display name is
-            blank.
+        PredictionFormatError: If a split or dataset field has duplicates or is not a sequence of
+            non-blank strings, a split is both a training and an early stopping split, or the
+            method display name is blank.
     """
 
     method_name: str
     training_splits: tuple[str, ...] | None
     early_stopping_splits: tuple[str, ...]
     seed: int | None = None
+    other_training_datasets: tuple[str, ...] | None = dc.field(kw_only=True)
     method_display_name: str | None = dc.field(default=None, compare=False)
     details: T.Mapping[str, T.Any] | None = dc.field(default=None, compare=False)
 
@@ -117,13 +133,16 @@ class ModelInfo:
                 raise PredictionFormatError("The method display name must not be blank.")
             object.__setattr__(self, "method_display_name", display_name)
         training = (None if self.training_splits is None
-                    else _to_split_names(self.training_splits, "The training splits"))
-        early_stopping = _to_split_names(self.early_stopping_splits, "The early stopping splits")
+                    else _to_sorted_names(self.training_splits, "The training splits"))
+        early_stopping = _to_sorted_names(self.early_stopping_splits, "The early stopping splits")
         if both := set(training or ()) & set(early_stopping):
             raise PredictionFormatError(f"The splits {sorted(both)} are both training and early"
                                         f" stopping splits.")
         object.__setattr__(self, "training_splits", training)
         object.__setattr__(self, "early_stopping_splits", early_stopping)
+        if self.other_training_datasets is not None:
+            object.__setattr__(self, "other_training_datasets", _to_sorted_names(
+                self.other_training_datasets, "The other training datasets"))
 
     @property
     def label(self) -> str:
@@ -135,8 +154,8 @@ class ModelInfo:
         return self.method_display_name or self.method_name
 
     def get_split_use(self, split: str) -> SplitUse:
-        """Returns what the model used the segments of `split` for. Other training data in
-        `details` is not considered."""
+        """Return what the model used the segments of `split` for. The other training datasets
+        are not considered."""
         if self.training_splits is None:
             return "unknown"
         if split in self.training_splits:
@@ -144,18 +163,20 @@ class ModelInfo:
         return "early_stopping" if split in self.early_stopping_splits else "held_out"
 
     def to_json_dict(self) -> dict[str, T.Any]:
-        """The JSON object of the model in the header of a prediction file
+        """Return the JSON object of the model in the header of a prediction file
         (`docs/prediction_format.md`), also used for the members of an ensemble."""
         return {"method_name": self.method_name, "method_display_name": self.method_display_name,
                 "seed": self.seed,
                 "training_splits": (None if self.training_splits is None
                                     else list(self.training_splits)),
                 "early_stopping_splits": list(self.early_stopping_splits),
+                "other_training_datasets": (None if self.other_training_datasets is None
+                                            else list(self.other_training_datasets)),
                 "details": None if self.details is None else dict(self.details)}
 
 
 def check_split_names(model: ModelInfo, splits: T.Collection[str]) -> None:
-    """Checks that the training and early stopping splits of `model` are among `splits`, e.g. the
+    """Check that the training and early stopping splits of `model` are among `splits`, e.g. the
     splits of the dataset's metadata (`IRAPMetadata.splits`).
 
     Raises:
@@ -172,33 +193,60 @@ class PredictionHeader:
     """The origin of a set of predictions: the model and the segments it was run on.
 
     Attributes:
-        dataset: The iRAP release, a key of `irap_data.DATASET_PRESETS` ('bh', 'vietnam').
+        dataset: The iRAP dataset, a key of `irap_data.DATASET_PRESETS`, e.g. 'iRAP-BH' or
+            'iRAP-Vietnam-2026-11-26'. An iRAP-Vietnam name stands for one build of its
+            metadata.
         split: The split the segments come from, e.g. 'val'.
         model: See `ModelInfo`.
-        context_offsets: The distinct positions of the segments whose images the model reads,
+        context_offsets: The distinct positions of the segments whose images the model needs,
             relative to the predicted segment in its road sequence, e.g. (0, -1, -4), where -1
             is the previous segment in driving order. With the dataset and split, they define the
-            model's own evaluation set. None if unknown.
+            model's own evaluation set, which requires the images of their whole span, e.g. also
+            -3 and -2 (see `irap_data.ContextWindow.required`). The optional offsets of the
+            model's context window (`irap_data.ContextWindow`), whose images it reads only if
+            they exist, are not among them, so a model that accepts missing context frames has
+            e.g. (0,). None if unknown.
+        in_split_offsets: The context offsets whose segments the model uses only if they are in
+            the split of the predicted segment or its unlabeled split (see
+            `irap_data.get_split_group`), e.g. those whose base-model outputs a sequential
+            model reads, since the outputs on training segments are optimistic (see
+            `irap_data.select_split_segments`). The evaluation set keeps their whole span in the
+            split. Empty for none, and if `context_offsets` is None.
 
     Raises:
-        PredictionFormatError: If `context_offsets` has duplicates.
+        PredictionFormatError: If `context_offsets` or `in_split_offsets` has duplicates, an
+            in-split offset is not a context offset, or the model's other training datasets
+            contain `dataset`.
     """
 
     dataset: str
     split: str
     model: ModelInfo
     context_offsets: tuple[int, ...] | None = None
+    in_split_offsets: tuple[int, ...] = ()
 
     def __post_init__(self):
-        if self.context_offsets is not None:
-            offsets = tuple(self.context_offsets)
-            if len(set(offsets)) != len(offsets):
-                raise PredictionFormatError(f"The context offsets {offsets} have duplicates.")
-            object.__setattr__(self, "context_offsets", offsets)
+        if self.dataset in (self.model.other_training_datasets or ()):
+            raise PredictionFormatError(
+                f"The other training datasets of {self.model.label!r} contain the predicted"
+                f" dataset {self.dataset!r}, whose use belongs in the training splits.")
+        context_offsets = None if self.context_offsets is None else tuple(self.context_offsets)
+        in_split_offsets = tuple(self.in_split_offsets)
+        if len(set(in_split_offsets)) != len(in_split_offsets):
+            raise PredictionFormatError(
+                f"The in-split offsets {in_split_offsets} have duplicates.")
+        try:
+            # Raises if the context offsets have duplicates or an in-split offset is not a
+            # context offset.
+            ContextWindow.required(context_offsets or (), in_split_offsets=in_split_offsets)
+        except ValueError as e:
+            raise PredictionFormatError(str(e)) from None
+        object.__setattr__(self, "context_offsets", context_offsets)
+        object.__setattr__(self, "in_split_offsets", in_split_offsets)
 
 
 def get_common_dataset_and_split(headers: T.Iterable[PredictionHeader]) -> tuple[str, str]:
-    """The (dataset, split) that all headers share.
+    """Return the (dataset, split) that all headers share.
 
     Raises:
         PredictionFormatError: If they differ.
@@ -272,7 +320,7 @@ class Predictions:
         probs: T.Mapping[str, np.ndarray],
         is_valid: T.Mapping[str, np.ndarray] | None = None,
     ) -> "Predictions":
-        """Builds 'probs' predictions from distributions of any float type.
+        """Build 'probs' predictions from distributions of any float type.
 
         Args:
             attribute_to_irap_codes: See `Predictions`.
@@ -308,7 +356,7 @@ class Predictions:
         logits: T.Mapping[str, np.ndarray],
         is_valid: T.Mapping[str, np.ndarray] | None = None,
     ) -> "Predictions":
-        """Builds 'probs' predictions from (N, K) logits per attribute, as
+        """Build 'probs' predictions from (N, K) logits per attribute, as
         `from_probabilities`."""
         return cls.from_probabilities(header, attribute_to_irap_codes, segment_ids,
                                       {attr: _softmax(v) for attr, v in logits.items()},
@@ -322,7 +370,7 @@ class Predictions:
         segment_ids: T.Sequence[str],
         class_indices: T.Mapping[str, np.ndarray],
     ) -> "Predictions":
-        """Builds 'hard' predictions from (N,) class indices per attribute.
+        """Build 'hard' predictions from (N,) class indices per attribute.
 
         Args:
             attribute_to_irap_codes: See `Predictions`.
@@ -355,7 +403,7 @@ class Predictions:
         segment_ids: T.Sequence[str],
         irap_codes: T.Mapping[str, np.ndarray],
     ) -> "Predictions":
-        """Builds 'hard' predictions from (N,) iRAP codes per attribute.
+        """Build 'hard' predictions from (N,) iRAP codes per attribute.
 
         Args:
             attribute_to_irap_codes: See `Predictions`. The classes the model chooses from.
@@ -387,7 +435,7 @@ class Predictions:
 
 
 def _to_read_only_views(attribute_to_array: T.Mapping[str, T.Any]) -> dict[str, np.ndarray]:
-    """Read-only views of the arrays. The arrays themselves stay writeable."""
+    """Return read-only views of the arrays. The arrays themselves stay writeable."""
     def to_read_only_view(array: T.Any) -> np.ndarray:
         view = np.asarray(array).view()
         view.flags.writeable = False
@@ -406,7 +454,8 @@ def _check_attributes(attribute_to_values: T.Mapping[str, T.Any], name: str,
 
 
 def _validate_attribute_irap_codes(attr: str, codes: T.Sequence[int]) -> None:
-    """`irap_data.metadata.validate_irap_codes`, raising `PredictionFormatError`."""
+    """Validate iRAP codes as `irap_data.metadata.validate_irap_codes` does, but raise
+    `PredictionFormatError`."""
     try:
         validate_irap_codes(attr, codes)
     except ValueError as e:
@@ -414,7 +463,7 @@ def _validate_attribute_irap_codes(attr: str, codes: T.Sequence[int]) -> None:
 
 
 def _validate_predictions(predictions: Predictions) -> None:
-    """Checks the invariants documented in `Predictions`."""
+    """Check the invariants documented in `Predictions`."""
     p = predictions
     if p.output_kind not in OUTPUT_KINDS:
         raise PredictionFormatError(f"output_kind must be one of {OUTPUT_KINDS},"
@@ -450,9 +499,9 @@ def _validate_predictions(predictions: Predictions) -> None:
 
 
 def _replace_unvalidated(predictions: Predictions, **changes) -> Predictions:
-    """`dataclasses.replace` without `_validate_predictions`, for changes that keep the
-    invariants: selecting segments or attributes, reordering classes, and adding invalid segments
-    or attribute predictions.
+    """Replace fields as `dataclasses.replace` does, but without `_validate_predictions`, for
+    changes that keep the invariants: selecting segments or attributes, reordering classes, and
+    adding invalid segments or attribute predictions.
     The checks scan every probability, which takes about a second for 100k segments and 50
     attributes."""
     if "probs" in changes:
@@ -471,14 +520,14 @@ def _fill_invalid_rows(probs: np.ndarray, is_valid: np.ndarray) -> np.ndarray:
 
 
 def _softmax(logits: np.ndarray) -> np.ndarray:
-    """Softmax over the last axis in float64."""
+    """Compute the softmax over the last axis in float64."""
     logits = np.asarray(logits, dtype=np.float64)
     exp = np.exp(logits - logits.max(-1, keepdims=True))
     return exp / exp.sum(-1, keepdims=True)
 
 
 def _to_integer_array(attr: str, values: T.Any, name: str) -> np.ndarray:
-    """`values` as an int64 array.
+    """Convert `values` to an int64 array.
 
     Raises:
         PredictionFormatError: If `values` is not empty and not of an integer type, since casting,
@@ -491,7 +540,8 @@ def _to_integer_array(attr: str, values: T.Any, name: str) -> np.ndarray:
 
 
 def to_class_indices(predictions: Predictions) -> dict[str, np.ndarray]:
-    """Attribute -> (N,) int64 argmax class indices, `IGNORE_LABEL_INDEX` where invalid."""
+    """Compute the (N,) int64 argmax class indices of each attribute, `IGNORE_LABEL_INDEX` where
+    invalid."""
     return {attr: np.where(predictions.is_valid[attr],
                            np.nan_to_num(predictions.probs[attr], nan=0).argmax(1),
                            IGNORE_LABEL_INDEX)
@@ -499,8 +549,8 @@ def to_class_indices(predictions: Predictions) -> dict[str, np.ndarray]:
 
 
 def to_irap_codes(predictions: Predictions) -> dict[str, np.ndarray]:
-    """Attribute -> (N,) int64 iRAP codes of the argmax classes, `INVALID_IRAP_CODE` where
-    invalid."""
+    """Compute the (N,) int64 iRAP codes of the argmax classes of each attribute,
+    `INVALID_IRAP_CODE` where invalid."""
     return {attr: np.where(indices == IGNORE_LABEL_INDEX, INVALID_IRAP_CODE,
                            np.asarray(predictions.attribute_to_irap_codes[attr])[indices])
             for attr, indices in to_class_indices(predictions).items()}
@@ -508,7 +558,7 @@ def to_irap_codes(predictions: Predictions) -> dict[str, np.ndarray]:
 
 def check_class_codes(predictions: Predictions,
                       attribute_to_irap_codes: T.Mapping[str, T.Sequence[int]]) -> None:
-    """Checks that the attributes of `attribute_to_irap_codes` are predicted with its iRAP codes,
+    """Check that the attributes of `attribute_to_irap_codes` are predicted with its iRAP codes,
     in any order.
 
     Raises:
@@ -529,7 +579,7 @@ def check_class_codes(predictions: Predictions,
 
 def align_classes(predictions: Predictions,
                   attribute_to_irap_codes: T.Mapping[str, T.Sequence[int]]) -> Predictions:
-    """The predictions of the attributes of `attribute_to_irap_codes`, in its class order.
+    """Return the predictions of the attributes of `attribute_to_irap_codes`, in its class order.
 
     Classes are matched by iRAP code. `ClassVocabulary.attribute_to_irap_codes` gives the class
     codes of a vocabulary.
@@ -555,8 +605,8 @@ def align_classes(predictions: Predictions,
 def add_invalid_attributes(predictions: Predictions,
                            attribute_to_irap_codes: T.Mapping[str, T.Sequence[int]]
                            ) -> Predictions:
-    """The predictions with the attributes of `attribute_to_irap_codes` that they do not predict
-    added, with every attribute prediction invalid. Predicted attributes are kept as they are.
+    """Add the attributes of `attribute_to_irap_codes` that the predictions do not predict, with
+    every attribute prediction invalid. Predicted attributes are kept as they are.
 
     `docs/evaluation.md#missing-attributes` gives the reasons for scoring missing attributes so.
 
@@ -583,7 +633,7 @@ def add_invalid_attributes(predictions: Predictions,
 
 
 def add_invalid_segments(predictions: Predictions, segment_ids: T.Iterable[str]) -> Predictions:
-    """Appends the segments of `segment_ids` that the predictions do not predict, with every
+    """Append the segments of `segment_ids` that the predictions do not predict, with every
     attribute prediction invalid. Predicted segments are kept as they are."""
     predicted = set(predictions.segment_ids)
     missing = tuple(dict.fromkeys(sid for sid in segment_ids if sid not in predicted))
@@ -596,7 +646,7 @@ def add_invalid_segments(predictions: Predictions, segment_ids: T.Iterable[str])
 
 
 def select_segments(predictions: Predictions, segment_ids: T.Sequence[str]) -> Predictions:
-    """The predictions of `segment_ids`, in that order.
+    """Select the predictions of `segment_ids`, in that order.
 
     Raises:
         PredictionFormatError: If a segment has no prediction, or `segment_ids` has duplicates.

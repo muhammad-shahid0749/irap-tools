@@ -18,15 +18,21 @@ from ..evaluation import (
 )
 from ..file_names import to_valid_file_name
 from ..methods import compute_method_metrics, group_models_by_method
-from ..metric_names import parse_metric_name
+from ..metric_names import AttributeAggregation, parse_metric_name
 from ..metrics import MetricValues, map_metric_values
+from ..prediction_io import make_model_file_name
+from ..predictions import ModelInfo
 
 V = T.TypeVar("V")
 
-#: The `attribute` of an attribute average in the long table.
-AVERAGE_ATTRIBUTE = "average"
+#: Attribute aggregation -> the `attribute` of its rows in the long table, e.g. 'average' for
+#: 'amF1' and 'total' for 'totnc_{R>0}'.
+AGGREGATE_ATTRIBUTES: dict[AttributeAggregation, str] = {"a": "average", "tot": "total"}
+_ATTRIBUTE_TO_AGGREGATION = {attribute: aggregation
+                             for aggregation, attribute in AGGREGATE_ATTRIBUTES.items()}
 LONG_TABLE_COLUMNS = ("model", "method", "seed", "dataset", "split", "split_use",
-                      "evaluation_set", "context_offsets", "null_policy", "attribute", "metric",
+                      "evaluation_set", "context_offsets", "in_split_offsets", "null_policy",
+                      "attribute", "metric",
                       "value", "ci_low", "ci_high", "ci_num_undefined")
 #: Column-name suffix -> long-table column, of the interval bounds in `to_average_table`.
 _INTERVAL_SUFFIX_TO_COLUMN = {" low": "ci_low", " high": "ci_high"}
@@ -39,6 +45,7 @@ def _to_rows(result: EvaluationResult) -> T.Iterator[dict[str, T.Any]]:
                   split_use=model.get_split_use(evaluation_set.split),
                   evaluation_set=evaluation_set.name,
                   context_offsets=",".join(map(str, evaluation_set.context_offsets)),
+                  in_split_offsets=",".join(map(str, evaluation_set.in_split_offsets)),
                   null_policy=result.null_policy)
     intervals = result.intervals or map_metric_values(lambda _: None, result.metrics)
 
@@ -48,21 +55,27 @@ def _to_rows(result: EvaluationResult) -> T.Iterator[dict[str, T.Any]]:
                     ci_high=math.nan if interval is None else interval.high,
                     ci_num_undefined=pd.NA if interval is None else interval.num_undefined)
 
-    for name, value in result.metrics.averages.items():
-        yield make_row(AVERAGE_ATTRIBUTE, parse_metric_name(name).name, value,
-                       intervals.averages[name])
+    for name, value in result.metrics.aggregates.items():
+        parsed = parse_metric_name(name)
+        yield make_row(AGGREGATE_ATTRIBUTES[parsed.attribute_aggregation], parsed.name, value,
+                       intervals.aggregates[name])
     for name, attr_to_value in result.metrics.per_attribute.items():
         for attr, value in attr_to_value.items():
             yield make_row(attr, name, value, intervals.per_attribute[name][attr])
 
 
-def to_long_table(results: T.Iterable[EvaluationResult]) -> pd.DataFrame:
-    """One row per (result, attribute or average, scalar metric).
+def _is_aggregate_row(long_table: pd.DataFrame) -> pd.Series:
+    return long_table["attribute"].isin(list(AGGREGATE_ATTRIBUTES.values()))
 
-    An attribute average `a<X>` gives the row (`attribute='average'`, `metric=X`), so that it
-    lines up with the per-attribute rows of `X`. `split_use` is `ModelInfo.get_split_use` of the
-    split. Without intervals, the confidence bounds are NaN
-    and `ci_num_undefined` (`BootstrapInterval.num_undefined`) is missing.
+
+def to_long_table(results: T.Iterable[EvaluationResult]) -> pd.DataFrame:
+    """Make a table with one row per (result, attribute or attribute aggregate, scalar metric).
+
+    An attribute aggregate, e.g. the average `a<X>` or the total `tot<X>`, gives the row
+    (`attribute='average'` or `'total'`, see `AGGREGATE_ATTRIBUTES`, `metric=X`), so that it lines
+    up with the per-attribute rows of `X`. `split_use` is `ModelInfo.get_split_use` of the split.
+    Without intervals, the confidence bounds are NaN and `ci_num_undefined`
+    (`BootstrapInterval.num_undefined`) is missing.
     """
     table = pd.DataFrame([row for r in results for row in _to_rows(r)],
                          columns=list(LONG_TABLE_COLUMNS))
@@ -70,7 +83,8 @@ def to_long_table(results: T.Iterable[EvaluationResult]) -> pd.DataFrame:
 
 
 def to_per_attribute_table(long_table: pd.DataFrame, metric: str) -> pd.DataFrame:
-    """Attribute rows × model columns of one metric, with the attribute average last.
+    """Make a table of attribute rows × model columns of one metric, with the attribute
+    aggregates last, the average before the total (`AGGREGATE_ATTRIBUTES`).
 
     Args:
         long_table: From `to_long_table`, with one row per (model, attribute) for `metric`,
@@ -82,23 +96,24 @@ def to_per_attribute_table(long_table: pd.DataFrame, metric: str) -> pd.DataFram
             several rows.
     """
     rows = long_table[long_table["metric"] == metric]
-    if rows.empty:
-        per_attribute = long_table.loc[long_table["attribute"] != AVERAGE_ATTRIBUTE, "metric"]
+    is_aggregate = _is_aggregate_row(rows)
+    if is_aggregate.all():
+        per_attribute = long_table.loc[~_is_aggregate_row(long_table), "metric"]
         raise ValueError(f"The table has no per-attribute values of {metric!r}. It has"
-                         f" {list(dict.fromkeys(per_attribute))}. The attribute average aX is the"
-                         f" last row of the table of X.")
+                         f" {list(dict.fromkeys(per_attribute))}. The attribute aggregates of X,"
+                         f" e.g. aX, are the last rows of the table of X.")
     if rows.duplicated(["model", "attribute"]).any():
         raise ValueError(f"Several rows per (model, attribute) for {metric!r}. Restrict the"
                          f" table to one evaluation set, dataset and split.")
     table = rows.pivot(index="attribute", columns="model", values="value")
-    attributes = [a for a in dict.fromkeys(rows["attribute"]) if a != AVERAGE_ATTRIBUTE]
-    order = attributes + ([AVERAGE_ATTRIBUTE] if AVERAGE_ATTRIBUTE in table.index else [])
-    return table.loc[order, list(dict.fromkeys(rows["model"]))]
+    attributes = list(dict.fromkeys(rows.loc[~is_aggregate, "attribute"]))
+    aggregates = [a for a in AGGREGATE_ATTRIBUTES.values() if a in table.index]
+    return table.loc[attributes + aggregates, list(dict.fromkeys(rows["model"]))]
 
 
 def to_average_table(long_table: pd.DataFrame, with_intervals: bool = False) -> pd.DataFrame:
-    """Model rows × `split_use` and attribute-average columns, in the metric order of
-    `long_table`.
+    """Make a table of model rows × `split_use` and attribute-aggregate columns, e.g. 'amF1' and
+    'totnc_{R>0}', in the metric order of `long_table`.
 
     Args:
         long_table: From `to_long_table`, restricted to one evaluation set, dataset and split.
@@ -107,7 +122,9 @@ def to_average_table(long_table: pd.DataFrame, with_intervals: bool = False) -> 
     Raises:
         ValueError: If a (model, metric) pair has several rows.
     """
-    rows = long_table[long_table["attribute"] == AVERAGE_ATTRIBUTE]
+    rows = long_table[_is_aggregate_row(long_table)]
+    # The attribute-aggregate names, e.g. 'amF1' for (`attribute='average'`, `metric='mF1'`).
+    rows = rows.assign(metric=rows["attribute"].map(_ATTRIBUTE_TO_AGGREGATION) + rows["metric"])
     if rows.duplicated(["model", "metric"]).any():
         raise ValueError("Several rows per (model, metric). Restrict the table to one evaluation"
                          " set, dataset and split.")
@@ -123,20 +140,19 @@ def to_average_table(long_table: pd.DataFrame, with_intervals: bool = False) -> 
 
 
 def to_class_table(class_metrics: ClassMetrics) -> pd.DataFrame:
-    """Class rows (indexed by iRAP code) with the class value, support and each metric."""
-    return pd.DataFrame(
-        {"value": class_metrics.values, "support": class_metrics.support,
-         **class_metrics.metrics},
-        index=pd.Index(class_metrics.irap_codes, name="irap_code"))
+    """Make a table of class rows (indexed by iRAP code) with the class value and each metric."""
+    return pd.DataFrame({"value": class_metrics.values, **class_metrics.metrics},
+                        index=pd.Index(class_metrics.irap_codes, name="irap_code"))
 
 
 def to_method_average_table(
     method_to_models: T.Mapping[str, T.Sequence[EvaluationResult]],
     method_to_intervals: T.Mapping[str, MetricValues[BootstrapInterval]] | None = None,
 ) -> pd.DataFrame:
-    """Method rows × attribute-average columns: the number of models, their null policy, what
-    they used the split for (`ModelInfo.get_split_use`, the same for all models of a method), and
-    the mean of each metric over the models (`methods.compute_method_metrics`).
+    """Make a table of method rows × attribute-aggregate columns, as in `to_average_table`: the
+    number of models, their null policy, what they used the split for (`ModelInfo.get_split_use`,
+    the same for all models of a method), and the mean of each metric over the models
+    (`methods.compute_method_metrics`).
 
     Args:
         method_to_models: Method name -> the results of its models on one evaluation set.
@@ -149,12 +165,11 @@ def to_method_average_table(
         row: dict[str, T.Any] = {
             "models": len(models), "null_policy": first.null_policy,
             "split_use": first.model.get_split_use(first.evaluation_set.split)}
-        for metric, value in compute_method_metrics(models).averages.items():
-            column = parse_metric_name(metric).name
-            row[column] = value
+        for metric, value in compute_method_metrics(models).aggregates.items():
+            row[metric] = value
             if method_to_intervals is not None:
-                interval = method_to_intervals[name].averages[metric]
-                row[f"{column} low"], row[f"{column} high"] = interval.low, interval.high
+                interval = method_to_intervals[name].aggregates[metric]
+                row[f"{metric} low"], row[f"{metric} high"] = interval.low, interval.high
         return row
 
     return pd.DataFrame.from_dict(
@@ -167,8 +182,9 @@ def to_comparison_table(
     models_b: T.Sequence[EvaluationResult],
     differences: MetricValues[MetricDifference],
 ) -> pd.DataFrame:
-    """One row per compared metric (see `to_labeled_metric_values`) with the values of both
-    methods (means over their models) and their difference from `bootstrap.compare_methods`.
+    """Make a table with one row per compared metric (see `to_labeled_metric_values`) with the
+    values of both methods (means over their models) and their difference from
+    `bootstrap.compare_methods`.
 
     An `undefined` column with `BootstrapInterval.num_undefined` is added if an interval leaves out
     resamples.
@@ -185,24 +201,24 @@ def to_comparison_table(
 
 
 def to_labeled_metric_values(values: MetricValues[V]) -> dict[str, V]:
-    """Label -> value: the name of an attribute average, `<name> (<attribute>)` for a
-    per-attribute metric."""
-    return {**values.averages,
+    """Map the label of each metric value to the value. The label is the name of an attribute
+    aggregate, or `<name> (<attribute>)` for a per-attribute metric."""
+    return {**values.aggregates,
             **{f"{name} ({attr})": value for name, attr_to_value in values.per_attribute.items()
                for attr, value in attr_to_value.items()}}
 
 
 def get_partially_undefined_intervals(
         intervals: MetricValues[BootstrapInterval]) -> dict[str, int]:
-    """Label (see `to_labeled_metric_values`) -> `BootstrapInterval.num_undefined`, for the
-    intervals that are `BootstrapInterval.is_partially_undefined`."""
+    """Return the `BootstrapInterval.num_undefined` of the intervals that are
+    `BootstrapInterval.is_partially_undefined`, by label (see `to_labeled_metric_values`)."""
     return {label: interval.num_undefined
             for label, interval in to_labeled_metric_values(intervals).items()
             if interval.is_partially_undefined}
 
 
 def to_markdown_table(table: pd.DataFrame, float_format: str = "{:.4f}") -> str:
-    """A GitHub-flavored markdown table of `table`, including its index."""
+    """Format `table` as a GitHub-flavored markdown table, including its index."""
     def format_value(value) -> str:
         if isinstance(value, float):
             return "" if math.isnan(value) else float_format.format(value)
@@ -215,8 +231,8 @@ def to_markdown_table(table: pd.DataFrame, float_format: str = "{:.4f}") -> str:
 
 
 def _to_json_value(value: T.Any) -> T.Any:
-    """`value` with NaN and infinite floats, also nested, replaced by None, since standard JSON
-    has no such numbers."""
+    """Return `value` with NaN and infinite floats, also nested, replaced by None, since standard
+    JSON has no such numbers."""
     if isinstance(value, T.Mapping):
         return {k: _to_json_value(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -227,13 +243,13 @@ def _to_json_value(value: T.Any) -> T.Any:
 
 
 def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
-    """A JSON-compatible document of a result, including, for each attribute (`classes`), its
-    per-class scores, its confusion matrix (rows = ground truth) in the order of `irap_codes`,
+    """Convert a result to a JSON-compatible document, including, for each attribute (`classes`),
+    its per-class scores, its confusion matrix (rows = ground truth) in the order of `irap_codes`,
     and its review curve (`metrics.ReviewCurve`, None for hard predictions).
 
     Undefined values (NaN, e.g. the MCC of an attribute with one class) are None."""
     evaluation_set = result.evaluation_set
-    attr_to_class_metrics = compute_class_metrics(result, ["P", "R", "F1"])
+    attr_to_class_metrics = compute_class_metrics(result, ["supp", "P", "R", "F1"])
     attr_to_review_curve = (compute_review_curves(result) if result.output_kind == "probs"
                             else dict.fromkeys(result.attributes))
 
@@ -242,7 +258,7 @@ def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
         review_curve = attr_to_review_curve[attr]
         return {"irap_codes": list(class_metrics.irap_codes),
                 "values": list(class_metrics.values),
-                "support": class_metrics.support.tolist(),
+                "support": class_metrics.metrics["supp"].tolist(),
                 "precision": class_metrics.metrics["P"].tolist(),
                 "recall": class_metrics.metrics["R"].tolist(),
                 "f1": class_metrics.metrics["F1"].tolist(),
@@ -258,11 +274,13 @@ def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
         "split_use": result.model.get_split_use(evaluation_set.split),
         "evaluation_set": evaluation_set.name,
         "context_offsets": list(evaluation_set.context_offsets),
+        "in_split_offsets": list(evaluation_set.in_split_offsets),
         "null_policy": result.null_policy,
         "num_segments": evaluation_set.num_segments,
         "num_sequences": len(evaluation_set.sequence_ids),
         "attributes": list(result.attributes),
         "missing_attributes": list(result.missing_attributes),
+        "missing_segment_ids": list(result.missing_segment_ids),
         "num_invalid": dict(result.num_invalid),
         "metrics": dc.asdict(result.metrics),
         "intervals": None if result.intervals is None else dc.asdict(result.intervals),
@@ -281,7 +299,7 @@ def to_evaluation_set_tables(
     table_metrics: T.Sequence[str],
     with_intervals: bool = False,
 ) -> dict[tuple[str, str, str], dict[str, pd.DataFrame]]:
-    """The tables of each evaluation set of `long_table`.
+    """Make the tables of each evaluation set of `long_table`.
 
     Returns:
         (dataset, split, evaluation set) -> table name -> table: 'averages' from
@@ -294,13 +312,20 @@ def to_evaluation_set_tables(
             for key, table in long_table.groupby(list(EVALUATION_SET_COLUMNS), sort=False)}
 
 
-def check_model_dir_names(model_labels: T.Iterable[str]) -> None:
-    """Checks that the models get different directories in `write_evaluation_reports`.
+def get_model_dir_name(model: ModelInfo) -> str:
+    """Return the name of a model's directory in `write_evaluation_reports`: its name in file
+    names (`make_model_file_name`), so that a long method name is cut and ends with a hash."""
+    return make_model_file_name(model.method_name, model.seed)
+
+
+def check_model_dir_names(models: T.Iterable[ModelInfo]) -> None:
+    """Check that the models get different directories in `write_evaluation_reports`.
 
     Raises:
-        ValueError: If several model labels (`ModelInfo.label`) map to the same directory name.
+        ValueError: If several models (`ModelInfo.label`) map to the same directory name.
     """
-    num_models_per_dir = collections.Counter(map(to_valid_file_name, set(model_labels)))
+    label_to_dir_name = {m.label: get_model_dir_name(m) for m in models}
+    num_models_per_dir = collections.Counter(label_to_dir_name.values())
     if clashes := sorted(d for d, n in num_models_per_dir.items() if n > 1):
         raise ValueError(f"Several models map to the output directories {clashes}. Rename the"
                          f" methods.")
@@ -309,7 +334,7 @@ def check_model_dir_names(model_labels: T.Iterable[str]) -> None:
 def group_multi_model_methods(
     results: T.Iterable[EvaluationResult],
 ) -> dict[tuple[str, str, str], dict[str, tuple[EvaluationResult, ...]]]:
-    """Groups results by evaluation set, then by method, keeping the methods with several models
+    """Group results by evaluation set, then by method, keeping the methods with several models
     on that set.
 
     Returns:
@@ -335,7 +360,7 @@ def write_evaluation_reports(
     table_metrics: T.Sequence[str],
     method_average_tables: T.Mapping[tuple[str, str, str], pd.DataFrame] | None = None,
 ) -> list[Path]:
-    """Writes the files of `irap-eval evaluate` (see the package README) to `out_dir`.
+    """Write the files of `irap-eval evaluate` (see the package README) to `out_dir`.
 
     Nothing is written if a check fails.
 
@@ -353,7 +378,7 @@ def write_evaluation_reports(
             map to one path, e.g. for evaluation sets named 'a b' and 'a_b', or a table cannot be
             made (see `to_per_attribute_table` and `to_average_table`).
     """
-    check_model_dir_names(r.model.label for r in results)
+    check_model_dir_names(r.model for r in results)
     out_dir = Path(out_dir)
     with_intervals = any(r.intervals is not None for r in results)
     long_table = to_long_table(results)
@@ -365,7 +390,7 @@ def write_evaluation_reports(
     table_files += [(out_dir / to_valid_file_name(f"method_averages_{'_'.join(key)}.csv"), table)
                     for key, table in (method_average_tables or {}).items()]
     json_files = [
-        (out_dir / to_valid_file_name(r.model.label) / to_valid_file_name(
+        (out_dir / get_model_dir_name(r.model) / to_valid_file_name(
             f"metrics_{r.evaluation_set.dataset}_{r.evaluation_set.split}"
             f"_{r.evaluation_set.name}.json"),
          json.dumps(to_json_dict(r), indent=2, ensure_ascii=False, allow_nan=False))

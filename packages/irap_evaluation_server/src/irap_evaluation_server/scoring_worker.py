@@ -14,7 +14,8 @@ import typing as T
 import irap_evaluation as ie
 import numpy as np
 
-from .archive import Model, ModelArchive, Submission
+from .archive import ModelArchive, Submission
+from .database import NotFoundError
 from .datasets import EVALUATION_SET_NAMES, DatasetContext
 from .method_scores import (
     MethodScores,
@@ -36,7 +37,7 @@ from .scoring import (
 _logger = logging.getLogger(__name__)
 
 #: The number of resampled values of a model on an evaluation set (`ScoreStore.get_resamples`)
-#: that the worker keeps in memory, about 1.9 MB each on iRAP-Vietnam.
+#: that the worker keeps in memory, about 2.6 MB each on iRAP-Vietnam.
 NUM_CACHED_MODEL_RESAMPLES = 200
 #: The number of resampled values of a method over a subset of the attributes
 #: (`ScoringWorker.get_method_resamples`) that the worker keeps in memory, so that a page renders
@@ -61,18 +62,25 @@ class SubmissionScorings:
     pending_ids: list[int]
 
     def select_scored_models(self, evaluation_set: str) -> list[ScoredModel]:
-        """Selects the submissions with current scores on the evaluation set with this name
-        (`method_scores.select_scored_models`)."""
+        """Select the submissions with current scores on the evaluation set with this name
+        (`method_scores.select_scored_models`). On the model-compatible set, these can be the
+        scores of a shared set (`SubmissionScoring.get_scores`)."""
         return select_scored_models(self.submissions, self.current, evaluation_set)
 
     def group_scored_models_by_set(self) -> dict[str, list[ScoredModel]]:
-        """Groups the submissions with current scores by evaluation set name
-        (`select_scored_models`), for the sets with some."""
-        return {n: models for n in EVALUATION_SET_NAMES
-                if (models := self.select_scored_models(n))}
+        """Group the submissions with current scores by the evaluation set that they are scored
+        on, for the sets with some. A model whose model-compatible set equals a shared set is
+        only in the group of the shared set."""
+        set_to_models: dict[str, list[ScoredModel]] = {}
+        for submission in self.submissions:
+            if (scoring := self.current.get(submission.id)) is not None:
+                for scores in scoring.evaluation_set_scores:
+                    set_to_models.setdefault(scores.evaluation_set, []).append(
+                        ScoredModel(submission, scores))
+        return {n: set_to_models[n] for n in EVALUATION_SET_NAMES if n in set_to_models}
 
     def list_unscored(self) -> list[tuple[Submission, str]]:
-        """Lists the submissions without current scores, each with the reason
+        """List the submissions without current scores, each with the reason
         (`get_unscored_reason`)."""
         return [(s, reason) for s in self.submissions
                 if (reason := get_unscored_reason(self.submission_id_to_scoring.get(s.id),
@@ -89,7 +97,7 @@ class ScoringWorker:
     (`run_pending`, e.g. in tests).
 
     Pages read the scorings from the store and the resampled values of methods with
-    `get_method_resamples`, and report changed submissions with `update_model_submissions`.
+    `get_method_resamples`, and queue new submissions with `enqueue_submissions`.
     """
 
     def __init__(self, archive: ModelArchive, store: ScoreStore,
@@ -114,13 +122,8 @@ class ScoringWorker:
 
     # Queue ########################################################################################
 
-    def _enqueue(self, submission_id: int) -> None:
-        with self._condition:
-            self._queued_ids.setdefault(submission_id)
-            self._condition.notify_all()
-
     def _pop_queued_id(self, block: bool) -> int | None:
-        """Pops the id of the next submission to score and marks it as running. Returns None if
+        """Pop the id of the next submission to score and mark it as running. Return None if
         there is none (`block` False) or the worker is stopping (`block` True)."""
         with self._condition:
             while not (block and self._is_stopping):
@@ -147,12 +150,12 @@ class ScoringWorker:
                 self._condition.notify_all()
 
     def run_pending(self) -> None:
-        """Scores the queued submissions in the calling thread."""
+        """Score the queued submissions in the calling thread."""
         while (submission_id := self._pop_queued_id(block=False)) is not None:
             self._score_queued(submission_id)
 
     def start(self) -> None:
-        """Starts the background thread."""
+        """Start the background thread."""
         if self._thread is not None:
             raise RuntimeError("The worker is already started.")
         self._thread = threading.Thread(target=self._run_thread, name="scoring", daemon=True)
@@ -163,7 +166,7 @@ class ScoringWorker:
             self._score_queued(submission_id)
 
     def stop(self, timeout_s: float | None = None) -> None:
-        """Stops the background thread after the current scoring."""
+        """Stop the background thread after the current scoring."""
         with self._condition:
             self._is_stopping = True
             self._condition.notify_all()
@@ -171,7 +174,7 @@ class ScoringWorker:
             self._thread.join(timeout_s)
 
     def wait_until_idle(self, timeout_s: float | None = None) -> bool:
-        """Waits until no submission is queued or being scored. Returns False on timeout."""
+        """Wait until no submission is queued or being scored. Return False on timeout."""
         with self._condition:
             return self._condition.wait_for(
                 lambda: not self._queued_ids and not self._running_ids, timeout_s)
@@ -179,13 +182,13 @@ class ScoringWorker:
     # Scoring ######################################################################################
 
     def _get_context(self, submission: Submission) -> DatasetContext | None:
-        """Returns the dataset of a submission, None if the dataset is no longer configured (its
+        """Return the dataset of a submission, None if the dataset is no longer configured (its
         submissions are not scored or shown)."""
         return self.dataset_contexts.get(submission.dataset)
 
     def is_scoring_current(self, submission: Submission,
                            scoring: SubmissionScoring | None) -> bool:
-        """Checks whether `scoring`, the stored one of `submission`, is current (see
+        """Check whether `scoring`, the stored one of `submission`, is current (see
         `scoring.is_scoring_current`)."""
         context = self._get_context(submission)
         return (scoring is not None and context is not None
@@ -195,7 +198,7 @@ class ScoringWorker:
             self, submissions: T.Iterable[Submission],
             submission_id_to_scoring: T.Mapping[int, SubmissionScoring]
     ) -> dict[int, SubmissionScoring]:
-        """Selects submission id -> its scoring, for those of `submissions` whose scoring is
+        """Select submission id -> its scoring, for those of `submissions` whose scoring is
         current (see `is_scoring_current`).
 
         Args:
@@ -206,7 +209,7 @@ class ScoringWorker:
 
     def get_current_scorings(self, submissions: T.Collection[Submission]
                              ) -> dict[int, SubmissionScoring]:
-        """Loads the stored scorings of `submissions` and selects the current ones
+        """Load the stored scorings of `submissions` and select the current ones
         (`select_current_scorings`)."""
         return self.select_current_scorings(
             submissions, self.store.get_scorings(s.id for s in submissions))
@@ -220,7 +223,7 @@ class ScoringWorker:
             [s.id for s in submissions if self.is_scoring_pending(s.id)])
 
     def load_split_scorings(self, dataset: str, split: str) -> SubmissionScorings:
-        """Loads the scorings of the submissions of a dataset split (`load_scorings`)."""
+        """Load the scorings of the submissions of a dataset split (`load_scorings`)."""
         return self.load_scorings(s for s in self.archive.list_submissions()
                                   if (s.dataset, s.split) == (dataset, split))
 
@@ -231,7 +234,7 @@ class ScoringWorker:
     def _score(self, submission_id: int) -> None:
         try:
             submission = self.archive.get_submission(submission_id)
-        except LookupError:  # Deleted since it was queued.
+        except NotFoundError:  # Deleted since it was queued.
             return
         context = self._get_context(submission)
         # Current if it was queued again while it was being scored.
@@ -247,40 +250,30 @@ class ScoringWorker:
                 submission_id, "error", _format_unexpected_error(e), self.settings), {}, {}
         self.store.set_scoring(scoring, reports, resamples)
 
-    def update_submissions(self, submissions: T.Collection[Submission]) -> None:
-        """Deletes the scorings of deleted submissions
-        (`ScoreStore.delete_scorings_of_deleted_submissions`), and queues the scoring of the
-        submissions whose scoring is not current, e.g. after they are added.
-
-        Args:
-            submissions: As they are in the archive after the change.
-        """
-        self.store.delete_scorings_of_deleted_submissions()
-        current = self.get_current_scorings(submissions)
-        for submission in submissions:
-            if self._get_context(submission) is not None and submission.id not in current:
-                self._enqueue(submission.id)
-
-    def update_model_submissions(self, model: Model) -> None:
-        """Calls `update_submissions` with all submissions of a model after a change, e.g. an
-        upload that replaced some of them."""
-        self.update_submissions(self.archive.list_model_submissions(model.id))
-
-    def update_method_submissions(self, dataset: str, method_name: str) -> None:
-        """Calls `update_submissions` with all submissions of a method on a dataset after a
-        change, e.g. a deletion of the method."""
-        self.update_submissions(self.archive.list_method_submissions(dataset, method_name))
+    def enqueue_submissions(self, submission_ids: T.Iterable[int]) -> None:
+        """Queue the scoring of submissions, e.g. new ones (`ModelArchive.apply_model_update`).
+        Other archive changes keep the scorings current."""
+        with self._condition:
+            for submission_id in submission_ids:
+                self._queued_ids.setdefault(submission_id)
+            self._condition.notify_all()
 
     def update_all_submissions(self) -> None:
-        """Calls `update_submissions` with every submission, e.g. at the start of the
-        server, since the metadata, the settings or the scoring code may have changed."""
-        self.update_submissions(self.archive.list_submissions())
+        """Delete the scorings of deleted submissions
+        (`ScoreStore.delete_scorings_of_deleted_submissions`), and queue the scoring of the
+        submissions whose scoring is not current, at the start of the server, since the metadata,
+        the settings or the scoring code may have changed."""
+        self.store.delete_scorings_of_deleted_submissions()
+        submissions = self.archive.list_submissions()
+        current = self.get_current_scorings(submissions)
+        self.enqueue_submissions(s.id for s in submissions
+                                 if self._get_context(s) is not None and s.id not in current)
 
     # Resampled values #############################################################################
 
     def get_method_resamples(self, row: MethodScores, metric_names: T.Collection[str]
                              ) -> ie.MetricValues[np.ndarray] | None:
-        """Returns the resampled values of a method over the attributes of `row`
+        """Return the resampled values of a method over the attributes of `row`
         (`method_scores.combine_method_resamples`), or None if the method has an error, or the
         resampled values of a model are no longer stored, e.g. since it was deleted after its
         scores were read. The values are cached in memory, and must not be changed.
@@ -306,7 +299,7 @@ class ScoringWorker:
         """
         try:
             model_resamples = [self._get_model_resamples(*m) for m in models]
-        except LookupError:
+        except NotFoundError:
             return None
         return combine_method_resamples(method_name, model_resamples, attributes, metric_names,
                                         self.settings.bootstrap_seed)

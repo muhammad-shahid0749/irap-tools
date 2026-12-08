@@ -9,6 +9,7 @@ import pytest
 from irap_data.metadata import IGNORE_LABEL_INDEX
 from irap_evaluation.prediction_io import (
     HEADER_METADATA_KEY,
+    copy_predictions_with_dataset,
     from_arrow_table,
     read_prediction_header,
     read_predictions,
@@ -35,7 +36,7 @@ CLASS_CODES = {"a": (10, 20, 30), "b": (1, 2)}
 HEADER = PredictionHeader(
     dataset="vietnam", split="val",
     model=ModelInfo(method_name="m", training_splits=("train",), early_stopping_splits=(),
-                    details={"lr": 0.1}),
+                    other_training_datasets=(), details={"lr": 0.1}),
     context_offsets=(0, -1))
 
 
@@ -116,6 +117,25 @@ def test_validation_rejects_broken_predictions(change, message):
 def test_header_rejects_duplicate_context_offsets():
     with pytest.raises(PredictionFormatError, match="duplicates"):
         dc.replace(HEADER, context_offsets=(0, 0, -1))
+
+
+def test_header_needs_in_split_offsets_among_the_context_offsets():
+    assert dc.replace(HEADER, in_split_offsets=[0, -1]).in_split_offsets == (0, -1)
+    for context_offsets, in_split_offsets in [((0, -1), (1,)), (None, (0,))]:
+        with pytest.raises(PredictionFormatError, match="not among the context offsets"):
+            dc.replace(HEADER, context_offsets=context_offsets,
+                       in_split_offsets=in_split_offsets)
+
+
+def test_in_split_offsets_round_trip_and_default_to_none(tmp_path):
+    path = tmp_path / "m.predictions.parquet"
+    predictions = _predictions()
+    write_predictions(path, dc.replace(
+        predictions, header=dc.replace(HEADER, in_split_offsets=(0, -1))))
+    assert read_prediction_header(path).in_split_offsets == (0, -1)
+    # A header of an irap_evaluation before 0.3.0 has no in-split offsets.
+    table = _change_header(to_arrow_table(predictions), lambda h: h.pop("in_split_offsets"))
+    assert from_arrow_table(table).header.in_split_offsets == ()
 
 
 def test_arrays_are_read_only_views():
@@ -240,11 +260,54 @@ def test_read_prediction_header(tmp_path):
             assert header.model.details == HEADER.model.details
 
 
+@pytest.mark.parametrize("make_predictions", [_predictions, _hard_predictions])
+def test_copy_with_dataset_changes_only_the_dataset(tmp_path, make_predictions):
+    predictions = make_predictions()
+    table = to_arrow_table(predictions)
+    header = json.loads(table.schema.metadata[HEADER_METADATA_KEY])
+    header["future_field"] = {"x": [1, 2]}  # A field that this version does not know.
+    source, target = tmp_path / "old.parquet", tmp_path / "new" / "old.parquet"
+    pq.write_table(table.replace_schema_metadata({HEADER_METADATA_KEY: json.dumps(header).encode(),
+                                                  b"other": b"kept"}), source)
+
+    copy_predictions_with_dataset(source, target, "iRAP-Vietnam-2026-10-09",
+                                  expected_dataset="vietnam")
+
+    copied = read_predictions(target)
+    _assert_equal(copied, dc.replace(predictions, header=dc.replace(
+        predictions.header, dataset="iRAP-Vietnam-2026-10-09")))
+    metadata = pq.read_metadata(target).metadata
+    assert json.loads(metadata[HEADER_METADATA_KEY]) == {**header,
+                                                         "dataset": "iRAP-Vietnam-2026-10-09"}
+    assert metadata[b"other"] == b"kept"
+    assert pq.read_table(target).equals(pq.read_table(source))
+
+
+def test_copy_with_dataset_refuses_another_dataset_and_an_existing_target(tmp_path):
+    source, target = tmp_path / "m.parquet", tmp_path / "copy.parquet"
+    write_predictions(source, _predictions())
+    with pytest.raises(PredictionFormatError, match="the dataset is 'vietnam', not 'iRAP-BH'"):
+        copy_predictions_with_dataset(source, target, "x", expected_dataset="iRAP-BH")
+    assert not target.exists()
+    target.write_bytes(b"")
+    with pytest.raises(FileExistsError):
+        copy_predictions_with_dataset(source, target, "x", expected_dataset="vietnam")
+    assert target.read_bytes() == b""
+
+
 @pytest.mark.parametrize("read", [read_predictions, read_prediction_header])
 def test_reading_rejects_other_parquet_files(tmp_path, read):
     table = to_arrow_table(_predictions()).replace_schema_metadata({})
     pq.write_table(table, tmp_path / "x.parquet")
     with pytest.raises(PredictionFormatError, match="header"):
+        read(tmp_path / "x.parquet")
+
+
+@pytest.mark.parametrize("read", [read_predictions, read_prediction_header])
+@pytest.mark.parametrize("content", [b"", b"segment_id,a\n"])
+def test_reading_rejects_files_that_are_not_parquet(tmp_path, read, content):
+    (tmp_path / "x.parquet").write_bytes(content)
+    with pytest.raises(PredictionFormatError, match="not a valid Parquet file"):
         read(tmp_path / "x.parquet")
 
 
@@ -362,6 +425,9 @@ def test_reading_rejects_invalid_columns(make_table, message):
                                "early_stopping_splits": ["a"]}),
      "both training and early stopping"),
     (lambda h: h.update(context_offsets=["0"]), "context_offsets"),
+    (lambda h: h.update(in_split_offsets=None), "'in_split_offsets'"),
+    (lambda h: h.update(in_split_offsets=[1]), "not among the context offsets"),
+    (lambda h: h.update(in_split_offsets=[0, 0]), "duplicates"),
     (lambda h: h.update(attribute_to_irap_codes={"a": [10, 10, 30], "b": [1, 2]}), "duplicate"),
     (lambda h: h.update(attribute_to_irap_codes={"a": [10, "20", 30], "b": [1, 2]}), "not ints"),
 ])
@@ -377,7 +443,8 @@ def test_model_needs_only_a_method_name_and_splits():
 
     loaded = from_arrow_table(_change_header(to_arrow_table(_predictions()), change))
     assert loaded.header.model == ModelInfo(method_name="m", training_splits=None,
-                                            early_stopping_splits=())
+                                            early_stopping_splits=(),
+                                            other_training_datasets=None)
     assert loaded.header.model.label == "m"
     assert loaded.header.model.method_display_name is None
     assert loaded.header.model.shown_method_name == "m"
@@ -387,6 +454,7 @@ def test_model_needs_only_a_method_name_and_splits():
 def test_model_round_trips(tmp_path, method_display_name):
     model = ModelInfo(method_name="m", training_splits=("train", "unlabeled_val"),
                       early_stopping_splits=("val",), seed=3,
+                      other_training_datasets=("iRAP-BH", "LVD-1689M"),
                       method_display_name=method_display_name, details={"lr": 0.1})
     predictions = dc.replace(_predictions(), header=dc.replace(HEADER, model=model))
     write_predictions(tmp_path / "m.predictions.parquet", predictions)
@@ -398,20 +466,38 @@ def test_model_round_trips(tmp_path, method_display_name):
     assert loaded.header.model.shown_method_name == (method_display_name or "m")
 
 
-def test_model_identity_ignores_details_display_name_and_split_order():
+def test_model_identity_ignores_details_display_name_and_name_order():
     model = ModelInfo(method_name="m", training_splits=("train", "extra"),
-                      early_stopping_splits=("val", "val2"), seed=1, details={"commit": "a"})
+                      early_stopping_splits=("val", "val2"), seed=1,
+                      other_training_datasets=("iRAP-BH", "ImageNet-1k"), details={"commit": "a"})
     same = ModelInfo(method_name="m", training_splits=["extra", "train"],
-                     early_stopping_splits=("val2", "val"), seed=1, method_display_name="M",
+                     early_stopping_splits=("val2", "val"), seed=1,
+                     other_training_datasets=["ImageNet-1k", "iRAP-BH"], method_display_name="M",
                      details={"commit": "b"})
     assert model == same and hash(model) == hash(same)
     assert model.training_splits == ("extra", "train")
     assert model != dc.replace(model, early_stopping_splits=())
+    assert model != dc.replace(model, other_training_datasets=None)
+    assert model != dc.replace(model, other_training_datasets=())
+
+
+@pytest.mark.parametrize("datasets", ["iRAP-BH", ("iRAP-BH", "iRAP-BH"), ("",), (" iRAP-BH",),
+                                      (1,)])
+def test_model_rejects_invalid_other_training_datasets(datasets):
+    with pytest.raises(PredictionFormatError, match="other training datasets"):
+        ModelInfo(method_name="m", training_splits=(), early_stopping_splits=(),
+                  other_training_datasets=datasets)
+
+
+def test_header_rejects_its_dataset_among_other_training_datasets():
+    model = dc.replace(HEADER.model, other_training_datasets=("LVD-1689M", HEADER.dataset))
+    with pytest.raises(PredictionFormatError, match="contain the predicted dataset"):
+        dc.replace(HEADER, model=model)
 
 
 def test_split_use():
     model = ModelInfo(method_name="m", training_splits=("train",),
-                      early_stopping_splits=("val",))
+                      early_stopping_splits=("val",), other_training_datasets=())
     assert [model.get_split_use(s) for s in ("train", "val", "test")] == \
            ["training", "early_stopping", "held_out"]
     unknown = dc.replace(model, training_splits=None)
@@ -420,7 +506,7 @@ def test_split_use():
 
 def test_check_split_names():
     model = ModelInfo(method_name="m", training_splits=("train",),
-                      early_stopping_splits=("valid",))
+                      early_stopping_splits=("valid",), other_training_datasets=())
     check_split_names(dc.replace(model, early_stopping_splits=()), {"train", "val"})
     with pytest.raises(PredictionFormatError, match=r"unknown splits \['valid'\]"):
         check_split_names(model, {"train", "val"})

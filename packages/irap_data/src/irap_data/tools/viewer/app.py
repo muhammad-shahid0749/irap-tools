@@ -13,7 +13,7 @@ import typing as T
 import numpy as np
 import streamlit as st
 
-from irap_data import IRAP_DATASET_FACTORIES
+from irap_data import IRAP_DATASET_FACTORIES, ContextWindow
 from irap_data.jitter import make_sequence_color_jitter, JITTER_STANDARD, JITTER_STRONG
 from irap_data.metadata import compute_label_matrix, resolve_datasets_root
 from irap_data.tools.viewer.vis_utils import (
@@ -26,19 +26,10 @@ from irap_data.tools.viewer.vis_utils import (
 
 # Constants ####################################################################
 
-#: Release name (a key of `IRAP_DATASET_FACTORIES`) -> (dataset directory, metadata directory)
-#: under the datasets directory.
-_RELEASE_TO_SUBDIRS = {
-    "bh": ("IRAP_BIH", "IRAP_BIH_METADATA"),
-    "vietnam": ("IRAP_Vietnam", "IRAP_Vietnam"),
-}
-
 _DATASETS_DIR_HELP = (
     "Parent directory containing one or more iRAP datasets.\n\n"
-    "Expected layout:\n"
-    "- iRAP-BH:    <datasets_dir>/IRAP_BIH/ (data)\n"
-    "              <datasets_dir>/IRAP_BIH_METADATA/ (metadata)\n"
-    "- iRAP-Vietnam: <datasets_dir>/IRAP_Vietnam/ (data + metadata together)\n\n"
+    "Expected layout: <datasets_dir>/<dataset name>/ with the images and the metadata, e.g."
+    " <datasets_dir>/iRAP-Vietnam-2026-11-26/.\n\n"
     "Default is read from $IRAP_HOME, then $DATASETS_PATH."
 )
 
@@ -117,31 +108,31 @@ class ViewerConfig:
     """The sidebar settings that the loaded dataset depends on (pending or active).
 
     Attributes:
-        dataset_name: The release name, a key of `IRAP_DATASET_FACTORIES`.
+        dataset_name: The dataset name, a key of `IRAP_DATASET_FACTORIES`.
+        ds_dir: The dataset directory, with the images and the metadata.
     """
 
     dataset_name: str
     ds_dir: Path
-    md_dir: Path
     split: str
-    context_offsets: tuple[int, ...]
+    context_window: ContextWindow
 
     @property
     def load_key(self) -> tuple:
-        """The settings as a tuple of strings and integers, a key for the Streamlit caches."""
-        return (self.dataset_name, str(self.ds_dir), str(self.md_dir), self.split, self.context_offsets)
+        """The settings as a tuple of strings, a key for the Streamlit caches."""
+        return (self.dataset_name, str(self.ds_dir), self.split, repr(self.context_window))
 
 
 # Dataset detection and loading ################################################
 
 
-def _detect_releases(datasets_dir: Path) -> list[str]:
-    return [name for name, (ds_subdir, _) in _RELEASE_TO_SUBDIRS.items() if (datasets_dir / ds_subdir).is_dir()]
+def _detect_datasets(datasets_dir: Path) -> list[str]:
+    return [name for name in IRAP_DATASET_FACTORIES if (datasets_dir / name).is_dir()]
 
 
 @st.cache_resource(max_entries=64)
 def load_example(_ds, idx: int, cache_key: tuple) -> dict:
-    """`ds[idx]`, cached so that revisits do not decode the images again.
+    """Return `ds[idx]`, cached so that revisits do not decode the images again.
 
     `cache_key` is the active load key, which identifies `_ds` (Streamlit does not hash
     arguments with a leading underscore). The cached example is shared, not copied, so callers
@@ -150,11 +141,14 @@ def load_example(_ds, idx: int, cache_key: tuple) -> dict:
     return _ds[idx]
 
 
-@st.cache_resource(hash_funcs={Path: str})
-def load_splits(dataset_name: str, dataset_dir: Path, metadata_dir: Path, context_offsets: tuple):
-    """The datasets of all splits of a release, cached so that a split change does not rebuild them."""
+@st.cache_resource(hash_funcs={Path: str, ContextWindow: repr})
+def load_splits(dataset_name: str, dataset_dir: Path, context_window: ContextWindow):
+    """Load the datasets of all splits of a dataset, cached so that a split change does not
+    rebuild them."""
     return IRAP_DATASET_FACTORIES[dataset_name](
-        dataset_dir=dataset_dir, metadata_dir=metadata_dir, context_offsets=context_offsets
+        dataset_dir=dataset_dir,
+        metadata_dir=dataset_dir,
+        context_window=context_window,
     )
 
 
@@ -163,7 +157,8 @@ def load_splits(dataset_name: str, dataset_dir: Path, metadata_dir: Path, contex
 
 @st.cache_resource(max_entries=4)
 def get_label_matrix(_ds, cache_key: tuple) -> np.ndarray:
-    """The `(N, A)` label matrix of `_ds` (see `compute_label_matrix`), cached per load key."""
+    """Return the `(N, A)` label matrix of `_ds` (see `compute_label_matrix`), cached per load
+    key."""
     return compute_label_matrix(_ds.segment_id_to_labels, _ds.segment_ids, len(_ds.info.attr_to_value_to_class_idx))
 
 
@@ -172,7 +167,7 @@ def compute_filtered_indices(
     attr_to_value_to_class_idx: T.Mapping[str, T.Mapping[str, int]],
     filters: T.Mapping[str, T.Collection[str]],
 ) -> list[int]:
-    """The rows of `label_matrix` whose labels are in the per-attribute allowed values.
+    """Return the rows of `label_matrix` whose labels are in the per-attribute allowed values.
 
     An attribute without allowed values in `filters` is not constrained.
     """
@@ -188,16 +183,18 @@ def compute_filtered_indices(
 
 
 def get_context_rgb_relpaths(ds, center_sid: str) -> list[tuple[int, str | None]]:
-    """(offset, relative RGB path or None) of the context frames, in `context_offsets` order."""
+    """Return (offset, relative RGB path, or None for a missing frame) of the context frames, in
+    `context_offsets` order."""
     out = []
     for offset, sid in zip(ds.context_offsets, ds.segment_id_to_context_ids[center_sid]):
-        p = ds.seg_to_paths[sid].get("rgb")
-        out.append((offset, p.relative_to(ds.root).as_posix() if p is not None else None))
+        p = None if sid is None else ds.seg_to_paths[sid].get("rgb")
+        out.append((offset, None if p is None else p.relative_to(ds.root).as_posix()))
     return out
 
 
 def get_neighbor_labels(ds, center_sid: str, radius: int) -> dict[int, T.Sequence[int]]:
-    """Offset -> labels of the segments within `radius` positions of a segment along its road.
+    """Return offset -> labels of the segments within `radius` positions of a segment along its
+    road.
 
     Neighbors without labels in `ds` (for example, from another split) are left out.
     """
@@ -219,7 +216,8 @@ def generate_sequence_html(
     attr_idx: int,
     offsets: T.Iterable[int],
 ) -> str:
-    """HTML squares colored by the neighbors' class of an attribute, transparent without a neighbor.
+    """Generate HTML squares colored by the neighbors' class of an attribute, transparent without
+    a neighbor.
 
     Args:
         values: The values of the attribute, in class-index order.
@@ -243,7 +241,7 @@ def generate_sequence_html(
 
 
 def _render_sidebar_config() -> ViewerConfig | None:
-    """Renders sidebar input widgets and returns the pending configuration.
+    """Render sidebar input widgets and return the pending configuration.
 
     Returns None if the inputs are invalid or incomplete (error already shown).
     """
@@ -261,13 +259,12 @@ def _render_sidebar_config() -> ViewerConfig | None:
         return None
     datasets_dir = Path(datasets_dir_input).expanduser()
 
-    releases = _detect_releases(datasets_dir)
-    if not releases:
-        looked_for = ", ".join(ds_subdir for ds_subdir, _ in _RELEASE_TO_SUBDIRS.values())
+    dataset_names = _detect_datasets(datasets_dir)
+    if not dataset_names:
+        looked_for = ", ".join(IRAP_DATASET_FACTORIES)
         st.error(f"No datasets found under {datasets_dir}. Looked for: {looked_for}.")
         return None
-    dataset_name = st.sidebar.selectbox("Dataset", releases, format_func=lambda r: _RELEASE_TO_SUBDIRS[r][0])
-    ds_subdir, md_subdir = _RELEASE_TO_SUBDIRS[dataset_name]
+    dataset_name = st.sidebar.selectbox("Dataset", dataset_names)
 
     split = st.sidebar.selectbox("Split", ["train", "val", "test"])
 
@@ -277,18 +274,28 @@ def _render_sidebar_config() -> ViewerConfig | None:
     except ValueError:
         st.error("Invalid context offsets format. Use comma-separated integers.")
         return None
+    only_zero_required = st.sidebar.checkbox(
+        "Only offset 0 required",
+        help="The other offsets are optional, so the segments whose context frames are not all available"
+        " are shown too, with missing frames (`ContextWindow.optional_except_zero`).",
+    )
+    try:
+        context_window = (ContextWindow.optional_except_zero(context_offsets) if only_zero_required
+                          else ContextWindow.required(context_offsets))
+    except ValueError as e:
+        st.error(f"Invalid context offsets: {e}")
+        return None
 
     return ViewerConfig(
         dataset_name=dataset_name,
-        ds_dir=datasets_dir / ds_subdir,
-        md_dir=datasets_dir / md_subdir,
+        ds_dir=datasets_dir / dataset_name,
         split=split,
-        context_offsets=context_offsets,
+        context_window=context_window,
     )
 
 
 def _ensure_dataset_loaded(config: ViewerConfig) -> tuple[T.Any, ViewerConfig] | None:
-    """Renders the load button and returns the loaded dataset with its configuration.
+    """Render the load button and return the loaded dataset with its configuration.
 
     The dataset is loaded or reloaded only on a click, not on every widget change, so pending
     settings can differ from the active ones.
@@ -319,8 +326,7 @@ def _ensure_dataset_loaded(config: ViewerConfig) -> tuple[T.Any, ViewerConfig] |
         splits = load_splits(
             active_config.dataset_name,
             active_config.ds_dir,
-            active_config.md_dir,
-            active_config.context_offsets,
+            active_config.context_window,
         )
     ds = splits[active_config.split]
 
@@ -336,7 +342,7 @@ def _render_filters_and_navigation(
     load_key: tuple,
     attr_values: dict[str, list[str]],
 ) -> int | None:
-    """Renders filter widgets and navigation controls in the sidebar.
+    """Render filter widgets and navigation controls in the sidebar.
 
     Returns:
         The dataset index of the selected example, or None if no examples match.
@@ -382,7 +388,7 @@ def _render_filters_and_navigation(
 
 
 def _render_image_column(data: dict, ds, jitter_selection: str) -> None:
-    """Renders the image column: composite view strip with optional jitter preview."""
+    """Render the image column: composite view strip with optional jitter preview."""
     rgb = data["rgb"]
 
     jitter_caption_suffix = ""
@@ -411,7 +417,7 @@ def _render_image_column(data: dict, ds, jitter_selection: str) -> None:
 
 
 def _render_attribute_column(data: dict, ds, attr_values: dict[str, list[str]]) -> None:
-    """Renders the attribute column: decoded labels with neighbor sequence squares."""
+    """Render the attribute column: decoded labels with neighbor sequence squares."""
     neighbors = get_neighbor_labels(ds, data["segment_id"], radius=_NEIGHBOR_RADIUS)
 
     html_lines = []

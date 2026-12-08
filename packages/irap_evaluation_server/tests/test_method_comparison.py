@@ -11,7 +11,7 @@ from run_helpers import (
     score_and_get_models,
     score_submission_again,
 )
-from synthetic_vietnam import SPLIT
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.components.score_tables import get_per_attribute_table_metric_names
 from irap_evaluation_server.method_comparison import (
@@ -28,7 +28,8 @@ from irap_evaluation_server.scoring import RESAMPLED_METRIC_NAMES
 
 @pytest.fixture
 def method_to_models(archive, dataset_contexts, worker):
-    """Method 'a' with two models, 'b' with one, and 'hard' with one of hard predictions."""
+    """Add and score method 'a' with two models, 'b' with one, and 'hard' with one of hard
+    predictions."""
     submissions = [
         add_model(archive, dataset_contexts, make_model(dataset_contexts, "a", 1, random_seed=1)),
         add_model(archive, dataset_contexts, make_model(dataset_contexts, "a", 2, random_seed=2)),
@@ -40,7 +41,7 @@ def method_to_models(archive, dataset_contexts, worker):
 
 
 def _compare(worker, method_to_models, name_a, name_b, attributes):
-    """Compares method a with the reference b from their stored resampled values, as the Scores
+    """Compare method a with the reference b from their stored resampled values, as the Scores
     page does."""
     row_a, row_b = (compute_method_scores(n, method_to_models[n], attributes)
                     for n in (name_a, name_b))
@@ -56,7 +57,7 @@ def test_comparison_equals_compare_methods(dataset_contexts, worker, method_to_m
     subset = method_to_models["a"][0].scores.attributes[1:]
     differences = _compare(worker, method_to_models, "a", "b", subset)
 
-    reference_set = dataset_contexts["vietnam"].get_reference_set(SPLIT)
+    reference_set = dataset_contexts[DATASET].get_reference_set(SPLIT)
     results_a, results_b = (
         [ie.select_result_attributes(score_submission_again(worker, m.submission, reference_set),
                                      subset) for m in method_to_models[name]]
@@ -66,8 +67,9 @@ def test_comparison_equals_compare_methods(dataset_contexts, worker, method_to_m
         seed=0)
     expected_differences = to_labeled_metric_values(expected)
     for label, difference in to_labeled_metric_values(differences).items():
+        # NaN where the metric is undefined, e.g. amF1_supp100 without classes of 100 labels.
         assert difference.difference == pytest.approx(expected_differences[label].difference,
-                                                      rel=1e-12)
+                                                      rel=1e-12, nan_ok=True)
 
     def select_intervals(values):
         return ie.map_metric_values(lambda d: d.interval, values)
@@ -79,7 +81,7 @@ def test_hard_predictions_are_compared_on_the_common_metrics(worker, method_to_m
     attributes = method_to_models["a"][0].scores.attributes
     for names in [("a", "hard"), ("hard", "a")]:
         differences = _compare(worker, method_to_models, *names, attributes)
-        assert "amF1" in differences.averages and "aNLL" not in differences.averages
+        assert "amF1" in differences.aggregates and "aNLL" not in differences.aggregates
         assert "mF1" in differences.per_attribute
 
 
@@ -89,7 +91,7 @@ def test_a_method_has_no_resampled_values_of_metrics_that_it_lacks(worker, metho
     row_a, row_hard = (compute_method_scores(n, method_to_models[n], attributes)
                        for n in ("a", "hard"))
     for metric_name in ("NLL", "MRP90"):
-        names = get_per_attribute_table_metric_names(metric_name)
+        names = get_per_attribute_table_metric_names(ie.get_attribute_average_name(metric_name))
         assert worker.get_method_resamples(row_a, names).names == (
             ie.get_attribute_average_name(metric_name), metric_name)
         hard_resamples = worker.get_method_resamples(row_hard, names)

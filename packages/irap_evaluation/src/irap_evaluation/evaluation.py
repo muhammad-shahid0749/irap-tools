@@ -5,15 +5,15 @@ import typing as T
 
 import numpy as np
 
-from irap_data.attrs import filter_labeled_attrs, get_attrs_to_include
-from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary
+from irap_data.attrs import filter_labeled_attrs
+from irap_data.metadata import IGNORE_LABEL_INDEX
 
-from .evaluation_sets import EvaluationSet
+from .evaluation_sets import MISSING_SEGMENT_POLICIES, EvaluationSet, MissingSegmentPolicy
 from .metric_names import (
-    MACRO_METRIC_TO_PER_CLASS,
     MANUAL_REVIEW_PROPORTION_METRIC,
-    PROBABILISTIC_METRICS,
+    PER_CLASS_METRICS,
     add_per_attribute_metric_names,
+    can_compute_metric,
     get_attribute_average_name,
     get_irap_metric_names,
     is_per_class_metric,
@@ -36,6 +36,7 @@ from .predictions import (
     PredictionFormatError,
     Predictions,
     add_invalid_attributes,
+    add_invalid_segments,
     align_classes,
     select_segments,
     to_class_indices,
@@ -60,55 +61,45 @@ NULL_POLICIES: tuple[str, ...] = T.get_args(NullPolicy)
 MissingAttributePolicy = T.Literal["error", "invalid"]
 MISSING_ATTRIBUTE_POLICIES: tuple[str, ...] = T.get_args(MissingAttributePolicy)
 
-#: 'canonical': the iRAP attribute subset (`irap_data.attrs.get_attrs_to_include`). 'all': every
-#: attribute of the dataset.
-AttributeSelection = T.Literal["canonical", "all"]
-ATTRIBUTE_SELECTIONS: tuple[str, ...] = T.get_args(AttributeSelection)
 
-
-def _check_attributes_in_vocabulary(attributes: T.Iterable[str],
-                                    vocabulary: ClassVocabulary) -> None:
-    if unknown := [a for a in attributes if a not in vocabulary.attribute_names]:
-        raise ValueError(f"Attributes not in the dataset: {unknown}.")
-
-
-def select_evaluated_attributes(
-    evaluation_set: EvaluationSet,
-    attributes: AttributeSelection | T.Sequence[str] = "canonical",
-) -> tuple[str, ...]:
-    """The attributes to score: the candidates that have a label in `evaluation_set`.
-
-    Args:
-        attributes: The candidates, an `AttributeSelection` or attribute names. The 'canonical'
-            selection can contain attributes that the dataset lacks, which are left out.
-
-    Raises:
-        ValueError: For an unknown selection, or attribute names that are not in the dataset.
-    """
-    if isinstance(attributes, str):
-        if attributes not in ATTRIBUTE_SELECTIONS:
-            raise ValueError(f"attributes must be one of {ATTRIBUTE_SELECTIONS} or attribute"
-                             f" names, got {attributes!r}.")
-        attributes = (get_attrs_to_include() if attributes == "canonical"
-                      else evaluation_set.vocabulary.attribute_names)
-    else:
-        _check_attributes_in_vocabulary(attributes, evaluation_set.vocabulary)
-    return filter_labeled_attrs(attributes, evaluation_set.attr_to_num_labeled)
+def select_evaluated_attributes(evaluation_set: EvaluationSet) -> tuple[str, ...]:
+    """Select the attributes to score: those of `evaluation_set`, the attributes of its release
+    (`irap_data.DatasetPreset.attributes`), that have a label in it."""
+    return filter_labeled_attrs(evaluation_set.vocabulary.attribute_names,
+                                evaluation_set.attr_to_num_labeled)
 
 
 def get_default_metric_names(output_kind: OutputKind) -> tuple[str, ...]:
-    """The metrics that `evaluate_predictions` computes by default: the iRAP protocol
+    """Return the metrics that `evaluate_predictions` computes by default: the iRAP protocol
     (`metric_names.get_irap_metric_names`) for the output kind, and for 'probs' also the
     attribute average of the manual review proportion
     (`metric_names.MANUAL_REVIEW_PROPORTION_METRIC`). Each average is followed by its per-attribute
     value (`metric_names.add_per_attribute_metric_names`), so that
     `metrics.select_metric_attributes` can average the metrics over a subset of the attributes."""
     names = get_irap_metric_names(output_kind=output_kind)
-    averages = [n for n in names if parse_metric_name(n).is_averaged]
+    averages = [n for n in names if parse_metric_name(n).is_attribute_aggregate]
     if output_kind == "probs":
         averages.append(get_attribute_average_name(MANUAL_REVIEW_PROPORTION_METRIC))
     return add_per_attribute_metric_names(
-        (*averages, *(n for n in names if not parse_metric_name(n).is_averaged)))
+        (*averages, *(n for n in names if not parse_metric_name(n).is_attribute_aggregate)))
+
+
+def check_metric_names(metric_names: T.Iterable[str], output_kind: OutputKind) -> None:
+    """Check that `evaluate_predictions` can compute the metrics for predictions of an output
+    kind.
+
+    Raises:
+        ValueError: For an invalid name (`metric_names.parse_metric_name`), a per-class metric,
+            which results do not keep, or a metric that the output kind lacks
+            (`metric_names.can_compute_metric`).
+    """
+    metric_names = list(metric_names)
+    if per_class := [n for n in metric_names if is_per_class_metric(n)]:
+        raise ValueError(f"Per-class metrics {per_class} are not kept in results, which keep the"
+                         f" per-class statistics (see compute_class_metrics).")
+    if lacking := [n for n in metric_names if not can_compute_metric(n, output_kind)]:
+        raise ValueError(f"Metrics {lacking} need predicted distributions, but the predictions"
+                         f" are {output_kind}.")
 
 
 @dc.dataclass(frozen=True)
@@ -122,14 +113,18 @@ class EvaluationResult:
             sequence of `evaluation_set.sequence_ids`, from which any metric can be recomputed,
             e.g. for a bootstrap resample. Its keys are the evaluated attributes (`attributes`).
         num_invalid: Attribute -> number of labeled segments with an invalid prediction.
-        metrics: The scores. The values of `n` and `nc_suppN` are ints, the others floats. For
-            per-class metrics, see `compute_class_metrics`.
+        metrics: The scores. The values of `n` and `nc` and their totals over attributes, e.g.
+            `totnc_{R>0}`, are ints, the others floats. For per-class metrics, see
+            `compute_class_metrics`.
         intervals: `bootstrap.BootstrapInterval`s of the metrics of this model alone, which cover
             the sampling of road sequences but not of models (see
             `bootstrap.compute_bootstrap_intervals`), or None.
         missing_attributes: The evaluated attributes that the predictions lack, scored as
             invalid attribute predictions (`MissingAttributePolicy` 'invalid'). `num_invalid`
             counts them too.
+        missing_segment_ids: The segments of the evaluation set that the predictions lack, in
+            the order of the set, scored as invalid attribute predictions
+            (`MissingSegmentPolicy` 'invalid'). `num_invalid` counts them too.
     """
 
     model: ModelInfo
@@ -141,6 +136,7 @@ class EvaluationResult:
     metrics: MetricValues[float]
     intervals: MetricValues | None = None
     missing_attributes: tuple[str, ...] = ()
+    missing_segment_ids: tuple[str, ...] = ()
 
     @property
     def attributes(self) -> tuple[str, ...]:
@@ -153,8 +149,9 @@ def align_to_evaluation_set(
     attributes: T.Sequence[str],
     *,
     missing_attribute_policy: MissingAttributePolicy = "error",
+    missing_segment_policy: MissingSegmentPolicy = "error",
 ) -> Predictions:
-    """Selects and orders the predictions to match the labels of `evaluation_set`: its segments
+    """Select and order the predictions to match the labels of `evaluation_set`: its segments
     in its order, `attributes`, and the classes of each attribute in the order of its
     vocabulary.
 
@@ -163,13 +160,15 @@ def align_to_evaluation_set(
 
     Args:
         missing_attribute_policy: See `MissingAttributePolicy`.
+        missing_segment_policy: See `MissingSegmentPolicy`.
 
     Raises:
         ValueError: For attributes that are not in the dataset, or an unknown
-            `missing_attribute_policy`.
+            `missing_attribute_policy` or `missing_segment_policy`.
         PredictionFormatError: If the release or split differ, an attribute is not predicted
             and `missing_attribute_policy='error'`, the predicted iRAP codes of an attribute
-            differ from the dataset's, or a segment of the evaluation set has no prediction.
+            differ from the dataset's, or a segment of the evaluation set has no prediction and
+            `missing_segment_policy='error'`.
     """
     header = predictions.header
     if (header.dataset, header.split) != (evaluation_set.dataset, evaluation_set.split):
@@ -179,11 +178,17 @@ def align_to_evaluation_set(
     if missing_attribute_policy not in MISSING_ATTRIBUTE_POLICIES:
         raise ValueError(f"missing_attribute_policy must be one of {MISSING_ATTRIBUTE_POLICIES},"
                          f" got {missing_attribute_policy!r}.")
-    _check_attributes_in_vocabulary(attributes, evaluation_set.vocabulary)
+    if missing_segment_policy not in MISSING_SEGMENT_POLICIES:
+        raise ValueError(f"missing_segment_policy must be one of {MISSING_SEGMENT_POLICIES},"
+                         f" got {missing_segment_policy!r}.")
+    if unknown := [a for a in attributes if a not in evaluation_set.vocabulary.attribute_names]:
+        raise ValueError(f"Attributes not in the dataset: {unknown}.")
     attribute_to_irap_codes = evaluation_set.vocabulary.restrict_to_attributes(
         attributes).attribute_to_irap_codes
     if missing_attribute_policy == "invalid":
         predictions = add_invalid_attributes(predictions, attribute_to_irap_codes)
+    if missing_segment_policy == "invalid":
+        predictions = add_invalid_segments(predictions, evaluation_set.segment_ids)
     return select_segments(align_classes(predictions, attribute_to_irap_codes),
                            evaluation_set.segment_ids)
 
@@ -195,26 +200,26 @@ def evaluate_predictions(
     attributes: T.Sequence[str] | None = None,
     null_policy: NullPolicy = "first_class",
     missing_attribute_policy: MissingAttributePolicy = "error",
+    missing_segment_policy: MissingSegmentPolicy = "error",
     metric_names: T.Sequence[str] | None = None,
 ) -> EvaluationResult:
-    """Scores predictions on every segment of an evaluation set.
+    """Score predictions on every segment of an evaluation set.
 
     Predictions of other segments, e.g. outside the reference set, are not used.
 
     Args:
         predictions: Predictions of the same release and split as `evaluation_set`.
-        attributes: The attributes to score. None means `select_evaluated_attributes` with its
-            defaults.
+        attributes: The attributes to score. None means `select_evaluated_attributes`.
         null_policy: See `NullPolicy`.
         missing_attribute_policy: See `MissingAttributePolicy`.
+        missing_segment_policy: See `MissingSegmentPolicy`.
         metric_names: None means `get_default_metric_names` of the output kind of the
             predictions.
 
     Raises:
-        ValueError: For probabilistic metrics of hard predictions, per-class metric names, if
-            there is no attribute to score, if `null_policy='exclude'` would leave an attribute
-            without scored segments, since its attribute predictions are invalid on every labeled
-            segment or, with `missing_attribute_policy='invalid'`, it is not predicted, and as
+        ValueError: As `check_metric_names` does, if there is no attribute to score, if
+            `null_policy='exclude'` would leave an attribute without scored segments, since its
+            attribute predictions are invalid or missing on every labeled segment, and as
             `align_to_evaluation_set` does.
         PredictionFormatError: See `align_to_evaluation_set`.
     """
@@ -222,17 +227,19 @@ def evaluate_predictions(
         raise ValueError(f"null_policy must be one of {NULL_POLICIES}, got {null_policy!r}.")
     if metric_names is None:
         metric_names = get_default_metric_names(predictions.output_kind)
-    if per_class := [n for n in metric_names if is_per_class_metric(n)]:
-        raise ValueError(f"Per-class metrics {per_class} are not kept in results. Use"
-                         f" compute_class_metrics(result).")
+    check_metric_names(metric_names, predictions.output_kind)
     attributes = tuple(select_evaluated_attributes(evaluation_set) if attributes is None
                        else attributes)
     if not attributes:
         raise ValueError("There is no attribute to score.")
     missing_attributes = (tuple(a for a in attributes if a not in predictions.attributes)
                           if missing_attribute_policy == "invalid" else ())
+    predicted = set(predictions.segment_ids)
+    missing_segment_ids = (tuple(s for s in evaluation_set.segment_ids if s not in predicted)
+                           if missing_segment_policy == "invalid" else ())
     aligned = align_to_evaluation_set(predictions, evaluation_set, attributes,
-                                      missing_attribute_policy=missing_attribute_policy)
+                                      missing_attribute_policy=missing_attribute_policy,
+                                      missing_segment_policy=missing_segment_policy)
     num_invalid = {attr: int((~aligned.is_valid[attr]
                               & (evaluation_set.class_indices[attr] != IGNORE_LABEL_INDEX)).sum())
                    for attr in attributes}
@@ -267,20 +274,20 @@ def evaluate_predictions(
         evaluation_set=evaluation_set, null_policy=null_policy,
         statistics=statistics, num_invalid=num_invalid,
         metrics=_compute_result_metrics(statistics, metric_names),
-        missing_attributes=missing_attributes)
+        missing_attributes=missing_attributes, missing_segment_ids=missing_segment_ids)
 
 
 def _compute_result_metrics(statistics: T.Mapping[str, ClassificationStatistics],
                             metric_names: T.Sequence[str]) -> MetricValues[float]:
-    """`EvaluationResult.metrics` from its statistics."""
+    """Compute `EvaluationResult.metrics` from its statistics."""
     return map_metric_values(lambda v: np.asarray(v).item(),
                              compute_grouped_metrics(statistics, metric_names))
 
 
 def select_result_attributes(result: EvaluationResult,
                              attributes: T.Collection[str]) -> EvaluationResult:
-    """The result of a subset of its attributes, with the same metrics computed again from the
-    statistics, e.g. for intervals of averages over the subset.
+    """Select a subset of the attributes of a result, with the same metrics computed again from
+    the statistics, e.g. for intervals of attribute aggregates over the subset.
 
     The attributes keep the order of `result.attributes`, so that the metrics equal those of
     scoring only the subset. The intervals are None.
@@ -307,25 +314,24 @@ class ClassMetrics:
     Attributes:
         irap_codes: (K,) the iRAP code of each class.
         values: (K,) the class values, e.g. 'Wide (>= 3.25m)'.
-        support: (K,) int64 number of labeled segments per class.
         confusion_matrix: (K, K) int64 counts, rows = ground truth, columns = prediction.
-        metrics: Name -> (K,) float64 values, e.g. 'P', 'R', 'F1' (see
-            `metric_names.PER_CLASS_METRICS`).
+        metrics: Name -> (K,) values, e.g. 'supp', 'P', 'R', 'F1' (see
+            `metric_names.PER_CLASS_METRICS`). 'supp', the number of labeled segments of each
+            class, is int64, the others float64.
     """
 
     irap_codes: tuple[int, ...]
     values: tuple[str, ...]
-    support: np.ndarray
     confusion_matrix: np.ndarray
     metrics: T.Mapping[str, np.ndarray]
 
 
 def compute_class_metrics(result: EvaluationResult,
                           metric_names: T.Sequence[str] | None = None) -> dict[str, ClassMetrics]:
-    """Attribute -> the per-class metrics of `result`, from its statistics.
+    """Compute the per-class metrics of each attribute of `result` from its statistics.
 
     Args:
-        metric_names: Per-class metric names. None means 'P', 'R', 'F1' and 'IoU', and also
+        metric_names: Per-class metric names. None means 'supp', 'P', 'R', 'F1' and 'IoU', and also
             'cNLL' and 'cBrier' for 'probs' predictions.
 
     Raises:
@@ -333,8 +339,8 @@ def compute_class_metrics(result: EvaluationResult,
             predictions.
     """
     if metric_names is None:
-        metric_names = [n for n in MACRO_METRIC_TO_PER_CLASS.values()
-                        if result.output_kind == "probs" or n not in PROBABILISTIC_METRICS]
+        metric_names = [n for n in PER_CLASS_METRICS
+                        if can_compute_metric(n, result.output_kind)]
     if not_per_class := [n for n in metric_names if not is_per_class_metric(n)]:
         raise ValueError(f"Not per-class metrics: {not_per_class}.")
     vocabulary = result.evaluation_set.vocabulary
@@ -343,15 +349,15 @@ def compute_class_metrics(result: EvaluationResult,
         statistics = sum_statistics(result.statistics[attr])
         return ClassMetrics(
             irap_codes=vocabulary.get_irap_codes(attr), values=vocabulary.get_values(attr),
-            support=statistics.support, confusion_matrix=statistics.confusion_matrix,
+            confusion_matrix=statistics.confusion_matrix,
             metrics=compute_classification_metrics(statistics, metric_names))
 
     return {attr: compute(attr) for attr in result.attributes}
 
 
 def compute_review_curves(result: EvaluationResult) -> dict[str, ReviewCurve]:
-    """Attribute -> the review curve of `result` (`metrics.compute_review_curve`), from its
-    statistics.
+    """Compute the review curve of each attribute of `result` (`metrics.compute_review_curve`)
+    from its statistics.
 
     Raises:
         ValueError: For hard predictions.

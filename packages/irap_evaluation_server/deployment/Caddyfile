@@ -20,10 +20,27 @@ eval.example.org {
 		# No script-src, since NiceGUI needs inline scripts and eval.
 		Content-Security-Policy "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"
 	}
+	# The dataset downloads (see ../README.md#dataset-downloads), only with downloads_dir in
+	# server.toml. Caddy asks the app before it serves a file, and passes on a refusal. The root
+	# holds the downloads directory, so that the URL path is the file path. The app checks the
+	# path that the client sent, and answers 404 to anything that is not a file of a build.
+	handle /downloads/* {
+		forward_auth 127.0.0.1:8600 {
+			uri /api/download-access
+		}
+		root * /srv/irap-eval
+		file_server
+	}
+	# Only Caddy asks this endpoint.
+	handle /api/download-access {
+		respond 404
+	}
 	# Also forwards the WebSocket connection of NiceGUI, and the Host header, which the app
 	# compares with the Origin header of POST requests. NiceGUI would trust a prefix sent by the
 	# client.
-	reverse_proxy 127.0.0.1:8600 {
-		header_up -X-Forwarded-Prefix
+	handle {
+		reverse_proxy 127.0.0.1:8600 {
+			header_up -X-Forwarded-Prefix
+		}
 	}
 }

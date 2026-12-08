@@ -7,7 +7,7 @@ float32 and this module computes all of them in float64.
 Statistics and metrics can carry leading batch dimensions, e.g. one entry per road sequence or
 per bootstrap resample, so that many evaluations are computed in one vectorized call.
 
-`metric_names` defines the `[a]<base>[_suppN]` form of metric names.
+`metric_names` defines the form of metric names.
 """
 
 import dataclasses as dc
@@ -19,14 +19,17 @@ import numpy as np
 from irap_data.metadata import IGNORE_LABEL_INDEX
 
 from .metric_names import (
-    DISTRIBUTION_METRICS,
+    CLASS_AGGREGATE_METRICS,
+    CLASS_COUNT_METRICS,
+    CLASS_SELECTION_METRICS,
     IRAP_IGNORE_MISSING_CLASSES,
-    MACRO_METRIC_TO_PER_CLASS,
     MANUAL_REVIEW_PROPORTION_METRIC,
     MANUAL_REVIEW_TARGET_MF1,
+    NUM_CALIBRATION_BINS,
     PER_CLASS_METRICS,
     PROBABILISTIC_METRICS,
-    SUPPORT_ONLY_METRICS,
+    ClassAggregation,
+    ComparisonOperator,
     ParsedMetricName,
     parse_metric_name,
 )
@@ -56,31 +59,32 @@ class MetricValues(T.Generic[V]):
     """Values of metrics of several attributes, e.g. scores, intervals or differences.
 
     Attributes:
-        averages: Attribute-average name (`a` prefix) -> value.
+        aggregates: Attribute-aggregate name (`a` or `tot` prefix, see
+            `metric_names.AttributeAggregation`) -> value.
         per_attribute: Per-attribute name -> attribute -> value.
     """
 
-    averages: T.Mapping[str, V]
+    aggregates: T.Mapping[str, V]
     per_attribute: T.Mapping[str, T.Mapping[str, V]]
 
     @property
     def names(self) -> tuple[str, ...]:
-        return (*self.averages, *self.per_attribute)
+        return (*self.aggregates, *self.per_attribute)
 
     def iterate_values(self) -> T.Iterator[V]:
-        """Iterates over the values of the averages, then those of each per-attribute metric and
-        attribute, in their order."""
-        yield from self.averages.values()
+        """Iterate over the values of the attribute aggregates, then those of each per-attribute
+        metric and attribute, in their order."""
+        yield from self.aggregates.values()
         for attr_to_value in self.per_attribute.values():
             yield from attr_to_value.values()
 
 
 def map_metric_values(f: T.Callable[..., U], *values: MetricValues) -> MetricValues[U]:
-    """Applies `f` to the corresponding values of each argument, for the names and attributes of
+    """Apply `f` to the corresponding values of each argument, for the names and attributes of
     the first one."""
     first = values[0]
     return MetricValues(
-        averages={name: f(*(v.averages[name] for v in values)) for name in first.averages},
+        aggregates={name: f(*(v.aggregates[name] for v in values)) for name in first.aggregates},
         per_attribute={name: {attr: f(*(v.per_attribute[name][attr] for v in values))
                               for attr in attr_to_value}
                        for name, attr_to_value in first.per_attribute.items()})
@@ -108,18 +112,24 @@ class ClassificationStatistics:
             confidences that the statistics were computed from
             (`compute_classification_statistics`), so histograms of different calls have
             different bins. See `compute_review_curve`.
+        calibration_gap_sums: (..., B) float64 sums of `1[predicted == target] - confidence` per
+            confidence bin, or None for hard predictions. The B = `NUM_CALIBRATION_BINS` bins have
+            equal widths, bin b holds the confidences in (b / B, (b + 1) / B], and bin 0 also 0.
+            The expected calibration error `ECE` is the sum of their absolute values, divided by
+            the number of examples.
     """
 
     confusion_matrix: np.ndarray
     nll_sums: np.ndarray | None = None
     brier_sums: np.ndarray | None = None
     confidence_histogram: np.ndarray | None = None
+    calibration_gap_sums: np.ndarray | None = None
 
     def __post_init__(self):
-        of_distributions = (self.nll_sums, self.brier_sums, self.confidence_histogram)
-        if len({s is None for s in of_distributions}) != 1:
-            raise ValueError("nll_sums, brier_sums and confidence_histogram must all be given or"
-                             " all be None.")
+        of_distributions = [f.name for f in dc.fields(self) if f.name != "confusion_matrix"]
+        if len({getattr(self, name) is None for name in of_distributions}) != 1:
+            raise ValueError(f"The statistics {of_distributions} must all be given or all be"
+                             f" None.")
 
     @property
     def has_probabilities(self) -> bool:
@@ -138,7 +148,7 @@ def _check_class_indices(indices: np.ndarray, name: str, num_classes: int) -> No
 
 
 def _assign_confidence_bins(confidences: np.ndarray) -> np.ndarray:
-    """Assigns each of (N,) confidences to one of `NUM_CONFIDENCE_BINS` bins in the order of the
+    """Assign each of (N,) confidences to one of `NUM_CONFIDENCE_BINS` bins in the order of the
     confidence, with about the same number of examples in each bin. Equal confidences are in one
     bin, so a bin can have more examples, and others none.
 
@@ -152,6 +162,17 @@ def _assign_confidence_bins(confidences: np.ndarray) -> np.ndarray:
     return np.searchsorted(edges, confidences, side="left")
 
 
+def _assign_calibration_bins(confidences: np.ndarray) -> np.ndarray:
+    """Assign each of (N,) confidences in [0, 1] to its equal-width bin of
+    `ClassificationStatistics.calibration_gap_sums`.
+
+    Returns:
+        (N,) int64 bin indices.
+    """
+    bins = np.ceil(confidences * NUM_CALIBRATION_BINS).astype(np.int64) - 1
+    return np.clip(bins, 0, NUM_CALIBRATION_BINS - 1)
+
+
 def compute_classification_statistics(
     targets: np.ndarray,
     predicted_indices: np.ndarray,
@@ -161,7 +182,7 @@ def compute_classification_statistics(
     group_indices: np.ndarray | None = None,
     num_groups: int | None = None,
 ) -> ClassificationStatistics:
-    """Computes the statistics of one attribute, optionally per group of examples.
+    """Compute the statistics of one attribute, optionally per group of examples.
 
     Args:
         targets: (N,) class indices, with `IGNORE_LABEL_INDEX` for examples to leave out.
@@ -212,7 +233,8 @@ def compute_classification_statistics(
         sums = np.bincount(group_class, weights=values, minlength=num_groups * num_classes)
         return sums.reshape(*batch_shape, num_classes)
 
-    bins = _assign_confidence_bins(probs[example_indices, predicted_indices])
+    confidences = probs[example_indices, predicted_indices]
+    bins = _assign_confidence_bins(confidences)
     is_wrong = targets != predicted_indices
 
     def get_kind_class_bin_indices(kinds, classes):
@@ -227,15 +249,20 @@ def compute_classification_statistics(
             get_kind_class_bin_indices(ConfidenceKind.WRONGLY_PREDICTED,
                                        predicted_indices)[is_wrong]]),
         minlength=num_groups * len(ConfidenceKind) * num_classes * NUM_CONFIDENCE_BINS)
+
+    calibration_gap_sums = np.bincount(
+        group_indices * NUM_CALIBRATION_BINS + _assign_calibration_bins(confidences),
+        weights=~is_wrong - confidences, minlength=num_groups * NUM_CALIBRATION_BINS)
     return ClassificationStatistics(
         confusion_matrix, sum_per_group_class(nll), sum_per_group_class(brier),
         confidence_histogram.astype(np.int32).reshape(*batch_shape, len(ConfidenceKind),
-                                                      num_classes, NUM_CONFIDENCE_BINS))
+                                                      num_classes, NUM_CONFIDENCE_BINS),
+        calibration_gap_sums.reshape(*batch_shape, NUM_CALIBRATION_BINS))
 
 
 def sum_statistics(statistics: ClassificationStatistics,
                    group_weights: np.ndarray | None = None) -> ClassificationStatistics:
-    """Sums grouped statistics over their first batch dimension (the groups).
+    """Sum grouped statistics over their first batch dimension (the groups).
 
     Args:
         statistics: Statistics with a leading (G,) group dimension.
@@ -268,10 +295,8 @@ def sum_statistics(statistics: ClassificationStatistics,
                                           is_infinite.astype(np.float64), axes=(-1, 0))
         return weighted + np.where(num_drawn_infinite > 0, np.inf, 0.0)
 
-    return ClassificationStatistics(weighted_sum(statistics.confusion_matrix),
-                                    weighted_sum(statistics.nll_sums),
-                                    weighted_sum(statistics.brier_sums),
-                                    weighted_sum(statistics.confidence_histogram))
+    return ClassificationStatistics(**{f.name: weighted_sum(getattr(statistics, f.name))
+                                       for f in dc.fields(statistics)})
 
 
 # Metrics ##########################################################################################
@@ -282,53 +307,68 @@ def _divide(numerator, denominator):
 
 
 def _compute_masked_mean(values: np.ndarray, mask: np.ndarray, axis: int = -1) -> np.ndarray:
-    """Mean over `axis` of the entries where `mask` is True, NaN if there are none."""
+    """Compute the mean over `axis` of the entries where `mask` is True, NaN if there are none."""
     return _divide(np.where(mask, values, 0).sum(axis), mask.sum(axis))
 
 
 def _compute_mean_over_defined(values: np.ndarray) -> np.ndarray:
-    """Mean over the last axis of the entries that are not NaN, NaN if there are none."""
+    """Compute the mean over the last axis of the entries that are not NaN, NaN if there are
+    none."""
     return _compute_masked_mean(values, ~np.isnan(values))
 
 
-def _compute_attribute_averages(
-        average_names: T.Iterable[str],
+def _aggregate_over_classes(values: np.ndarray, classes: np.ndarray,
+                            aggregation: ClassAggregation) -> np.ndarray:
+    """Aggregate (..., K) per-class values over the classes where the (..., K) bool `classes` is
+    True: (...,). Where there are none, the sum is 0 and the other aggregations are NaN."""
+    if aggregation == "m":
+        return _compute_masked_mean(values, classes)
+    if aggregation == "sum":
+        # Not `values * classes`, which is NaN for an unselected class with a NaN value.
+        return np.where(classes, values, 0).sum(-1)
+    reduce, identity = (np.min, np.inf) if aggregation == "min" else (np.max, -np.inf)
+    return np.where(classes.any(-1), reduce(values, -1, where=classes, initial=identity), np.nan)
+
+
+def _compute_attribute_aggregates(
+        aggregate_names: T.Iterable[str],
         per_attribute: T.Mapping[str, T.Mapping[str, T.Any]]) -> dict[str, np.ndarray]:
-    """Attribute averages, e.g. 'amF1', from `per_attribute`: metric name -> attribute -> value,
-    arrays of the same shape. An average is the mean over the attributes where its metric is
-    defined, including infinite values."""
-    def compute_average(name: str) -> np.ndarray:
-        values = per_attribute[parse_metric_name(name).name].values()
+    """Compute attribute aggregates, e.g. 'amF1' and 'totnc_{R>0}', from `per_attribute`: metric
+    name -> attribute -> value, arrays of the same shape. An average is the mean over the
+    attributes where its metric is defined, including infinite values, in float64. A total is the
+    sum over all attributes, of the dtype of the values, e.g. int64 for counts, and NaN if a value
+    is NaN."""
+    def compute_aggregate(name: str) -> np.ndarray:
+        parsed = parse_metric_name(name)
+        values = per_attribute[parsed.name].values()
+        if parsed.attribute_aggregation == "tot":
+            return np.stack([np.asarray(v) for v in values], -1).sum(-1)
         return _compute_mean_over_defined(
             np.stack([np.asarray(v, dtype=np.float64) for v in values], -1))
 
-    return {name: compute_average(name) for name in average_names}
+    return {name: compute_aggregate(name) for name in aggregate_names}
 
 
-def _select_averaged_classes(num_actual: np.ndarray, false_positives: np.ndarray,
-                             ignore_missing_classes: bool) -> np.ndarray:
-    """Selects the classes that a mean over classes covers: (..., K) bool. With
-    `ignore_missing_classes`, a class that is neither in the ground truth nor predicted is left
-    out."""
-    return (num_actual + false_positives > 0) if ignore_missing_classes \
+def _select_considered_classes(num_actual: np.ndarray, num_predicted: np.ndarray,
+                               ignore_missing_classes: bool) -> np.ndarray:
+    """Select the classes that aggregations over classes and class counts select from, before
+    their restrictions: (..., K) bool. With `ignore_missing_classes`, a class that is neither in
+    the ground truth nor predicted is left out."""
+    return (num_actual + num_predicted > 0) if ignore_missing_classes \
         else np.ones_like(num_actual, dtype=bool)
 
 
-def _compute_confusion_matrix_metrics(confusion_matrix: np.ndarray,
-                                      ignore_missing_classes: bool) -> dict[str, np.ndarray]:
+def _compute_confusion_matrix_metrics(confusion_matrix: np.ndarray) -> dict[str, np.ndarray]:
     true_positives = np.diagonal(confusion_matrix, axis1=-2, axis2=-1)
     num_actual = confusion_matrix.sum(-1)
     num_predicted = confusion_matrix.sum(-2)
     false_positives = num_predicted - true_positives
     precision = np.nan_to_num(_divide(true_positives, num_predicted))
     recall = np.nan_to_num(_divide(true_positives, num_actual))
-    per_class = dict(
-        P=precision, R=recall,
+    metrics = dict(
+        supp=num_actual, P=precision, R=recall,
         F1=np.nan_to_num(_divide(2 * precision * recall, precision + recall)),
         IoU=np.nan_to_num(_divide(true_positives, num_actual + false_positives)))
-    mask = _select_averaged_classes(num_actual, false_positives, ignore_missing_classes)
-    metrics = {**per_class,
-               **{"m" + k: _compute_masked_mean(v, mask) for k, v in per_class.items()}}
 
     n = num_predicted.sum(-1)
     num_correct = true_positives.sum(-1)
@@ -347,15 +387,41 @@ def _compute_confusion_matrix_metrics(confusion_matrix: np.ndarray,
 
 
 def _compute_probabilistic_metrics(statistics: ClassificationStatistics) -> dict[str, np.ndarray]:
+    """Compute the per-class metrics, NaN for a class without examples, and the scalars of
+    predicted distributions."""
     support = statistics.support
     n = support.sum(-1)
-    class_nll = _divide(statistics.nll_sums, support)  # NaN for a class without examples
-    class_brier = _divide(statistics.brier_sums, support)
     return dict(NLL=_divide(statistics.nll_sums.sum(-1), n),
                 Brier=_divide(statistics.brier_sums.sum(-1), n),
-                cNLL=class_nll, cBrier=class_brier,
-                mNLL=_compute_mean_over_defined(class_nll),
-                mBrier=_compute_mean_over_defined(class_brier))
+                cNLL=_divide(statistics.nll_sums, support),
+                cBrier=_divide(statistics.brier_sums, support),
+                # sum_b |c_b - s_b| / n, where c_b is the number of correct predictions in the
+                # confidence bin b and s_b the sum of its confidences.
+                ECE=_divide(np.abs(statistics.calibration_gap_sums).sum(-1), n))
+
+
+_COMPARISONS: dict[ComparisonOperator, T.Callable[[np.ndarray, float], np.ndarray]] = {
+    "<": np.less, "<=": np.less_equal, "=": np.equal, ">=": np.greater_equal, ">": np.greater}
+
+
+def _select_classes(parsed: ParsedMetricName, considered_classes: np.ndarray,
+                    base_metrics: T.Mapping[str, np.ndarray]) -> np.ndarray:
+    """Select the classes of an aggregation over classes or a class count
+    (`metric_names.CLASS_SELECTION_METRICS`): (..., K) bool.
+
+    Args:
+        considered_classes: (..., K) bool classes without restrictions
+            (`_select_considered_classes`).
+        base_metrics: Base metric name -> values, including the support `supp` and the per-class
+            metric of the class condition.
+    """
+    classes = considered_classes
+    if parsed.min_class_support is not None:
+        classes = classes & (base_metrics["supp"] >= parsed.min_class_support)
+    if (condition := parsed.class_condition) is not None:
+        classes = classes & _COMPARISONS[condition.operator](
+            base_metrics[condition.per_class_metric], condition.threshold)
+    return classes
 
 
 @dc.dataclass(frozen=True)
@@ -378,7 +444,7 @@ class ReviewCurve:
 
 
 def _count_below_bin_boundaries(counts: np.ndarray) -> np.ndarray:
-    """Sums (..., H) counts per bin over the bins below each boundary: (..., H + 1)."""
+    """Sum (..., H) counts per bin over the bins below each boundary: (..., H + 1)."""
     num_below = np.zeros((*counts.shape[:-1], counts.shape[-1] + 1), dtype=counts.dtype)
     np.cumsum(counts, -1, out=num_below[..., 1:])
     return num_below
@@ -388,7 +454,7 @@ def compute_review_curve(
     statistics: ClassificationStatistics,
     ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES,
 ) -> ReviewCurve:
-    """Simulates a review that corrects the predictions in the order of their confidence, the
+    """Simulate a review that corrects the predictions in the order of their confidence, the
     least confident first: a reviewed example is predicted as its class.
 
     The examples of a confidence bin count as reviewed together, so the curve has a point per bin
@@ -422,9 +488,10 @@ def compute_review_curve(
     true_positives = correct.sum(-1, keepdims=True) + _count_below_bin_boundaries(missed)
     false_positives = (wrongly_predicted.sum(-1, keepdims=True)
                        - _count_below_bin_boundaries(wrongly_predicted))
+    num_predicted = true_positives + false_positives
     # F1 = 2 TP / (2 TP + FN + FP), 0 for a class without true positives.
-    f1 = np.nan_to_num(_divide(2 * true_positives, true_positives + num_actual + false_positives))
-    is_averaged = _select_averaged_classes(num_actual, false_positives, ignore_missing_classes)
+    f1 = np.nan_to_num(_divide(2 * true_positives, num_actual + num_predicted))
+    is_averaged = _select_considered_classes(num_actual, num_predicted, ignore_missing_classes)
     num_examples = num_actual.sum(-2)
     return ReviewCurve(
         review_proportions=_divide(_count_below_bin_boundaries(num_per_bin.sum(-2)), num_examples),
@@ -433,7 +500,7 @@ def compute_review_curve(
 
 
 def compute_manual_review_proportion(curve: ReviewCurve, target_macro_f1: float) -> np.ndarray:
-    """Computes the manual review proportion: the smallest reviewed proportion at which the mF1 of
+    """Compute the manual review proportion: the smallest reviewed proportion at which the mF1 of
     a review curve reaches a target, linear between the points of the curve.
 
     Returns:
@@ -463,7 +530,7 @@ def compute_classification_metrics(
     metric_names: T.Sequence[str],
     ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES,
 ) -> dict[str, np.ndarray]:
-    """Computes per-attribute metrics (names without the `a` prefix) from the statistics.
+    """Compute per-attribute metrics (names without an `a` or `tot` prefix) from the statistics.
 
     Args:
         statistics: Statistics with batch dimensions `...`.
@@ -476,34 +543,35 @@ def compute_classification_metrics(
         Name -> an array of shape `...`, or `(..., K)` for a per-class metric.
 
     Raises:
-        ValueError: For an averaged name, or a metric of predicted distributions
-            (`metric_names.DISTRIBUTION_METRICS`) of hard predictions.
+        ValueError: For an attribute aggregate, or a metric of predicted distributions
+            (`metric_names.ParsedMetricName.needs_distributions`) of hard predictions.
     """
     parsed = [parse_metric_name(name) for name in metric_names]
-    if averaged := [p.name for p in parsed if p.is_averaged]:
-        raise ValueError(f"Attribute averages {averaged} need several attributes. See"
+    if aggregates := [name for name, p in zip(metric_names, parsed) if p.is_attribute_aggregate]:
+        raise ValueError(f"Attribute aggregates {aggregates} need several attributes. See"
                          f" compute_multi_attribute_metrics.")
-    distribution_names = [p.name for p in parsed if p.base in DISTRIBUTION_METRICS]
+    distribution_names = [p.name for p in parsed if p.needs_distributions]
     if distribution_names and not statistics.has_probabilities:
         raise ValueError(f"Metrics {distribution_names} need predicted distributions, but the"
                          f" predictions are hard.")
-    bases = {p.base for p in parsed}
-    base_metrics = _compute_confusion_matrix_metrics(statistics.confusion_matrix,
-                                                     ignore_missing_classes)
+    bases = {base for p in parsed for base in p.required_base_metrics}
+    base_metrics = _compute_confusion_matrix_metrics(statistics.confusion_matrix)
     if bases & PROBABILISTIC_METRICS:
         base_metrics.update(_compute_probabilistic_metrics(statistics))
     if MANUAL_REVIEW_PROPORTION_METRIC in bases:
         base_metrics[MANUAL_REVIEW_PROPORTION_METRIC] = compute_manual_review_proportion(
             compute_review_curve(statistics, ignore_missing_classes), MANUAL_REVIEW_TARGET_MF1)
-    support = statistics.support
+    considered_classes = _select_considered_classes(
+        base_metrics["supp"], statistics.confusion_matrix.sum(-2), ignore_missing_classes)
 
     def select(p: ParsedMetricName) -> np.ndarray:
-        if p.min_support is None:
+        if p.base not in CLASS_SELECTION_METRICS:
             return base_metrics[p.base]
-        is_supported = support >= p.min_support
-        if p.base in SUPPORT_ONLY_METRICS:
-            return is_supported.sum(-1)
-        return _compute_masked_mean(base_metrics[MACRO_METRIC_TO_PER_CLASS[p.base]], is_supported)
+        classes = _select_classes(p, considered_classes, base_metrics)
+        if p.base in CLASS_COUNT_METRICS:
+            return classes.sum(-1)
+        aggregation, per_class = CLASS_AGGREGATE_METRICS[p.base]
+        return _aggregate_over_classes(base_metrics[per_class], classes, aggregation)
 
     return {p.name: select(p) for p in parsed}
 
@@ -512,27 +580,29 @@ def compute_multi_attribute_metrics(
     attribute_to_statistics: T.Mapping[str, ClassificationStatistics],
     metric_names: T.Sequence[str],
 ) -> MetricValues[np.ndarray]:
-    """Computes metrics of several attributes, including averages over attributes.
+    """Compute metrics of several attributes, including aggregates over attributes.
 
     Means over classes are those of the iRAP protocol (`IRAP_IGNORE_MISSING_CLASSES`).
 
     Args:
         attribute_to_statistics: Statistics of each attribute, all with the same batch
             dimensions `...`.
-        metric_names: `[a]<base>[_suppN]` names.
+        metric_names: Metric names (`metric_names.parse_metric_name`).
 
     Returns:
         Arrays of shape `...`. An attribute average is the mean over the attributes where the
-        metric is defined, NaN if it is defined for none.
+        metric is defined, NaN if it is defined for none. A total over attributes, e.g.
+        'totnc_{R>0}', is the sum over the attributes, int64 like the counts.
 
     Raises:
-        ValueError: If there is no attribute, or for the average of a per-class metric.
+        ValueError: If there is no attribute, or for the aggregate of a per-class metric.
     """
     if not attribute_to_statistics:
         raise ValueError("At least one attribute is required.")
     parsed = {name: parse_metric_name(name) for name in metric_names}
-    if per_class := [n for n, p in parsed.items() if p.is_averaged and p.base in PER_CLASS_METRICS]:
-        raise ValueError(f"Cannot average per-class metrics {per_class} over attributes.")
+    if per_class := [n for n, p in parsed.items()
+                     if p.is_attribute_aggregate and p.base in PER_CLASS_METRICS]:
+        raise ValueError(f"Cannot aggregate per-class metrics {per_class} over attributes.")
     per_attribute_names = list(dict.fromkeys(p.name for p in parsed.values()))
     attribute_to_metrics = {
         attr: compute_classification_metrics(stats, per_attribute_names)
@@ -541,10 +611,10 @@ def compute_multi_attribute_metrics(
     per_attribute = {name: {attr: metrics[name] for attr, metrics in attribute_to_metrics.items()}
                      for name in per_attribute_names}
     return MetricValues(
-        averages=_compute_attribute_averages(
-            [name for name, p in parsed.items() if p.is_averaged], per_attribute),
+        aggregates=_compute_attribute_aggregates(
+            [name for name, p in parsed.items() if p.is_attribute_aggregate], per_attribute),
         per_attribute={name: per_attribute[name] for name, p in parsed.items()
-                       if not p.is_averaged})
+                       if not p.is_attribute_aggregate})
 
 
 def compute_grouped_metrics(
@@ -552,7 +622,7 @@ def compute_grouped_metrics(
     metric_names: T.Sequence[str],
     group_weights: np.ndarray | None = None,
 ) -> MetricValues[np.ndarray]:
-    """Computes metrics from per-group statistics.
+    """Compute metrics from per-group statistics.
 
     Args:
         statistics: Attribute -> statistics with a leading (G,) group axis.
@@ -567,32 +637,32 @@ def compute_grouped_metrics(
 
 
 def select_metric_names(values: MetricValues[V], names: T.Container[str]) -> MetricValues[V]:
-    """Selects the values of the metrics in `names`."""
+    """Select the values of the metrics in `names`."""
     return MetricValues(
-        averages={n: v for n, v in values.averages.items() if n in names},
+        aggregates={n: v for n, v in values.aggregates.items() if n in names},
         per_attribute={n: v for n, v in values.per_attribute.items() if n in names})
 
 
 def select_metric_attributes(values: MetricValues[V],
                              attributes: T.Collection[str]) -> MetricValues[V]:
-    """The metric values of a subset of the attributes, with the attribute averages computed
-    again over the subset, as `compute_multi_attribute_metrics` computes them.
+    """Select the metric values of a subset of the attributes, with the attribute aggregates
+    computed again over the subset, as `compute_multi_attribute_metrics` computes them.
 
-    The values are floats, or arrays of the same shape, e.g. resampled values
-    (`bootstrap.resample_model_metrics`), whose averages are computed elementwise. They must
-    have the per-attribute value of each average, e.g. 'mF1' for 'amF1' (see
+    The values are numbers, or arrays of the same shape, e.g. resampled values
+    (`bootstrap.resample_model_metrics`), whose aggregates are computed elementwise. They must
+    have the per-attribute value of each aggregate, e.g. 'mF1' for 'amF1' (see
     `metric_names.add_per_attribute_metric_names`). The attributes keep the order of `values`, so
-    that the averages equal those of scoring only the subset.
+    that the aggregates equal those of scoring only the subset. A total of ints is an int.
 
     Raises:
-        ValueError: If `attributes` is empty or has attributes without values, or an average
+        ValueError: If `attributes` is empty or has attributes without values, or an aggregate
             lacks its per-attribute values.
     """
     if not attributes:
         raise ValueError("At least one attribute is required.")
-    if missing := [n for n in values.averages
+    if missing := [n for n in values.aggregates
                    if parse_metric_name(n).name not in values.per_attribute]:
-        raise ValueError(f"No per-attribute values of the averages {missing}. Add them with"
+        raise ValueError(f"No per-attribute values of the aggregates {missing}. Add them with"
                          f" add_per_attribute_metric_names.")
     if unknown := sorted(a for a in attributes
                          if any(a not in v for v in values.per_attribute.values())):
@@ -600,6 +670,7 @@ def select_metric_attributes(values: MetricValues[V],
     per_attribute = {name: {a: v for a, v in attr_to_value.items() if a in attributes}
                      for name, attr_to_value in values.per_attribute.items()}
     return MetricValues(
-        averages={name: average.item() if average.ndim == 0 else average for name, average
-                  in _compute_attribute_averages(values.averages, per_attribute).items()},
+        aggregates={name: aggregate.item() if aggregate.ndim == 0 else aggregate
+                    for name, aggregate
+                    in _compute_attribute_aggregates(values.aggregates, per_attribute).items()},
         per_attribute=per_attribute)

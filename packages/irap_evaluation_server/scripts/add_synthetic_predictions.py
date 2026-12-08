@@ -11,7 +11,7 @@ road sequence, and the neighbouring classes get part of it. Where a segment has 
 logits follow the class frequencies of 'train'.
 
 Usage:
-    python add_synthetic_predictions.py <server.toml>
+    python add_synthetic_predictions.py <server.toml> <dataset>
 """
 
 import dataclasses as dc
@@ -26,9 +26,9 @@ from irap_evaluation_server.archive import ModelArchive
 from irap_evaluation_server.config import load_server_config
 from irap_evaluation_server.datasets import load_dataset_contexts
 from irap_evaluation_server.ensembles import EnsembleMember, plan_ensemble, prepare_ensemble
-from irap_evaluation_server.uploads import apply_upload, plan_upload
+from irap_evaluation_server.scoring import SCORING_SETTINGS
+from irap_evaluation_server.uploads import plan_upload
 
-DATASET = "vietnam"
 SUBMITTER = "synthetic data script"
 CONTEXT_OFFSETS = (0, -1, -4)
 SEEDS = (1, 2, 3)
@@ -59,7 +59,7 @@ SYNTHETIC_METHODS = (
 
 
 def compute_train_log_priors(metadata: IRAPMetadata) -> dict[str, np.ndarray]:
-    """Computes the (K,) log class frequencies of each attribute over 'train', with add-one
+    """Compute the (K,) log class frequencies of each attribute over 'train', with add-one
     smoothing."""
     vocabulary = metadata.vocabulary
     labels = compute_segment_labels(vocabulary, metadata.segment_id_to_road_data,
@@ -77,7 +77,7 @@ def compute_train_log_priors(metadata: IRAPMetadata) -> dict[str, np.ndarray]:
 def compute_synthetic_logits(method: SyntheticMethod, labels: np.ndarray, log_prior: np.ndarray,
                              sequence_multipliers: np.ndarray,
                              rng: np.random.Generator) -> np.ndarray:
-    """Computes the (N, K) logits of one attribute for segments with (N,) class labels,
+    """Compute the (N, K) logits of one attribute for segments with (N,) class labels,
     `IGNORE_LABEL_INDEX` where unlabeled."""
     num_segments, num_classes = len(labels), len(log_prior)
     logits = log_prior + rng.normal(0.0, 1.0, (num_segments, num_classes))
@@ -91,8 +91,8 @@ def compute_synthetic_logits(method: SyntheticMethod, labels: np.ndarray, log_pr
     return logits
 
 
-def make_synthetic_predictions(method: SyntheticMethod, metadata: IRAPMetadata, split: str,
-                               log_priors: dict[str, np.ndarray], model_seed: int,
+def make_synthetic_predictions(method: SyntheticMethod, dataset: str, metadata: IRAPMetadata,
+                               split: str, log_priors: dict[str, np.ndarray], model_seed: int,
                                random_seed: int) -> ie.Predictions:
     rng = np.random.default_rng(random_seed)
     vocabulary = metadata.vocabulary
@@ -107,9 +107,10 @@ def make_synthetic_predictions(method: SyntheticMethod, metadata: IRAPMetadata, 
                                          len(unique_road_ids)))
     sequence_multipliers = road_multipliers[road_indices]
     header = ie.PredictionHeader(
-        dataset=DATASET, split=split, context_offsets=CONTEXT_OFFSETS,
+        dataset=dataset, split=split, context_offsets=CONTEXT_OFFSETS,
         model=ie.ModelInfo(method.name, training_splits=("train",), early_stopping_splits=(),
-                           seed=model_seed, method_display_name=method.display_name,
+                           seed=model_seed, other_training_datasets=(),
+                           method_display_name=method.display_name,
                            details={"synthetic": True}))
     codes = vocabulary.attribute_to_irap_codes
     logits = {attr: compute_synthetic_logits(method, label_matrix[:, i], log_priors[attr],
@@ -124,9 +125,14 @@ def make_synthetic_predictions(method: SyntheticMethod, metadata: IRAPMetadata, 
 
 
 def main():
-    config = load_server_config(Path(sys.argv[1]))
+    if len(sys.argv) != 3:
+        sys.exit(__doc__.split("Usage:")[1])
+    config, dataset = load_server_config(Path(sys.argv[1])), sys.argv[2]
     dataset_contexts = load_dataset_contexts(config.datasets)
-    context = dataset_contexts[DATASET]
+    if dataset not in dataset_contexts:
+        sys.exit(f"The dataset {dataset!r} is not configured. Choose from"
+                 f" {list(dataset_contexts)}.")
+    context = dataset_contexts[dataset]
     metadata = context.metadata
     archive = ModelArchive(config.data_dir)
     log_priors = compute_train_log_priors(metadata)
@@ -136,27 +142,30 @@ def main():
         *((SYNTHETIC_METHODS[0], split, 1) for split in ("unlabeled_val", "unlabeled_unlocated")
           if split in metadata.splits)]
     for random_seed, (method, split, model_seed) in enumerate(file_specs):
-        predictions = make_synthetic_predictions(method, metadata, split, log_priors, model_seed,
-                                                 random_seed)
+        predictions = make_synthetic_predictions(method, dataset, metadata, split, log_priors,
+                                                 model_seed, random_seed)
         file_name = f"{method.name}_seed{model_seed}.{split}.predictions.parquet"
         path = archive.make_upload_path(file_name)
         ie.write_predictions(path, predictions)
         planned = plan_upload(archive, dataset_contexts, path, file_name=file_name,
+                              missing_segment_policy=SCORING_SETTINGS.missing_segment_policy,
                               description=f"Synthetic predictions of {method.name!r}, seed"
                                           f" {model_seed} (add_synthetic_predictions.py).")
-        [submission] = apply_upload(archive, planned, submitter=SUBMITTER)
+        [submission] = planned.apply(archive, submitter=SUBMITTER)
         print(f"#{submission.id} {file_name}"
               + "".join(f"\n    {note}" for note in planned.notes))
 
     submissions = archive.list_submissions()
     members = [EnsembleMember(s.model, 1.0) for s in submissions
-               if s.model.method_name == "strong-probs" and s.split == "val"]
-    plan = plan_ensemble(submissions, DATASET, members, LABELED_SPLITS)
-    update = prepare_ensemble(archive, context, plan, method_name=None,
-                              method_display_name="Strong ensemble", seed=0,
-                              segment_combination="same", attribute_combination="same",
-                              description="Ensemble of strong-probs seeds 1-3.")
-    created = archive.apply_model_update(update, submitter=SUBMITTER)
+               if s.model.dataset == dataset and s.model.method_name == "strong-probs"
+               and s.split == "val"]
+    plan = plan_ensemble(submissions, dataset, members, LABELED_SPLITS)
+    planned = prepare_ensemble(archive, context, plan, method_name=None,
+                               method_display_name="Strong ensemble", seed=0,
+                               segment_combination="same", attribute_combination="same",
+                               description="Ensemble of strong-probs seeds 1-3.",
+                               missing_segment_policy=SCORING_SETTINGS.missing_segment_policy)
+    created = planned.apply(archive, submitter=SUBMITTER)
     print("Ensemble: " + ", ".join(f"#{s.id} {s.label} {s.split}" for s in created))
 
 

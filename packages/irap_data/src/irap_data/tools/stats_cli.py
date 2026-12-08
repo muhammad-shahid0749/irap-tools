@@ -11,7 +11,7 @@ import typing as T
 from datetime import date
 from pathlib import Path
 
-from irap_data.metadata import DATASET_PRESETS, get_default_irap_paths, load_irap_metadata
+from irap_data.metadata import DATASET_PRESETS, get_default_dataset_dir, load_irap_metadata
 from irap_data.reports.statistics import (
     ATTRIBUTE_ORDERS,
     CLASS_ORDERS,
@@ -31,7 +31,7 @@ def _get_metadata_dir(args: argparse.Namespace) -> Path:
     if args.metadata_dir is not None:
         return args.metadata_dir
     try:
-        return get_default_irap_paths(args.dataset)[1]
+        return get_default_dataset_dir(args.dataset)
     except RuntimeError as e:
         raise ValueError(f"{e} Alternatively, pass --metadata-dir.") from e
 
@@ -69,10 +69,10 @@ def _parse_context_offsets(text: str) -> tuple[int, ...]:
 
 
 def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("dataset", choices=list(DATASET_PRESETS), help="The release.")
+    parser.add_argument("dataset", choices=list(DATASET_PRESETS), help="The dataset.")
     parser.add_argument("--metadata-dir", type=Path, default=None,
-                        help="Default: the metadata directory of the release under $IRAP_HOME or"
-                             " $DATASETS_PATH.")
+                        help="Default: the directory of the dataset under $IRAP_HOME or"
+                             " $DATASETS_PATH, named like the dataset.")
     parser.add_argument("--dpi", type=int, default=200,
                         help="The resolution of raster plots. Default: 200.")
 

@@ -5,7 +5,13 @@ import pytest
 from irap_data.metadata import load_irap_metadata
 from irap_evaluation.evaluation_sets import get_full_set, get_reference_set
 
-from synthetic_vietnam import SPLIT, make_predictions, write_metadata_dir
+from synthetic_vietnam import (DATASET, SPLIT, make_predictions, use_synthetic_preset,
+                               write_metadata_dir)
+
+
+@pytest.fixture(autouse=True)
+def synthetic_preset(monkeypatch):
+    use_synthetic_preset(monkeypatch)
 
 
 @pytest.fixture
@@ -20,15 +26,15 @@ def metadata(metadata_dir):
 
 @pytest.fixture
 def reference_set(metadata):
-    return get_reference_set(metadata, "vietnam", SPLIT)
+    return get_reference_set(metadata, DATASET, SPLIT)
 
 
 @pytest.fixture
 def full_set(metadata):
-    return get_full_set(metadata, "vietnam", SPLIT)
+    return get_full_set(metadata, DATASET, SPLIT)
 
 
 @pytest.fixture
 def predictions(metadata):
-    """Predictions of model 'm' for every segment of the split."""
+    """Make predictions of model 'm' for every segment of the split."""
     return make_predictions(metadata.vocabulary, list(metadata.splits[SPLIT]), name="m", seed=0)

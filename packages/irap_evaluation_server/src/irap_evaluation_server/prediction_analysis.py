@@ -1,6 +1,7 @@
 """The analysis of the predictions of models on an evaluation set, as on the Analysis page: the
-outcome of each segment for an attribute, the confusion matrix, the segments of a matrix cell or
-the missed segments of a class, and the details of a segment.
+models with their predictions and class scores (`load_model`), the outcome of each segment for an
+attribute, the confusion matrix, the segments of a matrix cell or the missed segments of a class,
+and the details of a segment.
 
 The predictions of a submission are analysed as `irap_evaluation.evaluate_predictions` scores them,
 with the scoring settings (`align_predictions`), so that the counts agree with its scores.
@@ -14,10 +15,17 @@ import typing as T
 
 import irap_evaluation as ie
 import numpy as np
-from irap_data.metadata import IGNORE_LABEL_INDEX, IRAPMetadata
+from irap_data.metadata import IGNORE_LABEL_INDEX, IRAPMetadata, get_segment_ids_around
 
 from .archive import ModelArchive, Submission
-from .scoring import ScoringSettings, select_scored_attributes
+from .class_analysis import (
+    ClassDiscrimination,
+    ClassScores,
+    compute_class_discrimination,
+    list_class_scores,
+)
+from .method_scores import ScoredModel
+from .scoring import ScoreStore, ScoringSettings
 
 #: The outcomes of the segments for one model, by outcome code (the `MODEL_*` constants).
 MODEL_OUTCOME_NAMES = ("correct", "wrong", "invalid", "unlabeled")
@@ -58,8 +66,9 @@ def align_predictions(submission: Submission, predictions: ie.Predictions,
         irap_evaluation.PredictionFormatError: See `irap_evaluation.align_to_evaluation_set`.
     """
     aligned = ie.align_to_evaluation_set(
-        predictions, evaluation_set, select_scored_attributes(evaluation_set, settings),
-        missing_attribute_policy=settings.missing_attribute_policy)
+        predictions, evaluation_set, ie.select_evaluated_attributes(evaluation_set),
+        missing_attribute_policy=settings.missing_attribute_policy,
+        missing_segment_policy=settings.missing_segment_policy)
     return AlignedPredictions(
         submission, evaluation_set, aligned,
         {a: v.astype(np.int16) for a, v in ie.to_class_indices(aligned).items()})
@@ -102,6 +111,63 @@ class AlignedPredictionsCache:
         return aligned
 
 
+@dc.dataclass(frozen=True)
+class LoadedModel:
+    """A model of the Analysis page with its predictions and the scores of its classes
+    (`make_loaded_model`).
+
+    Attributes:
+        class_reports: Attribute -> its class scores, the `classes` of the stored
+            `evaluation_report.to_json_dict` document.
+        attribute_to_discrimination: `class_analysis.compute_class_discrimination` of each scored
+            attribute.
+        class_scores: The classes of the attributes that the model predicts
+            (`class_analysis.list_class_scores`).
+    """
+
+    scored: ScoredModel
+    aligned: AlignedPredictions
+    class_reports: T.Mapping[str, T.Mapping[str, T.Any]]
+    attribute_to_discrimination: T.Mapping[str, ClassDiscrimination]
+    class_scores: T.Sequence[ClassScores]
+
+    @property
+    def model_id(self) -> int:
+        return self.scored.submission.model.id
+
+
+def make_loaded_model(scored_model: ScoredModel, aligned: AlignedPredictions,
+                      class_reports: T.Mapping[str, T.Mapping[str, T.Any]]) -> LoadedModel:
+    """Compute the class discrimination and the class scores of a model. They take 0.09 s on
+    12,000 segments, so they are computed with the read of the predictions (`load_model`), off
+    the event loop."""
+    evaluation_set = aligned.evaluation_set
+    attribute_to_discrimination = {
+        a: compute_class_discrimination(evaluation_set.class_indices[a], predicted_indices,
+                                        aligned.predictions.probs[a])
+        for a, predicted_indices in aligned.predicted_indices.items()}
+    # The class reports of the attributes that the model does not predict are of invalid
+    # predictions only, which say nothing about how hard their classes are.
+    unpredicted = set(scored_model.scores.missing_attributes)
+    predicted_class_reports = {a: r for a, r in class_reports.items() if a not in unpredicted}
+    return LoadedModel(scored_model, aligned, class_reports, attribute_to_discrimination,
+                       list_class_scores(predicted_class_reports, attribute_to_discrimination))
+
+
+def load_model(predictions_cache: AlignedPredictionsCache, store: ScoreStore,
+               scored_model: ScoredModel, evaluation_set: ie.EvaluationSet) -> LoadedModel:
+    """Read the predictions and the class reports of a model (`make_loaded_model`), e.g. off the
+    event loop.
+
+    Raises:
+        OSError, ValueError: If the file cannot be read (see `AlignedPredictionsCache.get`).
+    """
+    submission = scored_model.submission
+    report = store.get_score_report(submission.id, scored_model.scores.evaluation_set)
+    return make_loaded_model(scored_model, predictions_cache.get(submission, evaluation_set),
+                             {} if report is None else report["classes"])
+
+
 # Outcomes #########################################################################################
 
 @dc.dataclass(frozen=True)
@@ -124,12 +190,12 @@ class AttributeOutcomes:
 
 
 def _get_num_classes(evaluation_set: ie.EvaluationSet, attribute: str) -> int:
-    """Returns K, the number of classes of an attribute, also of the aligned predictions."""
+    """Return K, the number of classes of an attribute, also of the aligned predictions."""
     return len(evaluation_set.vocabulary.get_irap_codes(attribute))
 
 
 def get_predicted_columns(aligned: AlignedPredictions, attribute: str) -> np.ndarray:
-    """Returns (N,) the confusion-matrix column of each segment: the predicted class index, or K
+    """Return (N,) the confusion-matrix column of each segment: the predicted class index, or K
     for an invalid prediction."""
     num_classes = _get_num_classes(aligned.evaluation_set, attribute)
     predicted = aligned.predicted_indices[attribute]
@@ -174,7 +240,7 @@ def compute_attribute_outcomes(aligned_a: AlignedPredictions, attribute: str,
 
 def select_cell_segments(aligned: AlignedPredictions, attribute: str, label_index: int,
                          predicted_index: int | None) -> np.ndarray:
-    """Selects the segments of the set in a cell of the confusion matrix
+    """Select the segments of the set in a cell of the confusion matrix
     (`AttributeOutcomes.confusion_matrix`), whose `predicted_index` K is the invalid column, or,
     for `predicted_index` None, the missed segments of a class: those in its row but not in its
     correct predictions.
@@ -242,14 +308,26 @@ def compute_map_points(metadata: IRAPMetadata, evaluation_set: ie.EvaluationSet)
 
 def get_context_segment_ids(metadata: IRAPMetadata, segment_id: str,
                             context_offsets: T.Sequence[int]) -> list[str | None]:
-    """Returns the ids of the segments at the context offsets in the road sequence of a segment,
+    """Return the ids of the segments at the context offsets in the road sequence of a segment,
     None outside the sequence."""
     if segment_id not in metadata.sequence_index:
         return [segment_id if offset == 0 else None for offset in context_offsets]
+    return list(get_segment_ids_around(metadata.road_id_to_segment_id_sequence,
+                                       metadata.sequence_index, segment_id, context_offsets))
+
+
+def find_adjacent_road_segment(metadata: IRAPMetadata, segment_id: str,
+                               segment_ids: T.Container[str], *,
+                               is_forward: bool) -> str | None:
+    """Find the nearest segment after a segment in its road sequence, or before it, that is
+    among `segment_ids`, e.g. those of an evaluation set. Return None if there is none, or the
+    segment is in no road sequence."""
+    if segment_id not in metadata.sequence_index:
+        return None
     road_id, position = metadata.sequence_index[segment_id]
     sequence = metadata.road_id_to_segment_id_sequence[road_id]
-    return [sequence[position + o] if 0 <= position + o < len(sequence) else None
-            for o in context_offsets]
+    others = sequence[position + 1:] if is_forward else reversed(sequence[:position])
+    return next((s for s in others if s in segment_ids), None)
 
 
 @dc.dataclass(frozen=True)
@@ -267,6 +345,20 @@ class ModelPrediction:
     @property
     def predicted_index(self) -> int | None:
         return None if self.probs is None else int(self.probs.argmax())
+
+
+def get_model_predictions(labeled_aligned_seq: T.Sequence[tuple[str, AlignedPredictions]],
+                          attribute: str, segment_index: int) -> tuple[ModelPrediction, ...]:
+    """Return the predictions of models for an attribute of a segment of their evaluation set.
+
+    Args:
+        labeled_aligned_seq: (`ModelPrediction.label`, predictions) of the models.
+        segment_index: Into the segments of the set.
+    """
+    return tuple(
+        ModelPrediction(label, aligned.predictions.probs[attribute][segment_index]
+                        if aligned.predictions.is_valid[attribute][segment_index] else None)
+        for label, aligned in labeled_aligned_seq)
 
 
 @dc.dataclass(frozen=True)
@@ -315,10 +407,6 @@ def get_segment_detail(metadata: IRAPMetadata,
         class_names=evaluation_set.vocabulary.get_values(attribute),
         irap_codes=evaluation_set.vocabulary.get_irap_codes(attribute),
         label_index=None if label_index == IGNORE_LABEL_INDEX else label_index,
-        model_predictions=tuple(
-            ModelPrediction(label,
-                            aligned.predictions.probs[attribute][segment_index]
-                            if aligned.predictions.is_valid[attribute][segment_index] else None)
-            for label, aligned in labeled_aligned_seq),
+        model_predictions=get_model_predictions(labeled_aligned_seq, attribute, segment_index),
         context_segment_ids=tuple(zip(offsets, get_context_segment_ids(metadata, segment_id,
                                                                        offsets))))

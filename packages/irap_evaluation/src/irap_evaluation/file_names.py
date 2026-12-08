@@ -7,14 +7,14 @@ MAX_FILE_NAME_BYTES = 255  # NAME_MAX of e.g. ext4
 
 
 def to_valid_file_name(name: str) -> str:
-    """`name` with each run of characters other than letters, digits, '.' and '-', e.g. the '/'
-    of a Hugging Face model ID, replaced with '_'."""
+    """Replace each run of characters other than letters, digits, '.' and '-' in `name`, e.g. the
+    '/' of a Hugging Face model ID, with '_'."""
     return re.sub(r"[^\w.-]+", "_", name)
 
 
 def shorten_file_name(name: str, kept_suffix: str = "", *, max_bytes: int = MAX_FILE_NAME_BYTES,
                       num_hash_chars: int = 8) -> str:
-    """`name + kept_suffix`, with `name` cut to fit in `max_bytes` bytes of UTF-8 if needed.
+    """Return `name + kept_suffix`, with `name` cut to fit in `max_bytes` bytes of UTF-8 if needed.
 
     A cut `name` is followed by '-' and the first `num_hash_chars` hexadecimal characters of the
     SHA-256 of `name`, so that different names stay different. The same `name` always gets the

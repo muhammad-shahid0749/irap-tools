@@ -1,5 +1,5 @@
 """The Scores page: the methods of a dataset split, with the means over their models of the
-attribute averages, or of one per-attribute metric next to the label counts of the attributes
+attribute aggregates, or of one per-attribute metric next to the label counts of the attributes
 (`label_counts`), and optionally their differences from a reference method (see
 `method_comparison`). The methods trained on the split are left out unless the user shows them."""
 
@@ -30,7 +30,7 @@ from ..components.refresh_timer import RefreshTimer
 from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
-    SCORES_PATH,
+    SCORES_PAGE_PATH,
     make_query_path,
 )
 from ..components.row_sorting import SORT_CLICK_JS_HANDLER
@@ -42,6 +42,7 @@ from ..components.score_tables import (
     make_per_attribute_table_html,
 )
 from ..components.view_queries import (
+    DEFAULT_EVALUATION_SET,
     make_view_options,
     parse_dataset_and_split,
     parse_evaluation_set,
@@ -74,7 +75,7 @@ class _ScoresView:
 
     Attributes:
         metric_name: The per-attribute metric of the per-attribute table, or '' for the
-            attribute averages.
+            attribute aggregates.
         method_pattern: The regular expression of the shown methods (`select_matching_names`),
             '' for all.
         reference_method: The method that the others are compared with, on a shared set
@@ -99,9 +100,9 @@ class _ScoresView:
         Args:
             attributes: The attribute subset (`AttributeSubset.to_query`).
         """
-        return make_query_path(SCORES_PATH, {
+        return make_query_path(SCORES_PAGE_PATH, {
             "dataset": self.dataset, "split": self.split,
-            "set": "" if self.evaluation_set == ie.REFERENCE_SET_NAME else self.evaluation_set,
+            "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
             "sort": "" if self.sort_metric == DEFAULT_SORT_METRIC else self.sort_metric,
             "metric": self.metric_name, "methods": self.method_pattern,
             "ref": self.reference_method, "trained": "1" if self.shows_trained_methods else "",
@@ -110,7 +111,7 @@ class _ScoresView:
 
 def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, DatasetContext],
                 shown_metrics: ShownMetrics) -> _ScoresView:
-    """Parses the view from the query parameters of `_ScoresView.to_path`. The page checks the
+    """Parse the view from the query parameters of `_ScoresView.to_path`. The page checks the
     method pattern and the reference method against the scored models, and the per-attribute
     table ignores an attribute sort by a column that it lacks.
 
@@ -121,9 +122,9 @@ def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, Dat
     dataset, split = parse_dataset_and_split(query, dataset_contexts)
     evaluation_set = parse_evaluation_set(query)
     sort_metric = query.get("sort") or DEFAULT_SORT_METRIC
-    if sort_metric not in shown_metrics.average_names:
+    if sort_metric not in shown_metrics.aggregate_names:
         raise ValueError(f"Unknown or hidden sort metric {sort_metric!r}. Metrics:"
-                         f" {', '.join(shown_metrics.average_names)}.")
+                         f" {', '.join(shown_metrics.aggregate_names)}.")
     reference_method = query.get("ref", "")
     if reference_method and evaluation_set not in ie.SHARED_EVALUATION_SET_NAMES:
         raise ValueError("Methods are compared only on the reference set and the full set.")
@@ -139,18 +140,18 @@ def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, Dat
 def register_scores_page(dataset_contexts: T.Mapping[str, DatasetContext],
                          worker: ScoringWorker, sessions: AccountSessions,
                          display_settings: DisplaySettingsStore) -> None:
-    @ui.page(SCORES_PATH, title="Scores · iRAP evaluation")
+    @ui.page(SCORES_PAGE_PATH, title="Scores · iRAP evaluation")
     async def scores_page(request: Request) -> None:
         shown_metrics = display_settings.get_shown_metrics()
         account = sessions.get_account()
-        with create_page_frame(SCORES_PATH, account):
+        with create_page_frame(SCORES_PAGE_PATH, account):
             try:
                 view = _parse_view(request.query_params, dataset_contexts, shown_metrics)
             except ValueError as e:
-                show_view_error(str(e), SCORES_PATH)
+                show_view_error(str(e), SCORES_PAGE_PATH)
                 return
             shows_class_counts = can_see_class_scores(
-                account, dataset_contexts[view.dataset].config, view.split)
+                account, dataset_contexts[view.dataset].is_private_split(view.split))
             await _create_scores(dataset_contexts, worker, shown_metrics, view,
                                  request.query_params.getlist(ATTRIBUTE_PARAMETER),
                                  shows_class_counts)
@@ -204,7 +205,7 @@ class _MethodTable:
 
 def _count_shown_labels(context: DatasetContext, shown: T.Sequence[MethodScores],
                         attributes: T.Sequence[str]) -> dict[str, AttributeLabelCounts] | None:
-    """Counts the labels of the attributes in the evaluation set of the shown methods, or returns
+    """Count the labels of the attributes in the evaluation set of the shown methods, or return
     None if their models are scored on different sets."""
     evaluation_set = find_common_evaluation_set(context,
                                                 [m for r in shown for m in r.scored_models])
@@ -212,16 +213,17 @@ def _count_shown_labels(context: DatasetContext, shown: T.Sequence[MethodScores]
 
 
 def _compute_method_table(worker: ScoringWorker, context: DatasetContext,
-                          average_names: T.Sequence[str], view: _ScoresView,
+                          shown_metrics: ShownMetrics, view: _ScoresView,
                           models: T.Sequence[ScoredModel], subset: AttributeSubset,
                           matching_method_names: T.AbstractSet[str],
                           shows_class_counts: bool) -> _MethodTable:
-    """Ranks the methods of a view over the attributes of `subset` and makes their table, with
+    """Rank the methods of a view over the attributes of `subset` and make their table, with
     the comparisons with the reference method, if any.
 
     Args:
         context: The dataset of the view, whose evaluation sets the per-attribute table describes.
-        average_names: The attribute averages of the table (`ShownMetrics.average_names`).
+        shown_metrics: The attribute aggregates of the table, and that of the per-attribute
+            metric of the view.
         matching_method_names: The methods that the method filter matches.
         shows_class_counts: See `make_per_attribute_table_html`.
     """
@@ -234,8 +236,11 @@ def _compute_method_table(worker: ScoringWorker, context: DatasetContext,
     table_html, comparison_errors = "", []
     if shown:
         confidence = worker.settings.confidence
-        metric_names = (get_per_attribute_table_metric_names(view.metric_name)
-                        if view.metric_name else average_names)
+        if view.metric_name:
+            per_attribute_aggregate = shown_metrics.get_aggregate_name(view.metric_name)
+            metric_names = get_per_attribute_table_metric_names(per_attribute_aggregate)
+        else:
+            metric_names = shown_metrics.aggregate_names
         method_to_resamples = {
             r.method_name: worker.get_method_resamples(r, metric_names)
             for r in shown}
@@ -247,13 +252,13 @@ def _compute_method_table(worker: ScoringWorker, context: DatasetContext,
         scope = ScoresScope(view.dataset, view.split, subset.to_query())
         if view.metric_name:
             table_html = make_per_attribute_table_html(
-                shown, method_to_resamples, confidence, view.metric_name, scope,
+                shown, method_to_resamples, confidence, per_attribute_aggregate, scope,
                 _count_shown_labels(context, shown, subset.selected), shows_class_counts,
                 comparisons, view.attribute_sort)
         else:
             table_html = make_method_table_html(
-                shown, method_to_resamples, confidence, average_names, view.sort_metric, scope,
-                comparisons)
+                shown, method_to_resamples, confidence, metric_names, view.sort_metric, scope,
+                view.evaluation_set, comparisons)
     return _MethodTable(
         rows, name_to_comparable, reference,
         reference is not None and reference.method_name not in matching_method_names, shown,
@@ -278,10 +283,10 @@ class _ScoresContent:
 
 
 def _compute_scores_content(worker: ScoringWorker, context: DatasetContext,
-                            average_names: T.Sequence[str], view: _ScoresView,
+                            shown_metrics: ShownMetrics, view: _ScoresView,
                             split_scorings: _SplitScorings, subset: AttributeSubset,
                             shows_class_counts: bool) -> _ScoresContent:
-    """Computes what the table panel of the page shows.
+    """Compute what the table panel of the page shows.
 
     Args: See `_compute_method_table`.
     """
@@ -298,7 +303,7 @@ def _compute_scores_content(worker: ScoringWorker, context: DatasetContext,
         else:
             matching_method_names = {n for n, s in name_to_shown.items()
                                      if s in matching_shown_names}
-            table = _compute_method_table(worker, context, average_names, view,
+            table = _compute_method_table(worker, context, shown_metrics, view,
                                           split_scorings.models, subset, matching_method_names,
                                           shows_class_counts)
     return _ScoresContent(view, split_scorings, subset, filter_error, table)
@@ -307,7 +312,7 @@ def _compute_scores_content(worker: ScoringWorker, context: DatasetContext,
 async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worker: ScoringWorker,
                          shown_metrics: ShownMetrics, view: _ScoresView,
                          attribute_query: T.Sequence[str], shows_class_counts: bool) -> None:
-    """Creates the page. The scores are loaded and computed in threads (`update_table`), so that
+    """Create the page. The scores are loaded and computed in threads (`update_table`), so that
     a large table does not hold up the event loop, e.g. for other users.
 
     Args:
@@ -331,7 +336,7 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
         await update_table()
 
     async def update_table(split_scorings: _SplitScorings | None = None) -> None:
-        """Loads and computes the table of the view in threads, and shows it if no later update
+        """Load and compute the table of the view in threads, and show it if no later update
         has started meanwhile.
 
         Args:
@@ -345,7 +350,7 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
                 return
         subset = attribute_filter.set_options(collect_scored_attributes(split_scorings.models))
         content = await run.io_bound(_compute_scores_content, worker, context,
-                                     shown_metrics.average_names, shown_view, split_scorings,
+                                     shown_metrics, shown_view, split_scorings,
                                      subset, shows_class_counts)
         if content is not None and is_latest():
             show_table.refresh(content)
@@ -396,7 +401,7 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
                  f" {_EVALUATION_SET_LABELS[shown_view.evaluation_set]}")
         if split_scorings.models:
             title += (f": {shown_view.metric_name} of {subset.label}" if shown_view.metric_name
-                      else f": averages over {subset.label}")
+                      else f": {shown_metrics.aggregate_kinds} over {subset.label}")
         ui.label(title).classes("section-title")
         if not split_scorings.models:
             ui.label("No models are scored on this evaluation set.").classes("muted")
@@ -421,9 +426,9 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
     initial_scorings = await run.io_bound(_load_split_scorings, worker, view)
     if initial_scorings is None:  # The server is stopping.
         return
-    shows_set_select = (view.evaluation_set != ie.REFERENCE_SET_NAME
+    shows_set_select = (view.evaluation_set != DEFAULT_EVALUATION_SET
                         or bool(initial_scorings.scorings.group_scored_models_by_set().keys()
-                                - {ie.REFERENCE_SET_NAME}))
+                                - {DEFAULT_EVALUATION_SET}))
     if shows_set_select:
         # The sets are computed on the first use of the split, so not in the event loop.
         set_to_num_segments = await run.io_bound(context.count_shared_evaluation_set_segments,
@@ -444,7 +449,8 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
                     make_evaluation_set_options(set_to_num_segments, _EVALUATION_SET_LABELS),
                     view.evaluation_set,
                     lambda v: navigate_to(evaluation_set=v, reference_method=""))
-            create_native_select("View", make_view_options(shown_metrics.per_attribute_names),
+            create_native_select("View", make_view_options(shown_metrics.per_attribute_names,
+                                                           shown_metrics.aggregate_kinds),
                                  view.metric_name, lambda v: on_view_changed(metric_name=v))
             create_native_input("Method filter (regex)", view.method_pattern,
                                 lambda v: on_view_changed(method_pattern=v), placeholder="all",

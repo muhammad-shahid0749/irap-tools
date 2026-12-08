@@ -25,7 +25,7 @@ CLASS_COUNTS = {"Number of lanes": 6, "Lane width": 3, "Curvature": 4, "Intersec
 
 
 def _make_data(seed: int, num_examples: int = 600):
-    """Random targets with missing labels and absent classes, and random distributions."""
+    """Make random targets with missing labels and absent classes, and random distributions."""
     rng = np.random.default_rng(seed)
     targets, probs = {}, {}
     for attr, num_classes in CLASS_COUNTS.items():
@@ -51,7 +51,7 @@ def _compute_vidlu_metrics(targets, outputs, output_kind):
 
 
 def _assert_metrics_equal(ours, vidlu):
-    ours = {**ours.averages, **ours.per_attribute}
+    ours = {**ours.aggregates, **ours.per_attribute}
     assert list(ours) == list(vidlu)
     for name, value in vidlu.items():
         if isinstance(value, dict):

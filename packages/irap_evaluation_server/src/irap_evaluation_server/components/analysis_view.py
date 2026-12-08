@@ -9,13 +9,18 @@ import irap_evaluation as ie
 from ..datasets import DatasetContext
 from ..method_scores import ScoredModel
 from .attribute_filter import AttributeSubset
-from .routes import ANALYSIS_PATH, ATTRIBUTE_PARAMETER, make_query_path
-from .view_queries import parse_dataset, parse_evaluation_set, select_default_split
+from .routes import ANALYSIS_PAGE_PATH, ATTRIBUTE_PARAMETER, make_query_path
+from .view_queries import (
+    DEFAULT_EVALUATION_SET,
+    parse_dataset,
+    parse_evaluation_set,
+    select_default_split,
+)
 
 
 #: The panels of the Analysis page, of which one is shown: its key in the URL -> its title.
 ANALYSIS_PANELS = {"matrix": "Confusion matrix", "classes": "Class analysis",
-                   "curve": "Review curve"}
+                   "curve": "Review curve", "label_errors": "Labeling errors"}
 DEFAULT_ANALYSIS_PANEL = "matrix"
 #: The row sort (`row_sorting`) of the classes of the Class analysis panel
 #: (`analysis_html.make_class_analysis_html`) by default: the classes that the model tells
@@ -39,11 +44,16 @@ class AnalysisView:
         segment_id: The selected segment, or ''.
         panel: The shown panel, a key of `ANALYSIS_PANELS`.
         class_sort: The row sort of the classes of the Class analysis panel.
+        is_all_models_disagreement_required: Whether a candidate labeling error of the Labeling
+            errors panel needs the disagreement of both models, if there are two, and not of
+            any.
+        is_reviewed_label_hidden: Whether the Labeling errors panel leaves out the candidates
+            whose labels are reviewed.
     """
 
     dataset: str
     split: str
-    evaluation_set: str = ie.REFERENCE_SET_NAME
+    evaluation_set: str = DEFAULT_EVALUATION_SET
     model_id: int | None = None
     compare_id: int | None = None
     attribute_name: str = ""
@@ -51,16 +61,18 @@ class AnalysisView:
     segment_id: str = ""
     panel: str = DEFAULT_ANALYSIS_PANEL
     class_sort: str = DEFAULT_CLASS_SORT
+    is_all_models_disagreement_required: bool = True
+    is_reviewed_label_hidden: bool = True
 
     def to_path(self, attributes: T.Sequence[str] = ()) -> str:
-        """Makes the URL path of the view, without its default values.
+        """Make the URL path of the view, without its default values.
 
         Args:
             attributes: The attribute subset (`AttributeSubset.to_query`).
         """
-        return make_query_path(ANALYSIS_PATH, {
+        return make_query_path(ANALYSIS_PAGE_PATH, {
             "dataset": self.dataset, "split": self.split,
-            "set": "" if self.evaluation_set == ie.REFERENCE_SET_NAME else self.evaluation_set,
+            "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
             "model": "" if self.model_id is None else str(self.model_id),
             "compare": "" if self.compare_id is None else str(self.compare_id),
             "attr": self.attribute_name,
@@ -68,29 +80,31 @@ class AnalysisView:
             "segment": self.segment_id,
             "panel": "" if self.panel == DEFAULT_ANALYSIS_PANEL else self.panel,
             "class_sort": "" if self.class_sort == DEFAULT_CLASS_SORT else self.class_sort,
+            "disagree": "" if self.is_all_models_disagreement_required else _ANY_MODEL_TEXT,
+            "reviewed": "" if self.is_reviewed_label_hidden else _REVIEWED_SHOWN_TEXT,
             ATTRIBUTE_PARAMETER: attributes})
 
     @classmethod
     def from_query(cls, query: T.Mapping[str, str],
                    dataset_contexts: T.Mapping[str, DatasetContext]) -> T.Self:
-        """Parses the query parameters of `to_path`, and fills in the default dataset and split
-        (`view_queries.select_default_split` of the analysis splits).
+        """Parse the query parameters of `to_path`, and fill in the default dataset and split
+        (`view_queries.select_default_split` of the public labeled splits).
 
         Raises:
             ValueError: For an unknown dataset, evaluation set or panel, a dataset without
-                analysis splits, a split that is not an analysis split, or a malformed model
-                number or cell.
+                public labeled splits, a split that is not a public labeled split, or a malformed
+                model number, cell or choice of the labeling errors.
         """
         dataset = parse_dataset(query, dataset_contexts,
                                 default=next(iter(list_analysis_datasets(dataset_contexts)), None))
-        analysis_splits = dataset_contexts[dataset].config.analysis_splits
-        if not analysis_splits:
-            raise ValueError(f"The dataset {dataset!r} has no analysis splits (analysis_splits"
-                             f" in the server configuration).")
-        split = query.get("split") or select_default_split(analysis_splits)
-        if split not in analysis_splits:
-            raise ValueError(f"{split!r} is not an analysis split of {dataset!r}. Its analysis"
-                             f" splits: {', '.join(analysis_splits)}.")
+        public_labeled_splits = dataset_contexts[dataset].public_labeled_splits
+        if not public_labeled_splits:
+            raise ValueError(f"The dataset {dataset!r} has no public labeled split"
+                             f" (private_splits in the server configuration).")
+        split = query.get("split") or select_default_split(public_labeled_splits)
+        if split not in public_labeled_splits:
+            raise ValueError(f"{split!r} is not a public labeled split of {dataset!r}. Its public"
+                             f" labeled splits: {', '.join(public_labeled_splits)}.")
         panel = query.get("panel") or DEFAULT_ANALYSIS_PANEL
         if panel not in ANALYSIS_PANELS:
             raise ValueError(f"Unknown panel {panel!r}. Panels: {', '.join(ANALYSIS_PANELS)}.")
@@ -99,7 +113,29 @@ class AnalysisView:
                    compare_id=_parse_model_id(query.get("compare", ""), "compared model"),
                    attribute_name=query.get("attr", ""), cell=parse_cell(query.get("cell", "")),
                    segment_id=query.get("segment", ""), panel=panel,
-                   class_sort=query.get("class_sort") or DEFAULT_CLASS_SORT)
+                   class_sort=query.get("class_sort") or DEFAULT_CLASS_SORT,
+                   is_all_models_disagreement_required=not _parse_flag(query, "disagree",
+                                                                       _ANY_MODEL_TEXT),
+                   is_reviewed_label_hidden=not _parse_flag(query, "reviewed",
+                                                            _REVIEWED_SHOWN_TEXT))
+
+
+#: The values of the query parameters of `AnalysisView.is_all_models_disagreement_required` and
+#: `is_reviewed_label_hidden` that are not the default.
+_ANY_MODEL_TEXT = "any"
+_REVIEWED_SHOWN_TEXT = "shown"
+
+
+def _parse_flag(query: T.Mapping[str, str], name: str, set_text: str) -> bool:
+    """Return whether the query parameter `name` is `set_text`, and not missing or empty.
+
+    Raises:
+        ValueError: If it is another text.
+    """
+    text = query.get(name, "")
+    if text not in ("", set_text):
+        raise ValueError(f"The parameter {name!r} is {set_text!r} or left out, got {text!r}.")
+    return bool(text)
 
 
 def _parse_model_id(text: str, name: str) -> int | None:
@@ -117,14 +153,14 @@ _MISSED_CELL_TEXT = "missed"
 
 
 def format_cell(cell: tuple[int, int | None]) -> str:
-    """Formats `AnalysisView.cell` as in the URL, e.g. '2,3', or '2,missed' for the missed
+    """Format `AnalysisView.cell` as in the URL, e.g. '2,3', or '2,missed' for the missed
     segments of a class."""
     label_index, predicted_index = cell
     return f"{label_index},{_MISSED_CELL_TEXT if predicted_index is None else predicted_index}"
 
 
 def parse_cell(text: str) -> tuple[int, int | None] | None:
-    """Parses the cell of `format_cell`, and '' as None.
+    """Parse the cell of `format_cell`, and '' as None.
 
     Raises:
         ValueError: If it is not two integers, or an integer and 'missed'.
@@ -141,13 +177,13 @@ def parse_cell(text: str) -> tuple[int, int | None] | None:
 
 
 def list_analysis_datasets(dataset_contexts: T.Mapping[str, DatasetContext]) -> list[str]:
-    """Lists the datasets that have analysis splits."""
-    return [name for name, c in dataset_contexts.items() if c.config.analysis_splits]
+    """List the datasets that have public labeled splits, which the Analysis page shows."""
+    return [name for name, c in dataset_contexts.items() if c.public_labeled_splits]
 
 
 def list_compared_models(models: T.Iterable[ScoredModel],
                          scored_model: ScoredModel) -> list[ScoredModel]:
-    """Lists the models that can be compared with `scored_model`: the others scored on the same
+    """List the models that can be compared with `scored_model`: the others scored on the same
     evaluation set."""
     fingerprint = scored_model.scores.evaluation_set_fingerprint
     return [m for m in models if m.submission.id != scored_model.submission.id
@@ -155,7 +191,7 @@ def list_compared_models(models: T.Iterable[ScoredModel],
 
 
 def select_attribute_options(subset: AttributeSubset, scored_model: ScoredModel) -> list[str]:
-    """Selects the attributes that can be analysed: those of the subset that the model is scored
+    """Select the attributes that can be analysed: those of the subset that the model is scored
     on."""
     return [a for a in subset.selected if a in scored_model.scores.attributes]
 
@@ -178,7 +214,7 @@ class ResolvedView:
 def resolve_view(view: AnalysisView, models: T.Sequence[ScoredModel], subset: AttributeSubset,
                  get_evaluation_set: T.Callable[[ScoredModel], ie.EvaluationSet]
                  ) -> ResolvedView:
-    """Chooses the defaults of a view and checks it against the models.
+    """Choose the defaults of a view and check it against the models.
 
     Args:
         models: The scored models of the dataset split on the evaluation set of the view, at

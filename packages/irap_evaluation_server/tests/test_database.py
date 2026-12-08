@@ -87,6 +87,24 @@ def test_a_failed_migration_changes_nothing(tmp_path):
         assert _read(backup, "SELECT * FROM models") == [(1, "m")]
 
 
+def test_the_file_changes_of_a_migration_are_undone_if_it_does_not_commit(tmp_path):
+    path = _make_database_of_version_1(tmp_path)
+    undone = []
+
+    def add_seed_and_change_files(connection):
+        _add_seed(connection)
+        return lambda: undone.append(True)
+
+    def fail(connection):
+        raise RuntimeError("Failed.")
+
+    with pytest.raises(RuntimeError):
+        initialize_schema(path, _SCHEMA_2, 3, "archive", {1: add_seed_and_change_files, 2: fail})
+    assert undone == [True]
+    initialize_schema(path, _SCHEMA_2, 3, "archive", {1: add_seed_and_change_files, 2: _add_files})
+    assert undone == [True]  # Not after a commit.
+
+
 def test_databases_that_cannot_be_migrated_are_refused(tmp_path):
     path = _make_database_of_version_1(tmp_path)
     with pytest.raises(ValueError, match="version 1, which cannot be migrated to 3"):

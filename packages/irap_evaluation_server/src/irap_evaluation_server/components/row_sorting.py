@@ -42,7 +42,7 @@ class SortColumn(T.Generic[K]):
 
 def make_metric_sort_column(row_to_value: T.Mapping[K, float | None],
                             metric_name: str) -> SortColumn[K]:
-    """Makes a column of the values of a metric, sorted worst first."""
+    """Make a column of the values of a metric, sorted worst first."""
     return SortColumn(row_to_value, is_descending_first=ie.is_lower_better(metric_name))
 
 
@@ -77,7 +77,7 @@ class RowSorting(T.Generic[K]):
                                   is_descending=column.is_descending_first != self._is_reversed)
 
     def make_unsorted_header_html(self, text: str) -> str:
-        """Makes a header with an escaped text, e.g. of the names of the rows. While the rows are
+        """Make a header with an escaped text, e.g. of the names of the rows. While the rows are
         sorted, a click on it selects the unsorted rows."""
         if self._sorted_key not in self.key_to_column:
             return make_header_cell_html(text)
@@ -86,7 +86,7 @@ class RowSorting(T.Generic[K]):
 
     def make_column_header_html(self, content_html: str, title: str, sort_key: str, *,
                                 is_number: bool = True, is_vertical: bool = False) -> str:
-        """Makes the header of a column. If the rows can be sorted by the column, a mark after
+        """Make the header of a column. If the rows can be sorted by the column, a mark after
         the header shows their order: ↑ ascending, ↓ descending, ↕ not sorted by the column.
 
         Args:

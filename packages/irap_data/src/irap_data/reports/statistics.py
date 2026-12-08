@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..context_window import ContextWindow
 from ..metadata import (
     IGNORE_LABEL_INDEX,
     ClassVocabulary,
@@ -17,11 +18,13 @@ from ..metadata import (
     IRAPMetadata,
     compute_label_matrix,
     compute_num_segments_per_class,
-    compute_split_labels,
+    compute_preset_split_labels,
     get_dataset_preset,
+    get_preset_vocabulary,
     get_segment_location,
     is_unlabeled_split,
     select_preset_split_segments,
+    select_reference_split_segments,
 )
 
 # Segment selections ###############################################################################
@@ -30,15 +33,18 @@ SelectionKind = T.Literal["labeled", "with_context", "model"]
 
 #: What each selection counts of a split.
 SELECTION_DESCRIPTIONS: dict[SelectionKind, str] = {
-    "labeled": "The segments that have an image and labels, as the loading preset of the release"
-               " requires them (see `irap_data.metadata.compute_split_labels`): the dataset as"
-               " annotated.",
+    "labeled": "The segments that have an image and labels of the attributes of the release, as"
+               " its loading preset requires them (see"
+               " `irap_data.metadata.compute_preset_split_labels`): the dataset as annotated.",
     "with_context": "The labeled segments whose context window with the context offsets of the"
                     " release (`irap_data.DatasetPreset.reference_context_offsets`) is complete:"
                     " every offset stays inside the road sequence of the segment and has an"
-                    " image. The segments near the ends of a road sequence are left out. A model"
-                    " whose context offsets lie within the window can be scored on all of"
-                    " them, so they are an evaluation set common to such models.",
+                    " image, and the segments at the in-split offsets of the release"
+                    " (`reference_in_split_offsets`) are in the same split or its unlabeled"
+                    " split. The segments near the ends of a road sequence or of a split are"
+                    " left out. A model whose context offsets lie within the window can be"
+                    " scored on all of them, so they are an evaluation set common to such"
+                    " models.",
     "model": "The labeled segments whose context window with the context offsets of a model is"
              " complete: the segments that the model is trained and evaluated on.",
 }
@@ -51,7 +57,7 @@ def select_segments(
     selection: SelectionKind,
     context_offsets: T.Sequence[int] | None = None,
 ) -> dict[str, list[int]]:
-    """Selects the segments of `split` that `selection` counts (see `SELECTION_DESCRIPTIONS`).
+    """Select the segments of `split` that `selection` counts (see `SELECTION_DESCRIPTIONS`).
 
     Args:
         dataset_name: A key of `DATASET_PRESETS`.
@@ -67,20 +73,25 @@ def select_segments(
     if (selection == "model") != (context_offsets is not None):
         raise ValueError("Context offsets are needed for the 'model' selection and only for it.")
     if selection == "labeled":
-        return compute_split_labels(
-            metadata, split,
-            allow_missing_attributes=get_dataset_preset(dataset_name).allow_missing_attributes)
-    if selection in ("with_context", "model"):
-        selected = select_preset_split_segments(metadata, dataset_name, split, context_offsets)
-        return {sid: selected.segment_id_to_labels[sid] for sid in selected.segment_ids}
-    raise ValueError(f"Unknown selection {selection!r}. Choose from {list(SELECTION_DESCRIPTIONS)}.")
+        return compute_preset_split_labels(metadata, dataset_name, split)
+    if selection == "with_context":
+        selected = select_reference_split_segments(metadata, dataset_name, split)
+    elif selection == "model":
+        # The statistics describe a model by its context offsets only, which are all required
+        # and none in-split.
+        selected = select_preset_split_segments(metadata, dataset_name, split,
+                                                ContextWindow.required(context_offsets))
+    else:
+        raise ValueError(
+            f"Unknown selection {selection!r}. Choose from {list(SELECTION_DESCRIPTIONS)}.")
+    return {sid: selected.segment_id_to_labels[sid] for sid in selected.segment_ids}
 
 
 def compute_sequence_indices(
     sequence_index: T.Mapping[str, tuple[str, int]],
     segment_ids: T.Sequence[str],
 ) -> np.ndarray:
-    """Numbers the road sequences of segments in the order of their first segment.
+    """Number the road sequences of segments in the order of their first segment.
 
     Args:
         sequence_index: Segment ID -> (road ID, position), e.g. `IRAPMetadata.sequence_index`.
@@ -103,7 +114,7 @@ def compute_num_sequences_per_class(
     sequence_indices: np.ndarray,
     num_classes: int,
 ) -> np.ndarray:
-    """Counts the road sequences that contain each class of one attribute.
+    """Count the road sequences that contain each class of one attribute.
 
     Args:
         class_indices: (N,) class indices, `IGNORE_LABEL_INDEX` where a segment has no label.
@@ -204,7 +215,7 @@ def compute_attribute_distributions(
     labels: np.ndarray,
     sequence_indices: np.ndarray,
 ) -> tuple[AttributeDistribution, ...]:
-    """Computes the class distribution of each attribute.
+    """Compute the class distribution of each attribute.
 
     Args:
         labels: (N, A) class indices in `vocabulary` order, `IGNORE_LABEL_INDEX` for no label.
@@ -226,16 +237,16 @@ def compute_attribute_distributions(
 
 
 def compute_total_variation_distance(a: AttributeDistribution, b: AttributeDistribution) -> float:
-    """The total variation distance between the class distributions of two segment sets: the
-    share of labels that would have to change class for the distributions to match. NaN if one
-    of them has no label."""
+    """Compute the total variation distance between the class distributions of two segment sets:
+    the share of labels that would have to change class for the distributions to match. NaN if
+    one of them has no label."""
     return float(0.5 * np.abs(a.labeled_shares - b.labeled_shares).sum())
 
 
 def compute_majority_accuracy(train: AttributeDistribution,
                               evaluated: AttributeDistribution) -> float:
-    """The accuracy on `evaluated` of predicting the most frequent class of `train`. NaN if one
-    of them has no label."""
+    """Compute the accuracy on `evaluated` of predicting the most frequent class of `train`. NaN
+    if one of them has no label."""
     if not (train.is_labeled and evaluated.is_labeled):
         return np.nan
     return float(evaluated.labeled_shares[np.argmax(train.num_segments)])
@@ -266,7 +277,7 @@ def sort_distributions(
     attribute_order: str = "schema",
     class_order: str = "schema",
 ) -> list[AttributeDistribution]:
-    """Reorders attributes and the classes of each attribute. The sort is stable, so ties keep
+    """Reorder attributes and the classes of each attribute. The sort is stable, so ties keep
     the schema order.
 
     Args:
@@ -326,11 +337,16 @@ class SelectionStatistics:
 
 def compute_selection_statistics(
     metadata: IRAPMetadata,
+    vocabulary: ClassVocabulary,
     segment_id_to_labels: T.Mapping[str, T.Sequence[int]],
 ) -> SelectionStatistics:
-    """Computes the statistics of the segments that `select_segments` selects."""
+    """Compute the statistics of the segments that `select_segments` selects.
+
+    Args:
+        vocabulary: The vocabulary of the labels, `get_preset_vocabulary` of the release given
+            to `select_segments`.
+    """
     segment_ids = tuple(segment_id_to_labels)
-    vocabulary = metadata.vocabulary
     labels = compute_label_matrix(segment_id_to_labels, segment_ids,
                                   len(vocabulary.attribute_names))
     sequence_indices = compute_sequence_indices(metadata.sequence_index, segment_ids)
@@ -394,8 +410,8 @@ class DatasetStatistics:
         return _get_selections(self.model_context_offsets)
 
     def get_context_offsets(self, selection: SelectionKind) -> tuple[int, ...] | None:
-        """The context offsets that `selection` requires a complete window for, if any."""
-        return {"labeled": None, "with_context": self.preset.reference_context_offsets,
+        """Return the context offsets that `selection` requires a complete window for, if any."""
+        return {"labeled": None, "with_context": tuple(self.preset.reference_context_offsets),
                 "model": self.model_context_offsets}[selection]
 
     @property
@@ -410,7 +426,8 @@ class DatasetStatistics:
     def get_split_distributions(
         self, selection: SelectionKind,
     ) -> dict[str, tuple[AttributeDistribution, ...]]:
-        """Split -> attribute distributions, for the splits with segments in `selection`."""
+        """Map each split to its attribute distributions, for the splits with segments in
+        `selection`."""
         return {s.split: s.selections[selection].distributions for s in self.splits
                 if s.selections and s.selections[selection].num_segments}
 
@@ -422,7 +439,7 @@ def compute_dataset_statistics(
     splits: T.Sequence[str] | None = None,
     model_context_offsets: T.Sequence[int] | None = None,
 ) -> DatasetStatistics:
-    """Computes the statistics of the splits of a release in the 'labeled' and
+    """Compute the statistics of the splits of a release in the 'labeled' and
     'with_context' selections, and in the 'model' selection if `model_context_offsets` are given.
 
     Args:
@@ -434,14 +451,13 @@ def compute_dataset_statistics(
         ValueError: For an unknown release or split.
     """
     preset = get_dataset_preset(dataset_name)
+    vocabulary = get_preset_vocabulary(metadata, dataset_name)
     splits = list(metadata.splits) if splits is None else list(splits)
     if unknown := [s for s in splits if s not in metadata.splits]:
         raise ValueError(f"Splits not in splits.json: {unknown}. Available:"
                          f" {', '.join(metadata.splits)}.")
     if model_context_offsets is not None:
         model_context_offsets = tuple(model_context_offsets)
-    paths = metadata.segment_id_to_data_paths_rel
-
     def compute_split_statistics(split: str) -> SplitStatistics:
         listed = metadata.splits[split]
         is_unlabeled = is_unlabeled_split(split)
@@ -451,10 +467,11 @@ def compute_dataset_statistics(
             for selection in _get_selections(model_context_offsets)
             if not (is_unlabeled and selection == "labeled")}
         selections = {} if is_unlabeled else {
-            selection: compute_selection_statistics(metadata, segment_id_to_labels)
+            selection: compute_selection_statistics(metadata, vocabulary, segment_id_to_labels)
             for selection, segment_id_to_labels in selection_to_segments.items()}
         return SplitStatistics(split=split, num_listed=len(listed),
-                               num_with_image=sum(sid in paths for sid in listed),
+                               num_with_image=sum(sid in metadata.segment_ids_with_image
+                                                  for sid in listed),
                                selections=selections,
                                selection_to_segment_ids={
                                    k: tuple(v) for k, v in selection_to_segments.items()})

@@ -13,6 +13,7 @@ from .predictions import (
     add_invalid_attributes,
     add_invalid_segments,
     align_classes,
+    format_examples,
     get_common_dataset_and_split,
     select_segments,
 )
@@ -24,14 +25,9 @@ those that any member predicts, where a member that does not predict one counts 
 MEMBER_COMBINATIONS: tuple[str, ...] = T.get_args(MemberCombination)
 
 
-def _format_examples(keys: T.Sequence[str], max_num_shown: int = 5) -> str:
-    shown = ", ".join(keys[:max_num_shown])
-    return f"{shown}, …" if len(keys) > max_num_shown else shown
-
-
 def _combine_keys(labels: T.Sequence[str], key_seqs: T.Sequence[T.Sequence[str]],
                   combination: MemberCombination, noun: str) -> tuple[str, ...]:
-    """Combines the segment IDs or the attributes of the members.
+    """Combine the segment IDs or the attributes of the members.
 
     Args:
         labels: The labels of the members, for error messages.
@@ -59,7 +55,7 @@ def _combine_keys(labels: T.Sequence[str], key_seqs: T.Sequence[T.Sequence[str]]
         for label, keys in zip(labels, key_sets):
             if missing := [k for k in all_keys if k not in keys]:
                 lacking.append(f"{label} lacks {len(missing)} of the {len(all_keys)} {noun}"
-                               f" ({_format_examples(missing)})")
+                               f" ({format_examples(missing)})")
         if lacking:
             raise PredictionFormatError(
                 f"Every member must predict the same {noun}, but {'; '.join(lacking)}. Combine"
@@ -69,7 +65,7 @@ def _combine_keys(labels: T.Sequence[str], key_seqs: T.Sequence[T.Sequence[str]]
     if not common:
         raise PredictionFormatError(
             f"The members have no common {noun}: "
-            + "; ".join(f"{label} predicts {len(keys)} ({_format_examples(keys)})"
+            + "; ".join(f"{label} predicts {len(keys)} ({format_examples(keys)})"
                         for label, keys in zip(labels, key_seqs)) + ".")
     return tuple(k for k in key_seqs[0] if k in common)
 
@@ -77,7 +73,8 @@ def _combine_keys(labels: T.Sequence[str], key_seqs: T.Sequence[T.Sequence[str]]
 def _get_attribute_to_irap_codes(labels: T.Sequence[str],
                                  predictions_seq: T.Sequence[Predictions],
                                  attributes: T.Iterable[str]) -> dict[str, tuple[int, ...]]:
-    """Attribute -> the iRAP codes of the first member that predicts it, in its class order.
+    """Map each attribute to the iRAP codes of the first member that predicts it, in its class
+    order.
 
     Raises:
         PredictionFormatError: If members predict different classes of an attribute.
@@ -97,16 +94,18 @@ def _get_attribute_to_irap_codes(labels: T.Sequence[str],
     return attribute_to_irap_codes
 
 
-def _get_union_of_context_offsets(
-        headers: T.Iterable[PredictionHeader]) -> tuple[int, ...] | None:
-    offsets = [h.context_offsets for h in headers]
-    if any(o is None for o in offsets):
+def _get_union_of_offsets(
+        offsets_seq: T.Iterable[T.Sequence[int] | None]) -> tuple[int, ...] | None:
+    """Return the union of offsets in descending order, or None if some offsets are None
+    (unknown)."""
+    offsets_seq = list(offsets_seq)
+    if any(o is None for o in offsets_seq):
         return None
-    return tuple(sorted(set().union(*offsets), reverse=True))
+    return tuple(sorted(set().union(*offsets_seq), reverse=True))
 
 
 def _format_seeds(seeds: T.Sequence[int]) -> str:
-    """Formats sorted seeds, writing runs of at least 3 consecutive seeds as `<first>-<last>`,
+    """Format sorted seeds, writing runs of at least 3 consecutive seeds as `<first>-<last>`,
     e.g. '0-4,7,9'."""
     # The seeds of a run have the same difference to their index.
     runs = [[s for _, s in run]
@@ -116,7 +115,7 @@ def _format_seeds(seeds: T.Sequence[int]) -> str:
 
 
 def make_ensemble_method_name(members: T.Iterable[ModelInfo]) -> str:
-    """Makes the default method name of an ensemble from the method names and seeds of its
+    """Make the default method name of an ensemble from the method names and seeds of its
     members, e.g. 'resnet-seq_seeds0-4+vit-l' or 'resnet-seq_seeds1,3+vit-l_seed2'.
 
     The methods are sorted and joined with '+'. A method is written as `<method>` for a model
@@ -143,33 +142,40 @@ def make_ensemble_method_name(members: T.Iterable[ModelInfo]) -> str:
     return "+".join(parts)
 
 
-def make_ensemble_model_info(members: T.Iterable[ModelInfo], method_name: str | None = None, *,
-                             method_display_name: str | None = None, seed: int | None = None,
-                             details: T.Mapping[str, T.Any] | None = None) -> ModelInfo:
-    """Makes the model of an ensemble, which uses every split that a member uses:
-    - Its training splits are the union of the members' training splits, or None if those of a
-      member are unknown.
-    - Its early stopping splits are the union of the members' early stopping splits that are not
-      training splits of the ensemble: a member that was fitted on a split makes the ensemble
-      fitted on it.
+def make_composite_model_info(components: T.Iterable[ModelInfo], method_name: str | None = None,
+                              *, method_display_name: str | None = None, seed: int | None = None,
+                              details: T.Mapping[str, T.Any] | None = None) -> ModelInfo:
+    """Make the model of a model made of other models, e.g. an ensemble or a model trained on
+    another model's outputs, which uses every split that a component uses:
+    - Its training splits are the union of the components' training splits, or None if those of
+      a component are unknown.
+    - Its early stopping splits are the union of the components' early stopping splits that are
+      not its training splits: a component that was fitted on a split makes the model fitted on
+      it.
+    - Its other training datasets are the union of the components', or None if those of a
+      component are unknown.
 
     Args:
-        method_name: The method name of the ensemble, None for `make_ensemble_method_name`.
+        method_name: The method name of the model, None for `make_ensemble_method_name`.
     """
-    members = list(members)
-    training = (None if any(m.training_splits is None for m in members)
-                else set().union(*(m.training_splits for m in members)))
-    early_stopping = set().union(*(m.early_stopping_splits for m in members)) - (training or set())
+    components = list(components)
+    training = (None if any(c.training_splits is None for c in components)
+                else set().union(*(c.training_splits for c in components)))
+    early_stopping = (set().union(*(c.early_stopping_splits for c in components))
+                      - (training or set()))
+    other_datasets = (None if any(c.other_training_datasets is None for c in components)
+                      else set().union(*(c.other_training_datasets for c in components)))
     if method_name is None:
-        method_name = make_ensemble_method_name(members)
+        method_name = make_ensemble_method_name(components)
     return ModelInfo(method_name=method_name, training_splits=training,
                      early_stopping_splits=early_stopping, seed=seed,
+                     other_training_datasets=other_datasets,
                      method_display_name=method_display_name, details=details)
 
 
 def _compute_weighted_mean(probs: np.ndarray, weights: np.ndarray) -> np.ndarray:
-    """The weighted mean of (M, N, K) distributions with (M, N) weights, 0 for invalid attribute
-    predictions.
+    """Compute the weighted mean of (M, N, K) distributions with (M, N) weights, 0 for invalid
+    attribute predictions.
 
     Returns:
         (N, K) distributions, NaN in rows with no weight.
@@ -190,7 +196,7 @@ def ensemble_predictions(
     segment_combination: MemberCombination = "same",
     attribute_combination: MemberCombination = "same",
 ) -> Predictions:
-    """Computes the weighted mean of the distributions of several members (methods or models) of
+    """Compute the weighted mean of the distributions of several members (methods or models) of
     the same release and split. For hard predictions, it gives weighted vote shares.
 
     Classes are matched by iRAP code, and the output uses the class order of the first member
@@ -200,7 +206,7 @@ def ensemble_predictions(
     missing segment or attribute counts as invalid. The ensemble uses whatever its members use:
     - Its context offsets are the union of the members' offsets, since it reads every frame a
       member reads, or None if the offsets of a member are unknown.
-    - Its training and early stopping splits are those of `make_ensemble_model_info`.
+    - Its training and early stopping splits are those of `make_composite_model_info`.
 
     Args:
         predictions_seq: The members.
@@ -254,14 +260,20 @@ def ensemble_predictions(
                 "members": [{"model": p.header.model.to_json_dict(),
                              "context_offsets": (None if p.header.context_offsets is None
                                                  else list(p.header.context_offsets)),
+                             "in_split_offsets": list(p.header.in_split_offsets),
                              "weight": float(w),
                              "attributes": list(p.attributes),
                              "num_segments": p.num_segments}
                             for p, w in zip(predictions_seq, weights)]}
-    model = make_ensemble_model_info([h.model for h in headers], method_name,
-                                     method_display_name=method_display_name, seed=seed,
-                                     details={**(details or {}), "ensemble": ensemble})
-    header = PredictionHeader(dataset=dataset, split=split, model=model,
-                              context_offsets=_get_union_of_context_offsets(headers))
+    model = make_composite_model_info([h.model for h in headers], method_name,
+                                      method_display_name=method_display_name, seed=seed,
+                                      details={**(details or {}), "ensemble": ensemble})
+    context_offsets = _get_union_of_offsets(h.context_offsets for h in headers)
+    header = PredictionHeader(
+        dataset=dataset, split=split, model=model, context_offsets=context_offsets,
+        # Without the context offsets of every member, the ensemble has no model-compatible set,
+        # so it has no in-split offsets either.
+        in_split_offsets=(() if context_offsets is None else
+                          _get_union_of_offsets(h.in_split_offsets for h in headers)))
     return Predictions(header, "probs", attribute_to_irap_codes, segment_ids,
                        {attr: combine_attribute(attr) for attr in attribute_to_irap_codes})

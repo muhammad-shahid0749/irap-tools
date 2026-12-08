@@ -64,7 +64,7 @@ def _fetch_url(url: str) -> bytes:
 
 def ensure_library_files(vendor_dir: Path, files: T.Iterable[LibraryFile],
                          fetch_url: T.Callable[[str], bytes] = _fetch_url) -> None:
-    """Downloads the files that are missing in `vendor_dir` or differ from their SHA-256.
+    """Download the files that are missing in `vendor_dir` or differ from their SHA-256.
 
     Raises:
         OSError: If a download fails, e.g. without internet access.

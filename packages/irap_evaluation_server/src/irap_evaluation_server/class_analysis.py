@@ -38,7 +38,7 @@ class ClassDiscrimination:
 
 
 def _compute_average_ranks(values: np.ndarray) -> np.ndarray:
-    """Returns the 1-based ranks of (N,) values, with the mean rank for equal values."""
+    """Return the 1-based ranks of (N,) values, with the mean rank for equal values."""
     _, inverse, counts = np.unique(values, return_inverse=True, return_counts=True)
     last_ranks = np.cumsum(counts)
     return (last_ranks - (counts - 1) / 2)[inverse]
@@ -46,7 +46,7 @@ def _compute_average_ranks(values: np.ndarray) -> np.ndarray:
 
 def compute_class_discrimination(labels: np.ndarray, predicted_indices: np.ndarray,
                                  probs: np.ndarray) -> ClassDiscrimination:
-    """Computes how well predictions tell each class of an attribute from its other classes.
+    """Compute how well predictions tell each class of an attribute from its other classes.
 
     An invalid prediction counts as the first class and the uniform distribution, as in the scores
     (`null_policy='first_class'`).
@@ -124,7 +124,7 @@ def list_class_scores(
         class_reports: T.Mapping[str, T.Mapping[str, T.Any]],
         attribute_to_discrimination: T.Mapping[str, ClassDiscrimination]
 ) -> list[ClassScores]:
-    """Lists the classes with labeled segments of all attributes of a model, in the order of the
+    """List the classes with labeled segments of all attributes of a model, in the order of the
     attributes and their classes.
 
     Args:

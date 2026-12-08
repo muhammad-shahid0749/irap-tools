@@ -1,6 +1,6 @@
-"""The Method page: a method's details, models, and the scores of its seeds and their mean on a
-split. Its display name, which all its models share, is edited here, and a Markdown description
-that is given to all its models, whose first line the tables show."""
+"""The Method page: a method's details, models, and the scores of its models and their mean on a
+split. Its display name and training data, which all its models share, are edited here, and a
+Markdown description that is given to all its models, whose first line the tables show."""
 
 import dataclasses as dc
 import functools
@@ -8,7 +8,7 @@ import typing as T
 
 import irap_evaluation as ie
 from fastapi import Request
-from nicegui import run, ui
+from nicegui import ui
 
 from ..accounts import can_write
 from ..archive import ActionLogEntry, ModelArchive, describe_description_change
@@ -17,7 +17,6 @@ from ..components.attribute_filter import AttributeSubset
 from ..components.changes import load_after_change, run_change_in_thread, run_refreshes
 from ..components.confirmation_dialog import confirm_changes
 from ..components.formatting import (
-    format_context_offsets,
     format_evaluation_set_title,
     format_training_split_rows,
     make_action_table_html,
@@ -42,10 +41,10 @@ from ..components.view_queries import parse_dataset
 from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
-    METHOD_PATH,
-    MODELS_PATH,
-    get_method_path,
-    get_models_path,
+    METHOD_PAGE_PATH,
+    MODELS_PAGE_PATH,
+    get_method_page_path,
+    get_models_page_path,
 )
 from ..components.score_tables import (
     MODEL_SCORES_METRIC_NAMES,
@@ -53,12 +52,29 @@ from ..components.score_tables import (
     make_method_scores_html,
     make_method_scores_note_html,
 )
-from ..datasets import DatasetContext
+from ..database import NotFoundError
+from ..datasets import DatasetContext, format_context_window
 from ..display_settings import DisplaySettingsStore
 from ..method_ranking import ShownMetrics
 from ..method_scores import MethodScores, ScoredModel, compute_method_scores
 from ..model_listing import MethodGroup, group_submissions_by_split, summarize_models_by_method
 from ..scoring_worker import ScoringWorker
+
+#: The input text of unknown training data (`irap_evaluation.ModelInfo`).
+_UNKNOWN_TEXT = "unknown"
+
+
+def _format_names_input(names: T.Sequence[str] | None) -> str:
+    """Format training data, e.g. the training splits, as the text of its input:
+    `_UNKNOWN_TEXT` for None, '' for none."""
+    return _UNKNOWN_TEXT if names is None else ", ".join(names)
+
+
+def _parse_names_input(text: str) -> tuple[str, ...] | None:
+    """Parse the text of an input of `_format_names_input`."""
+    if text.strip().lower() == _UNKNOWN_TEXT:
+        return None
+    return tuple(name.strip() for name in text.split(",") if name.strip())
 
 
 @dc.dataclass(frozen=True)
@@ -76,7 +92,7 @@ class _MethodSnapshot:
             with_actions: Whether to load the actions, which are otherwise empty.
 
         Raises:
-            LookupError: See `ModelArchive.get_method_models`.
+            NotFoundError: See `ModelArchive.get_method_models`.
         """
         models = archive.get_method_models(dataset, method_name)
         [group] = summarize_models_by_method(
@@ -89,7 +105,7 @@ def _make_set_score_tables_html(worker: ScoringWorker, method_name: str,
                                 set_to_models: T.Mapping[str, T.Sequence[ScoredModel]],
                                 subset: AttributeSubset, shown_metrics: ShownMetrics,
                                 scope: ScoresScope, attribute_sort: str) -> dict[str, str]:
-    """Makes the score tables of a method (`make_method_scores_html`) over the attributes of
+    """Make the score tables of a method (`make_method_scores_html`) over the attributes of
     `subset` on each evaluation set, with a row per model, by seed.
 
     Args:
@@ -142,20 +158,18 @@ class _MethodPage:
         self.refreshes: list[T.Callable[[], None]] = []
 
     async def run_change(self, change: T.Callable[[str], T.Any], status_label: ui.label) -> None:
-        """Runs a change of the method (`run_change_in_thread`), rescores what it affects and
-        shows the method as it is then, also after a refused change, e.g. of a method that another
-        user has changed. Goes to the Models page if the method no longer has models.
+        """Run a change of the method (`run_change_in_thread`), and show the method as it is
+        then, also after a refused change, e.g. of a method that another user has changed. Go to
+        the Models page if the method no longer has models.
 
         Args:
             change: Gets the actor (`get_actor`).
         """
-        if await run_change_in_thread(change, self.get_actor, status_label):
-            await run.io_bound(self.worker.update_method_submissions, self.dataset,
-                               self.method_name)
+        await run_change_in_thread(change, self.get_actor, status_label)
         snapshot = await load_after_change(
             functools.partial(_MethodSnapshot.load, self.archive, self.dataset, self.method_name,
                               self.can_write),
-            get_models_path(self.dataset), self.client)
+            get_models_page_path(self.dataset), self.client)
         if snapshot is not None:
             self.snapshot = snapshot
             await run_refreshes(self.refreshes)
@@ -202,9 +216,10 @@ class _MethodPage:
             display_name_text = ("" if group.method_display_name is None
                                  else ", and its display name")
             changes = [f"Permanently deletes the method {group.method_name} on {self.dataset}:"
-                       f" its {len(group.models)} models ({seeds}) with all their files and their"
-                       f" scores{display_name_text}. To keep a copy, first download the files"
-                       f" (.zip) of each model on its Model page, which can be uploaded again."]
+                       f" its {len(group.models)} models ({seeds}) with all their prediction files"
+                       f" and their scores{display_name_text}. To keep a copy, first download the"
+                       f" prediction files (.zip) of each model on its Model page, which can be"
+                       f" uploaded again."]
             if await confirm_changes(f"Delete method {group.shown_method_name}", changes,
                                      "Delete"):
                 await self.run_change(lambda actor: self.archive.delete_method(
@@ -214,18 +229,56 @@ class _MethodPage:
             show_details()
             # Not refreshed with the details, so that a refresh does not undo an edit.
             if self.can_write:
-                create_native_text_form(create_native_input,
-                                        "Display name (for all models of the method)",
+                create_native_text_form(create_native_input, "Display name",
                                         self.snapshot.group.method_display_name or "",
                                         "Save display name", on_display_name_saved,
                                         placeholder="none", size=40)
                 create_native_text_form(
                     create_native_textarea,
-                    "Description (Markdown, for all models of the method; the tables show its"
-                    " first line)", self.snapshot.group.description, "Save description",
+                    "Description (Markdown, for all models; the tables show its first line)",
+                    self.snapshot.group.description, "Save description",
                     on_description_saved, placeholder="none")
+                self._create_training_data_form(lambda: status_label)
             status_label = ui.label().classes("muted")
         self.refreshes.append(show_details.refresh)
+
+    def _create_training_data_form(self, get_status_label: T.Callable[[], ui.label]) -> None:
+        """Create the inputs of the training data of the method, which a save writes into all
+        its files (`ModelArchive.set_method_training_data`).
+
+        Args:
+            get_status_label: Returns the label that shows the result of the save.
+        """
+        info = self.snapshot.group.model_info
+        texts = {key: "" if info is None else _format_names_input(getattr(info, key))
+                 for key in ie.TRAINING_DATA_FIELDS}
+
+        def set_training_data(actor: str) -> T.Any:
+            data = {key: _parse_names_input(texts[key]) for key in ie.TRAINING_DATA_FIELDS}
+            if data["early_stopping_splits"] is None:
+                raise ValueError("The early stopping splits cannot be unknown.")
+            ie.check_split_names(ie.ModelInfo(self.method_name, **data), self.context.split_names)
+            return self.archive.set_method_training_data(self.dataset, self.method_name, **data,
+                                                         actor=actor)
+
+        async def on_training_data_saved() -> None:
+            group = self.snapshot.group
+            num_files = sum(len(m.submissions) for m in group.models)
+            changes = [f"Rewrites the headers of the {num_files} prediction files of the"
+                       f" {len(group.models)} models of the method with the training data. The"
+                       f" scores are kept, since the predictions do not change. Ensembles of the"
+                       f" models keep their training data."]
+            if await confirm_changes("Save training data", changes, "Save"):
+                await self.run_change(set_training_data, get_status_label())
+
+        ui.label("Training data, for all models: comma-separated names, 'unknown' if unknown,"
+                 " empty for none.").classes("muted")
+        with ui.element("div").classes("form-row items-end"):
+            for key in ie.TRAINING_DATA_FIELDS:
+                create_native_input(ie.get_model_field_name(key).capitalize(), texts[key],
+                                    lambda text, key=key: texts.update({key: text}),
+                                    placeholder="none", size=30)
+            create_native_button("Save training data", on_training_data_saved)
 
     def create_models(self) -> None:
         @ui.refreshable
@@ -236,8 +289,8 @@ class _MethodPage:
 
         with ui.element("section").classes("panel"):
             ui.label("Models").classes("section-title")
-            ui.label("A ✓ opens the Model page with the scores of the split's file.").classes(
-                "muted")
+            ui.label("A ✓ opens the Model page with the scores of the split's prediction"
+                     " file.").classes("muted")
             show_models()
         self.refreshes.append(show_models.refresh)
 
@@ -250,14 +303,17 @@ class _MethodPage:
             self.context.metadata.splits,
             lambda: group_submissions_by_split(self.snapshot.group.models,
                                                self.context.split_names),
-            lambda split, attributes, attribute_sort: get_method_path(
+            lambda split, attributes, attribute_sort: get_method_page_path(
                 self.dataset, self.method_name, split, attributes, attribute_sort),
             lambda set_to_models, subset, split, attribute_sort: _make_set_score_tables_html(
                 self.worker, self.method_name, set_to_models, subset, shown_metrics,
                 ScoresScope(self.dataset, split, subset.to_query()), attribute_sort),
-            self._show_split_scores)
+            lambda shown: self._show_split_scores(shown, shown_metrics.aggregate_kinds))
 
-    def _show_split_scores(self, shown: ShownSplitScores) -> None:
+    def _show_split_scores(self, shown: ShownSplitScores, aggregate_kinds: str) -> None:
+        """Args:
+            aggregate_kinds: `ShownMetrics.aggregate_kinds` of the tables.
+        """
         worker = self.worker
         scorings = shown.scorings
         if not shown.set_to_models:
@@ -272,12 +328,15 @@ class _MethodPage:
             if (explanation := ie.explain_split_use(split_use, shown.split)) is not None:
                 ui.label(explanation).classes("error" if split_use == "training" else "muted")
             for name, tables_html in shown.set_to_tables_html.items():
-                # The models of a method can differ in context offsets, and then not be averaged.
-                offsets = sorted({format_context_offsets(m.scores.context_offsets)
+                # The models of a method can differ in context offsets or in-split offsets, and
+                # then not be averaged.
+                offsets = sorted({format_context_window(m.scores.context_offsets,
+                                                        m.scores.in_split_offsets)
                                   for m in shown.set_to_models[name]})
                 ui.label(format_evaluation_set_title(name, " / ".join(offsets))).classes(
                     "subsection-title")
-                ui.label(f"Averages over {shown.subset.label}").classes("muted")
+                ui.label(f"{aggregate_kinds.capitalize()} over {shown.subset.label}").classes(
+                    "muted")
                 ui.html(tables_html, sanitize=False).classes("w-full overflow-x-auto")
             num_models = max(len(m) for m in shown.set_to_models.values())
             ui.html(make_method_scores_note_html(worker.settings.confidence, num_models),
@@ -299,7 +358,7 @@ class _MethodPage:
             ui.html(make_action_table_html(self.snapshot.actions, model_id_to_model),
                     sanitize=False)
 
-        with create_collapsible_panel("Action log of its models"):
+        with create_collapsible_panel("Action log"):
             show_actions()
         self.refreshes.append(show_actions.refresh)
 
@@ -308,17 +367,17 @@ def register_method_page(archive: ModelArchive,
                          dataset_contexts: T.Mapping[str, DatasetContext],
                          worker: ScoringWorker, sessions: AccountSessions,
                          display_settings: DisplaySettingsStore) -> None:
-    @ui.page(METHOD_PATH, title="Method · iRAP evaluation")
+    @ui.page(METHOD_PAGE_PATH, title="Method · iRAP evaluation")
     def method_page(request: Request) -> None:
         account = sessions.get_account()
         shown_metrics = display_settings.get_shown_metrics()
         query = request.query_params
-        with create_page_frame(MODELS_PATH, account):
+        with create_page_frame(MODELS_PAGE_PATH, account):
             try:
                 dataset = parse_dataset(query, dataset_contexts)
                 snapshot = _MethodSnapshot.load(archive, dataset, query.get("method", ""),
                                                 can_write(account))
-            except (ValueError, LookupError) as e:
+            except (ValueError, NotFoundError) as e:
                 ui.label(str(e)).classes("error")
                 return
             page = _MethodPage(archive, dataset_contexts[dataset], worker,

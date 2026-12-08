@@ -84,7 +84,7 @@ def extract_frames_by_distance(
             return np.array(time * fps + 0.5, dtype=int)
 
         def distance_to_frame_number(track, distance, fps: float = 30.0):
-            """Converts distance from start to frame number"""
+            """Convert distance from start to frame number"""
             return time_to_frame_number(gps_utils.distance_to_time(track, distance), fps)
 
         frame_indices = np.unique(

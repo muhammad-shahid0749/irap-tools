@@ -29,7 +29,7 @@ _BACKGROUND_OUTCOMES = ("unlabeled",)
 
 
 def _get_outcome_style(name: str) -> tuple[list[int], float]:
-    """Returns ([R, G, B, alpha], radius in pixels) of the points of an outcome."""
+    """Return ([R, G, B, alpha], radius in pixels) of the points of an outcome."""
     is_background = name in _BACKGROUND_OUTCOMES
     return [*OUTCOME_COLORS[name], 110 if is_background else 220], 2.5 if is_background else 4
 
@@ -85,7 +85,7 @@ class DeckMap(ui.element, component="deck_map.js"):
 
 def make_map_legend_html(outcome_names: T.Sequence[str], counts: T.Sequence[int],
                          note: str = "") -> str:
-    """Makes a legend of the colour and the number of points of each outcome that has points, and
+    """Make a legend of the colour and the number of points of each outcome that has points, and
     a note below them."""
     rows = "".join(
         f'<div><span class="swatch" style="background: rgb{OUTCOME_COLORS[name]}"></span>'

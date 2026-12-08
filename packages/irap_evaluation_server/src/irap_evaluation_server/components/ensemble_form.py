@@ -2,24 +2,26 @@
 `ensembles`)."""
 
 import dataclasses as dc
+import functools
 import typing as T
 
 import irap_evaluation as ie
 from nicegui import run, ui
 
-from ..archive import Model, ModelArchive, Submission, discard_model_update
+from ..archive import Model, ModelArchive, Submission
 from ..datasets import DatasetContext
 from ..ensembles import EnsembleMember, EnsemblePlan, plan_ensemble, prepare_ensemble
 from ..model_listing import ModelSummary
 from ..scoring_worker import ScoringWorker
 from ..uploads import parse_optional_text, parse_seed
-from .confirmation_dialog import confirm_changes
+from .changes import store_model_update
 from .formatting import format_splits, make_truncated_model_link_html
 from .native_controls import (
     create_native_button,
     create_native_checkbox,
     create_native_input,
     create_native_select,
+    set_native_button_enabled,
     set_native_input_placeholder,
     set_status,
 )
@@ -35,7 +37,7 @@ _COMBINATION_TEXTS: dict[ie.MemberCombination, str] = {
 
 def _parse_members(models: T.Sequence[Model],
                    weight_texts: T.Mapping[int, str]) -> list[EnsembleMember]:
-    """Parses the weights of the members. A blank or missing weight is 1.
+    """Parse the weights of the members. A blank or missing weight is 1.
 
     Args:
         weight_texts: By model id.
@@ -70,6 +72,11 @@ def _describe_plan(plan: EnsemblePlan, model: ie.ModelInfo) -> str:
                  f" of the members.")
     if model.early_stopping_splits:
         text += f" Its early stopping splits are {format_splits(model.early_stopping_splits)}."
+    if model.other_training_datasets is None:
+        text += " Its other training datasets are unknown, since a member's are."
+    elif model.other_training_datasets:
+        text += (f" It is also trained on {format_splits(model.other_training_datasets)}, the"
+                 f" union of the other training datasets of the members.")
     return text
 
 
@@ -99,7 +106,7 @@ class EnsembleForm:
                  worker: ScoringWorker, get_actor: T.Callable[[], str], *,
                  on_selection_changed: T.Callable[[], None],
                  on_created: T.Callable[[], T.Awaitable[None]]):
-        """Creates the panel in the current container. It has no models until `set_models`.
+        """Create the panel in the current container. It has no models until `set_models`.
 
         Args:
             get_actor: Returns the name of the signed-in account that can write, or raises
@@ -129,7 +136,7 @@ class EnsembleForm:
         return frozenset(self._selected_model_ids)
 
     def set_models(self, summaries: T.Sequence[ModelSummary]) -> None:
-        """Sets the models that can be members, e.g. after the table is loaded again.
+        """Set the models that can be members, e.g. after the table is loaded again.
 
         Args:
             summaries: In the order of the list of members, e.g. of the table.
@@ -139,7 +146,7 @@ class EnsembleForm:
         self._update_plan()
 
     def set_selected(self, model_ids: T.Iterable[int], is_selected: bool) -> None:
-        """Selects or unselects models, without `on_selection_changed`."""
+        """Select or unselect models, without `on_selection_changed`."""
         if is_selected:
             self._selected_model_ids.update(model_ids)
         else:
@@ -152,7 +159,7 @@ class EnsembleForm:
 
     def _plan(self, members: T.Sequence[ModelSummary],
               submissions: T.Iterable[Submission]) -> EnsemblePlan:
-        """Plans the ensemble of the members (`_list_members`) on the dataset of the first.
+        """Plan the ensemble of the members (`_list_members`) on the dataset of the first.
 
         Args:
             submissions: Those of the members, or more.
@@ -198,7 +205,7 @@ class EnsembleForm:
 
     @ui.refreshable_method
     def _show_members(self) -> None:
-        """Shows a row of each member: a checkbox that unselects it, its weight and its splits."""
+        """Show a row of each member: a checkbox that unselects it, its weight and its splits."""
         with ui.element("div").classes("ensemble-members"):
             for summary in self._list_members():
                 model = summary.model
@@ -212,8 +219,7 @@ class EnsembleForm:
                 ui.label(", ".join(summary.list_splits(split_names))).classes("muted")
 
     def _set_creating(self, is_creating: bool) -> None:
-        self._create_button.props["disabled"] = is_creating
-        self._create_button.update()
+        set_native_button_enabled(self._create_button, not is_creating)
 
     async def _on_create_clicked(self) -> None:
         client = ui.context.client
@@ -231,30 +237,23 @@ class EnsembleForm:
         set_status(self._status_label, "Creating the ensemble…")
         self._set_creating(True)
         try:
-            created = await _create(
-                self.archive, self.dataset_contexts[plan.dataset], plan,
-                method_name=parse_optional_text(self.inputs.method_name),
-                method_display_name=parse_optional_text(self.inputs.display_name),
-                seed=seed, segment_combination=self.inputs.segment_combination,
-                attribute_combination=self.inputs.attribute_combination,
-                description=parse_optional_text(self.inputs.description), actor=actor)
-        except ValueError as e:  # Also irap_evaluation.PredictionFormatError.
-            if not client.is_deleted:
-                set_status(self._status_label, str(e), is_error=True)
-            return
-        except Exception as e:
-            if not client.is_deleted:
-                set_status(self._status_label, f"Internal error: {e!r}. See the server log.",
-                           is_error=True)
-            raise
+            created = await store_model_update(
+                functools.partial(
+                    prepare_ensemble, self.archive, self.dataset_contexts[plan.dataset], plan,
+                    method_name=parse_optional_text(self.inputs.method_name),
+                    method_display_name=parse_optional_text(self.inputs.display_name),
+                    seed=seed, segment_combination=self.inputs.segment_combination,
+                    attribute_combination=self.inputs.attribute_combination,
+                    description=parse_optional_text(self.inputs.description),
+                    missing_segment_policy=self.worker.settings.missing_segment_policy),
+                "Ensemble", archive=self.archive, worker=self.worker, submitter=actor,
+                status_label=self._status_label)
         finally:
             if not client.is_deleted:
                 self._set_creating(False)
-        if created:
-            await run.io_bound(self.worker.update_model_submissions, created[0].model)
-        if client.is_deleted:
+        if created is None or client.is_deleted:  # Refused, or the server is stopping.
             return
-        if not created:  # Cancelled, or the server is stopping.
+        if not created:  # Cancelled.
             set_status(self._status_label, "The ensemble is not stored.")
             return
         self._status_label.set_text("")
@@ -271,10 +270,10 @@ class EnsembleForm:
                 ui.label("The ensemble predicts the weighted mean of the members' distributions."
                          " A hard prediction counts as one-hot, so an ensemble of hard predictions"
                          " is a weighted vote. An attribute prediction is invalid only if it is"
-                         " invalid in every member. The ensemble gets a file for each split that"
-                         " every member has. If its model exists, these files replace all of the"
-                         " model's files, which are deleted permanently. It counts as trained on"
-                         " the training splits of all members.").classes("muted")
+                         " invalid in every member. The ensemble gets a prediction file for each"
+                         " split that every member has. If its model exists, these files replace"
+                         " all of the model's files, which are deleted permanently. It counts as"
+                         " trained on the training splits of all members.").classes("muted")
                 ui.label("Members and weights").classes("subsection-title")
                 self._show_members()
                 self._plan_label = ui.label(_NO_MEMBERS_TEXT).classes("muted")
@@ -297,7 +296,8 @@ class EnsembleForm:
                     create_native_select(
                         "Attributes if the members predict different ones", _COMBINATION_TEXTS,
                         "same", lambda v: setattr(self.inputs, "attribute_combination", v))
-                ui.label("Members with different context offsets predict different segments."
+                ui.label("Members with different context offsets or in-split offsets predict"
+                         " different segments."
                          " With all segments or attributes, a member that does not predict one"
                          " counts as invalid, so an attribute that only one member predicts is"
                          " that member's prediction.").classes("muted")
@@ -306,43 +306,3 @@ class EnsembleForm:
                                                                self._on_create_clicked)
                     self._status_label = ui.label().classes("muted")
                 self._result_html = ui.html("", sanitize=False)
-
-
-async def _create(archive: ModelArchive, context: DatasetContext, plan: EnsemblePlan, *,
-                  method_name: str | None, method_display_name: str | None, seed: int | None,
-                  segment_combination: ie.MemberCombination,
-                  attribute_combination: ie.MemberCombination, description: str | None,
-                  actor: str) -> list[Submission]:
-    """Makes the ensemble files (`ensembles.prepare_ensemble`), asks the user to confirm the
-    changes, if any, and stores them.
-
-    Args:
-        method_name, method_display_name, segment_combination, attribute_combination,
-            description: See `ensembles.prepare_ensemble`.
-        actor: The name of the signed-in account.
-
-    Returns:
-        The new submissions, or [] if the user cancelled, closed the page, or the server is
-        stopping.
-
-    Raises:
-        ValueError: See `ensembles.prepare_ensemble` and
-            `archive.ModelArchive.apply_model_update`.
-    """
-    client = ui.context.client
-    update = await run.io_bound(prepare_ensemble, archive, context, plan,
-                                method_name=method_name, method_display_name=method_display_name,
-                                seed=seed, segment_combination=segment_combination,
-                                attribute_combination=attribute_combination,
-                                description=description)
-    if update is None:  # The server is stopping.
-        return []
-    try:
-        if client.is_deleted:
-            return []
-        if update.confirmations and not await confirm_changes(
-                f"Ensemble {update.label} on {update.dataset}", update.confirmations, "Store"):
-            return []
-        return await run.io_bound(archive.apply_model_update, update, submitter=actor) or []
-    finally:
-        discard_model_update(update)  # The files that are not moved into the archive.

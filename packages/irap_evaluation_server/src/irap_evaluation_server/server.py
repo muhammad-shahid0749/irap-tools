@@ -16,6 +16,9 @@ from .archive import ModelArchive
 from .config import load_server_config
 from .datasets import load_dataset_contexts
 from .display_settings import DisplaySettingsStore
+from .download_access import DownloadAccessStore
+from .download_catalog import DownloadCatalog
+from .label_reviews import LabelReviewStore
 from .prediction_analysis import AlignedPredictionsCache
 from .scoring import ScoreStore
 from .scoring_worker import ScoringWorker
@@ -31,7 +34,7 @@ _STORAGE_SECRET_LENGTH = 64
 
 
 def _load_storage_secret(data_dir: Path) -> str:
-    """Loads the key of NiceGUI's session cookies, created on first use, so that the
+    """Load the key of NiceGUI's session cookies, created on first use, so that the
     per-browser storage (e.g. the signed-in account) survives restarts.
 
     Raises:
@@ -54,8 +57,8 @@ def _load_storage_secret(data_dir: Path) -> str:
 
 def _download_libraries(vendor_dir: Path, files: T.Iterable[LibraryFile], name: str,
                         consequence: str) -> str | None:
-    """Downloads the files of libraries (`ensure_library_files`) and returns None, or prints why
-    they could not be downloaded and returns an error message for the pages.
+    """Download the files of libraries (`ensure_library_files`) and return None, or print why
+    they could not be downloaded and return an error message for the pages.
 
     Args:
         name: The subject of the messages, e.g. 'The map libraries'.
@@ -82,10 +85,11 @@ def main(argv: list[str] | None = None) -> None:
 
     from .components.account_sessions import AccountSessions
     from .components.request_checks import SameOriginMiddleware
-    from .components.routes import REGISTER_PATH, VENDOR_PATH
+    from .components.routes import REGISTER_PAGE_PATH, VENDOR_PATH
     from .pages.accounts import register_accounts_page
     from .pages.action_log import register_action_log_page
     from .pages.analysis import register_analysis_page
+    from .pages.datasets import register_datasets_page
     from .pages.method import register_method_page
     from .pages.methodology import register_methodology_page
     from .pages.model import register_model_page
@@ -106,6 +110,9 @@ def main(argv: list[str] | None = None) -> None:
     archive = ModelArchive(config.data_dir)
     if num_removed := archive.remove_uploads():
         print(f"Removed {num_removed} unfinished uploads.")
+    if unconfigured := sorted({m.dataset for m in archive.list_models()} - set(dataset_contexts)):
+        print(f"Warning: the archive has models of the datasets {unconfigured}, which are not in"
+              f" the configuration. They are neither scored nor shown.")
     scoring_worker = ScoringWorker(archive, ScoreStore(config.data_dir), dataset_contexts)
     # Scores what is new or out of date, e.g. after a metadata update, in the background.
     scoring_worker.update_all_submissions()
@@ -115,20 +122,29 @@ def main(argv: list[str] | None = None) -> None:
 
     accounts = AccountStore(config.data_dir)
     if not accounts.has_accounts():
-        print(f"There are no accounts yet. The first to register at {REGISTER_PATH} becomes the"
-              f" admin.")
+        print(f"There are no accounts yet. The first to register at {REGISTER_PAGE_PATH} becomes"
+              f" the admin.")
     display_settings = DisplaySettingsStore(config.data_dir, accounts)
     display_settings.warn_about_unknown_metrics()
     sessions = AccountSessions(accounts)
     # The session cookie is also sent with the requests of pages on other hosts of the domain.
     app.add_middleware(SameOriginMiddleware)
+    download_access = DownloadAccessStore(accounts.database_path)
+    catalog = (None if config.downloads_dir is None
+               else DownloadCatalog(config.downloads_dir, dataset_contexts))
+    for dataset in () if catalog is None else catalog.offered_datasets:
+        if (problem := catalog.describe_problem(dataset)) is not None:
+            print(f"The download of {dataset} is not served: {problem}")
+    register_datasets_page(catalog, download_access, sessions, config.is_served_over_https)
     register_sign_in_pages(sessions)
-    register_accounts_page(sessions)
+    register_accounts_page(sessions, download_access,
+                           {n: c.config.download_levels for n, c in dataset_contexts.items()
+                            if c.config.download_levels})
     register_shown_metrics_page(display_settings, sessions)
     register_scores_page(dataset_contexts, scoring_worker, sessions, display_settings)
     register_analysis_page(dataset_contexts, scoring_worker,
-                           AlignedPredictionsCache(archive, scoring_worker.settings), map_error,
-                           sessions)
+                           AlignedPredictionsCache(archive, scoring_worker.settings),
+                           LabelReviewStore(config.data_dir), map_error, sessions)
     register_models_pages(archive, dataset_contexts, scoring_worker, sessions)
     register_model_page(archive, dataset_contexts, scoring_worker, sessions, display_settings)
     register_method_page(archive, dataset_contexts, scoring_worker, sessions, display_settings)

@@ -12,7 +12,7 @@ DEFAULT_FIT_MODE: FitMode = "fit_width"
 
 
 def load_image_cv2(path: str) -> np.ndarray:
-    """Loads an image as an HWC uint8 RGB ndarray."""
+    """Load an image as an HWC uint8 RGB ndarray."""
     return cv2.cvtColor(cv2.imread(path), cv2.COLOR_BGR2RGB)
 
 
@@ -57,7 +57,7 @@ def resize_to_cover(img_hwc: np.ndarray, target_wh: tuple[int, int]) -> np.ndarr
 
 
 def resize_to_width(img_hwc: np.ndarray, target_w: int) -> np.ndarray:
-    """Resizes an HWC ndarray to width `target_w`, preserving the aspect ratio.
+    """Resize an HWC ndarray to width `target_w`, preserving the aspect ratio.
 
     Uses Lanczos resampling via PIL. An image that already has the width is returned unchanged.
     """
@@ -76,7 +76,7 @@ def resize_to_width(img_hwc: np.ndarray, target_w: int) -> np.ndarray:
 def pad_or_crop_height(
     img_hwc: np.ndarray, target_h: int, fill_rgb: T.Sequence[int]
 ) -> np.ndarray:
-    """Centers an HWC ndarray vertically in `target_h` rows.
+    """Center an HWC ndarray vertically in `target_h` rows.
 
     A shorter image gets rows of `fill_rgb` above and below, a taller one is center-cropped.
     The extra row of an odd difference goes to the bottom, as in `center_crop`.
@@ -98,7 +98,7 @@ def fit_to_size(
     mode: FitMode = DEFAULT_FIT_MODE,
     fill_rgb: T.Sequence[int] = (0, 0, 0),
 ) -> np.ndarray:
-    """Fits an HWC ndarray to a target size.
+    """Fit an HWC ndarray to a target size.
 
     Args:
         img_hwc: The image.
@@ -128,10 +128,10 @@ def fit_to_size(
 
 
 def float_rgb_to_uint8(rgb: T.Sequence[float]) -> tuple[int, ...]:
-    """Converts an RGB color with channels in `[0, 1]` to a uint8 RGB color."""
+    """Convert an RGB color with channels in `[0, 1]` to a uint8 RGB color."""
     return tuple(int(round(float(c) * 255)) for c in rgb)
 
 
 def hwc_to_chw_float_tensor(img_hwc: np.ndarray) -> torch.Tensor:
-    """HWC uint8 ndarray → CHW float32 tensor in [0, 1]."""
+    """Convert an HWC uint8 ndarray to a CHW float32 tensor in [0, 1]."""
     return torch.from_numpy(img_hwc.transpose(2, 0, 1).astype(np.float32) / 255.0)
