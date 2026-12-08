@@ -15,7 +15,8 @@ import typing as T
 import numpy as np
 
 from .document import THEME_CSS, to_html_inline
-from ..metadata import IRAPMetadata, compute_split_labels, is_unlabeled_split
+from ..metadata import (IRAPMetadata, compute_preset_split_labels, get_split_group,
+                        is_unlabeled_split)
 from .statistics import DatasetStatistics, SelectionKind, SplitStatistics
 
 #: Categorical colors of the split groups (a labeled split and its `unlabeled_` split share
@@ -44,7 +45,7 @@ class SplitSegmentMap:
     Attributes:
         split: The split name.
         segment_ids: (N,) the segments of the split that have an image and labels (see
-            `irap_data.metadata.compute_split_labels`) and a location (see
+            `irap_data.metadata.compute_preset_split_labels`) and a location (see
             `irap_data.metadata.IRAPMetadata.segment_coordinates`), in `splits.json` order.
         coordinates: (N, 2) float64 latitudes and longitudes in degrees.
         is_selected: (N,) bool, whether each segment is in the selection.
@@ -63,8 +64,8 @@ class SplitSegmentMap:
 
     @property
     def group(self) -> str:
-        """The split without the `unlabeled_` prefix, e.g. 'train' for 'unlabeled_train'."""
-        return self.split.removeprefix("unlabeled_")
+        """The labeled split of the split group, e.g. 'train' for 'unlabeled_train'."""
+        return get_split_group(self.split)[0]
 
 
 def compute_split_segment_maps(
@@ -72,7 +73,7 @@ def compute_split_segment_maps(
     statistics: DatasetStatistics,
     selection: SelectionKind,
 ) -> tuple[SplitSegmentMap, ...]:
-    """Places the segments of each split of `statistics` on a map and marks those in `selection`.
+    """Place the segments of each split of `statistics` on a map and mark those in `selection`.
 
     The segments of an unlabeled split are selected as the loaders select them: all that have
     an image for the 'labeled' selection, and those with a complete context window for the
@@ -86,12 +87,10 @@ def compute_split_segment_maps(
     """
     if selection not in statistics.selections:
         raise ValueError(f"The statistics have no {selection!r} selection.")
-    allow_missing_attributes = statistics.preset.allow_missing_attributes
     coordinates = metadata.segment_coordinates
 
     def compute_split_map(split: SplitStatistics) -> SplitSegmentMap:
-        candidates = compute_split_labels(metadata, split.split,
-                                          allow_missing_attributes=allow_missing_attributes)
+        candidates = compute_preset_split_labels(metadata, statistics.dataset, split.split)
         # An unlabeled split has no 'labeled' selection. All its candidates are selected.
         selected = set(split.selection_to_segment_ids.get(selection, candidates))
         placed = tuple(sid for sid in candidates if sid in coordinates)
@@ -139,7 +138,7 @@ def _compose_notes(split_maps: T.Sequence[SplitSegmentMap]) -> list[str]:
 
 def to_segment_map_html(split_maps: T.Sequence[SplitSegmentMap], *, title: str,
                         description: str) -> str:
-    """An HTML page with an interactive map of the segments of `split_maps`.
+    """Render an HTML page with an interactive map of the segments of `split_maps`.
 
     A segment of a labeled split is a filled dot, one of an unlabeled split a ring, in the color
     of its split group. A segment that is not in the selection is faded. Each split is a layer

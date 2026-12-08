@@ -21,7 +21,7 @@ class AccountSessions:
         self.accounts = accounts
 
     def get_account(self) -> Account | None:
-        """Returns the signed-in account, or None for a visitor."""
+        """Return the signed-in account, or None for a visitor."""
         session = app.storage.user.get(_SESSION_KEY)
         if session is None:
             return None
@@ -32,7 +32,7 @@ class AccountSessions:
         return account
 
     def require_account_name(self) -> str:
-        """Returns the name of the signed-in account, e.g. as the actor of a change of an account,
+        """Return the name of the signed-in account, e.g. as the actor of a change of an account,
         whose permission the store checks (`AccountStore.set_permission`).
 
         Raises:
@@ -43,7 +43,7 @@ class AccountSessions:
         return account.name
 
     def require_writer_name(self) -> str:
-        """Returns the name of the signed-in account if it can write, as the actor of a change of
+        """Return the name of the signed-in account if it can write, as the actor of a change of
         the archive.
 
         Raises:

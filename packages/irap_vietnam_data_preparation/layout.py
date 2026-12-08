@@ -4,7 +4,12 @@ All Vietnam pipeline scripts take a single positional ``<data_dir>`` argument (t
 dataset root) and derive their inputs/outputs from these constants.
 """
 
+import re
 from pathlib import Path
+
+# The file name of a segment image, ``<video_dir>_seg<seg_id>.png``, with the groups
+# video_dir and seg_id.
+SEG_IMAGE_NAME_RE = re.compile(r"^(?P<video_dir>.*)_seg(?P<seg_id>\d+)\.png$", re.IGNORECASE)
 
 RAW_SUBDIR = "_raw"
 WORK_SUBDIR = "_work"
@@ -14,7 +19,6 @@ PATCH_ARCHIVES_TMP_SUBDIR = "patch_archives_tmp"
 
 RARS_SUBDIR_UNDER_RAW = "image_rars"
 ATTR_META_FILENAME = "attribute_metadata.json"
-CODING_TABLES_ZIP = "coding-tables.zip"
 CODING_TABLES_SUBDIR = "coding-tables"
 ROWS_PARQUET = "rows.parquet"
 PARSE_REPORT = "parse_report.json"
@@ -28,6 +32,45 @@ SEGMENT_ID_TO_DATA_PATHS_REL_FILENAME = "segment_id_to_data_paths_rel.json"
 SEGMENT_ID_TO_ROAD_DATA_FILENAME = "segment_id_to_road_data.json"
 ROAD_ID_TO_SEGMENT_ID_SEQUENCE_FILENAME = "road_id_to_segment_id_sequence.json"
 SPLITS_FILENAME = "splits.json"
+LABELED_SPLITS_CODING_TABLE = "labeled_splits_coding_table.xlsx"
+UNLABELED_SPLITS_CODING_TABLE = "unlabeled_splits_coding_table.xlsx"
+
+# The keys of splits.json: the names of the labeled splits, the names of the unlabeled splits,
+# which are the names of the labeled splits with the prefix, and UNLOCATED_SPLIT for the
+# unlabeled segments without a location.
+LABELED_SPLIT_NAMES = ("train", "val", "test")
+UNLABELED_SPLIT_PREFIX = "unlabeled_"
+UNLOCATED_SPLIT = "unlabeled_unlocated"
+
+
+def is_unlabeled_split(split: str) -> bool:
+    return split.startswith(UNLABELED_SPLIT_PREFIX)
+
+
+def seg_id_from_image_name(file_name: str) -> str | None:
+    """Return the seg_id of a segment image file name without leading zeros, or None."""
+    m = SEG_IMAGE_NAME_RE.match(file_name)
+    return str(int(m["seg_id"])) if m else None
+
+
+def video_dir_from_image_name(file_name: str) -> str | None:
+    """Return the video_dir of a segment image file name, or None.
+
+    The video folder an image belongs in is recoverable from its name alone,
+    independent of how deeply the image was wrapped inside its source archive.
+    """
+    m = SEG_IMAGE_NAME_RE.match(file_name)
+    return m["video_dir"] if m else None
+
+
+def index_images_by_seg_id(images_dir: Path) -> dict[str, list[Path]]:
+    """Index the segment images under *images_dir*, at any depth, by seg_id."""
+    index: dict[str, list[Path]] = {}
+    for path in sorted(images_dir.rglob("*.png")):
+        seg_id = seg_id_from_image_name(path.name)
+        if seg_id is not None:
+            index.setdefault(seg_id, []).append(path)
+    return index
 
 
 def raw_dir(data_dir: Path) -> Path:
@@ -62,12 +105,8 @@ def attr_meta_path(data_dir: Path) -> Path:
     return raw_dir(data_dir) / ATTR_META_FILENAME
 
 
-def coding_tables_zip_path(data_dir: Path) -> Path:
-    return raw_dir(data_dir) / CODING_TABLES_ZIP
-
-
 def coding_tables_dir(data_dir: Path) -> Path:
-    return work_dir(data_dir) / CODING_TABLES_SUBDIR
+    return raw_dir(data_dir) / CODING_TABLES_SUBDIR
 
 
 def rows_path(data_dir: Path) -> Path:
@@ -120,3 +159,11 @@ def road_id_to_segment_id_sequence_path(data_dir: Path) -> Path:
 
 def splits_path(data_dir: Path) -> Path:
     return metadata_dir(data_dir) / SPLITS_FILENAME
+
+
+def labeled_splits_coding_table_path(data_dir: Path) -> Path:
+    return work_dir(data_dir) / LABELED_SPLITS_CODING_TABLE
+
+
+def unlabeled_splits_coding_table_path(data_dir: Path) -> Path:
+    return work_dir(data_dir) / UNLABELED_SPLITS_CODING_TABLE

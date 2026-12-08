@@ -12,7 +12,7 @@ _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def is_same_origin(origin: str | None, host: str) -> bool:
-    """Returns whether a request with the `Origin` header `origin` comes from a page of `host`, the
+    """Return whether a request with the `Origin` header `origin` comes from a page of `host`, the
     `Host` header. Browsers send `Origin` with every POST, so a request without one is from
     another client, e.g. curl, which does not have the cookie of a user."""
     if origin is None:

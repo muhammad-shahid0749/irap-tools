@@ -15,8 +15,10 @@ import typing as T
 
 import irap_evaluation as ie
 import numpy as np
+from irap_evaluation.reports.evaluation_report import AGGREGATE_ATTRIBUTES
 
 from ..archive import get_description_summary
+from ..datasets import format_context_window
 from ..label_counts import AttributeLabelCounts
 from ..method_comparison import get_better_method
 from ..method_ranking import (
@@ -36,7 +38,6 @@ from ..methodology import (
     METRICS_SECTION,
 )
 from .formatting import (
-    format_context_offsets,
     make_link_html,
     make_method_link_html,
     make_model_link_html,
@@ -45,7 +46,7 @@ from .formatting import (
     make_title_attribute,
     make_truncated_name_html,
 )
-from .routes import get_methodology_path
+from .routes import get_methodology_section_path
 from .row_sorting import (
     RowSorting,
     SortColumn,
@@ -93,8 +94,8 @@ class ScoresScope:
         return make_model_link_html(model_id, text, self.split, self.attributes_query)
 
 
-def select_average_value(metric_name: str) -> ValueSelector:
-    return lambda values: values.averages.get(metric_name)
+def select_aggregate_value(metric_name: str) -> ValueSelector:
+    return lambda values: values.aggregates.get(metric_name)
 
 
 def select_attribute_value(metric_name: str, attribute: str) -> ValueSelector:
@@ -116,8 +117,8 @@ def _compute_row_interval(resamples: RowResamples, select_value: ValueSelector,
 
 
 def _make_methodology_link_html(section_id: str, text: str) -> str:
-    """Makes a link to a section of the Methodology page with an escaped text."""
-    return make_link_html(get_methodology_path(section_id), text)
+    """Make a link to a section of the Methodology page with an escaped text."""
+    return make_link_html(get_methodology_section_path(section_id), text)
 
 
 def _make_note_lines_html(*lines_html: str) -> str:
@@ -125,13 +126,13 @@ def _make_note_lines_html(*lines_html: str) -> str:
 
 
 def _make_different_sets_reason_html() -> str:
-    """Explains why the methods of a table are not compared on the same segments."""
+    """Explain why the methods of a table are not compared on the same segments."""
     segments = _make_methodology_link_html(EVALUATION_SETS_SECTION, "different segments")
     return f"since the methods are scored on {segments}"
 
 
 def _make_shading_note(axis: T.Literal["column", "row"]) -> str:
-    """Explains the shading (`CellHighlight.strength`).
+    """Explain the shading (`CellHighlight.strength`).
 
     Args:
         axis: Along which the values are compared with each other.
@@ -144,14 +145,14 @@ def _make_interval_link_html(confidence: float) -> str:
 
 
 def make_model_scores_note_html(confidence: float) -> str:
-    """Explains the intervals and the shading of `make_model_scores_html`."""
+    """Explain the intervals and the shading of `make_model_scores_html`."""
     return _make_note_lines_html(
         f"Below each value: its {_make_interval_link_html(confidence)}, which does not cover the"
         f" variation between seeds. {_make_shading_note('column')}")
 
 
 def make_method_scores_note_html(confidence: float, num_models: int) -> str:
-    """Explains the intervals and the shading of `make_method_scores_html`.
+    """Explain the intervals and the shading of `make_method_scores_html`.
 
     Args:
         num_models: The number of models of the mean.
@@ -164,12 +165,12 @@ def make_method_scores_note_html(confidence: float, num_models: int) -> str:
 
 
 def _is_single_model(row: MethodScores) -> bool:
-    """Returns whether the intervals of the row cover only one model (`_SINGLE_MODEL_NOTE`)."""
+    """Return whether the intervals of the row cover only one model (`_SINGLE_MODEL_NOTE`)."""
     return row.num_models == 1 and row.error is None
 
 
 def format_metric_value(value: float, num_decimals: int) -> str:
-    """Formats a value without a leading zero, e.g. '.123' or '-.123', or as 'NaN', '∞' or
+    """Format a value without a leading zero, e.g. '.123' or '-.123', or as 'NaN', '∞' or
     '-∞'."""
     if math.isnan(value):
         return "NaN"
@@ -181,45 +182,54 @@ def format_metric_value(value: float, num_decimals: int) -> str:
 
 
 def format_optional_metric_value(value: float | None, num_decimals: int) -> str:
-    """Formats a value like `format_metric_value`, or None as '–', e.g. a metric that a model
+    """Format a value like `format_metric_value`, or None as '–', e.g. a metric that a model
     lacks."""
     return "–" if value is None else format_metric_value(value, num_decimals)
 
 
 def format_signed_metric_value(value: float, num_decimals: int) -> str:
-    """Formats a value like `format_metric_value`, with '+' before a positive value, e.g. a
+    """Format a value like `format_metric_value`, with '+' before a positive value, e.g. a
     difference."""
     return ("+" if value > 0 else "") + format_metric_value(value, num_decimals)
 
 
-def _get_interval_text(interval: ie.BootstrapInterval | None,
+def _get_num_decimals(metric_name: str) -> tuple[int, int]:
+    """Return the numbers of decimals of the values of a metric and of the bounds of their
+    intervals: 1 and 1 for a count (`irap_evaluation.is_count_metric`), e.g. totnc_{R>0}, which is
+    an integer for a model, and 4 and 3 for other metrics."""
+    return (1, 1) if ie.is_count_metric(metric_name) else (4, 3)
+
+
+def _get_interval_text(interval: ie.BootstrapInterval | None, num_decimals: int,
                        is_signed: bool = False) -> tuple[str, str]:
-    """Returns the text of an interval, '–' for None, and a title that explains it ('' for
+    """Return the text of an interval, '–' for None, and a title that explains it ('' for
     none).
 
     Args:
+        num_decimals: The decimals of the bounds.
         is_signed: Whether the bounds have a sign, e.g. those of a difference.
     """
     if interval is None:
         return "–", ""
     format_bound = format_signed_metric_value if is_signed else format_metric_value
-    text = (f"{format_bound(interval.low, num_decimals=3)}–"
-            f"{format_bound(interval.high, num_decimals=3)}")
+    text = (f"{format_bound(interval.low, num_decimals=num_decimals)}–"
+            f"{format_bound(interval.high, num_decimals=num_decimals)}")
     if not interval.is_partially_undefined:
         return text, ""
     return text + "*", (f"Number of resamples left out, since the value is undefined:"
                         f" {interval.num_undefined}.")
 
 
-def _make_interval_html(interval: ie.BootstrapInterval | None) -> str:
-    text, title = _get_interval_text(interval)
+def _make_interval_html(interval: ie.BootstrapInterval | None, num_decimals: int) -> str:
+    text, title = _get_interval_text(interval, num_decimals)
     return f'<div class="interval"{make_title_attribute(title)}>{text}</div>'
 
 
 def make_value_cell_html(value: float | None, interval: ie.BootstrapInterval | None,
-                         note: str = "", highlight: CellHighlight | None = None,
+                         metric_name: str, note: str = "",
+                         highlight: CellHighlight | None = None,
                          difference_html: str = "") -> str:
-    """Makes a cell with the value and its interval, or '–' if the value is None.
+    """Make a cell with the value of a metric and its interval, or '–' if the value is None.
 
     Args:
         note: Shown instead of the interval, e.g. 'not predicted'.
@@ -228,9 +238,10 @@ def make_value_cell_html(value: float | None, interval: ie.BootstrapInterval | N
     """
     if value is None:
         return '<td class="number">–</td>'
+    num_value_decimals, num_interval_decimals = _get_num_decimals(metric_name)
     below = (f'<div class="interval">{html.escape(note)}</div>' if note
-             else _make_interval_html(interval)) + difference_html
-    text = format_metric_value(value, num_decimals=4)
+             else _make_interval_html(interval, num_interval_decimals)) + difference_html
+    text = format_metric_value(value, num_decimals=num_value_decimals)
     if highlight is not None and highlight.is_not_significantly_worse:
         text = f"<b>{text}</b>"
     # The shade is `--strength` in `styles.css`.
@@ -256,26 +267,29 @@ class ReferenceComparisons:
 
 
 def _make_comparison_note(comparisons: ReferenceComparisons, confidence: float) -> str:
-    """Explains the differences from the reference method."""
+    """Explain the differences from the reference method."""
     return (f"{_make_methodology_link_html(COMPARISONS_SECTION, 'Δ')}: the difference from"
             f" {html.escape(comparisons.reference.shown_method_name)}, with its {confidence:.0%}"
             f" confidence interval. better/worse: the interval excludes 0.")
 
 
 def _make_difference_html(difference: ie.MetricDifference, metric_name: str) -> str:
-    """Makes the difference of a value from that of the reference method, with its interval, and
+    """Make the difference of a value from that of the reference method, with its interval, and
     whether the value is clearly better or worse (`method_comparison.get_better_method`)."""
-    interval_text, title = _get_interval_text(difference.interval, is_signed=True)
+    num_value_decimals, num_interval_decimals = _get_num_decimals(metric_name)
+    interval_text, title = _get_interval_text(difference.interval, num_interval_decimals,
+                                              is_signed=True)
     better = get_better_method(difference.interval, metric_name)
     verdict = {"A": " <b>better</b>", "B": " <b>worse</b>", None: ""}[better]
     return (f'<div class="interval"{make_title_attribute(title)}>'
-            f"Δ {format_signed_metric_value(difference.difference, 4)} ({interval_text})"
+            f"Δ {format_signed_metric_value(difference.difference, num_value_decimals)}"
+            f" ({interval_text})"
             f"{verdict}</div>")
 
 
 def _make_method_label_html(row: MethodScores, comparisons: ReferenceComparisons | None,
                             scope: ScoresScope) -> str:
-    """Makes the shown method name as a link to the Method page, cut off with a tooltip if it is
+    """Make the shown method name as a link to the Method page, cut off with a tooltip if it is
     long (`truncated-name` in `styles.css`), and below it, whether it is the reference method,
     used the split of the scores (`method_ranking.describe_split_use`) or has a single model."""
     marks = []
@@ -298,7 +312,7 @@ def _make_compared_cells_html(rows: T.Sequence[MethodScores],
                               select_value: ValueSelector, metric_name: str, confidence: float,
                               is_tested: bool, comparisons: ReferenceComparisons | None,
                               notes: T.Sequence[str] | None = None) -> list[str]:
-    """Makes the cells of the values of rows that are compared with each other, with their
+    """Make the cells of the values of rows that are compared with each other, with their
     intervals and differences from the reference method.
 
     Args:
@@ -322,34 +336,34 @@ def _make_compared_cells_html(rows: T.Sequence[MethodScores],
                                        select_value)
         return "" if difference is None else _make_difference_html(difference, metric_name)
 
-    return [make_value_cell_html(v, _compute_cell_interval(r, confidence), note=n, highlight=h,
-                                 difference_html=get_difference_html(row))
+    return [make_value_cell_html(v, _compute_cell_interval(r, confidence), metric_name, note=n,
+                                 highlight=h, difference_html=get_difference_html(row))
             for row, v, r, n, h in zip(rows, values, resamples, notes or [""] * len(rows),
                                        highlights, strict=True)]
 
 
 def _make_seed_links_html(row: MethodScores, scope: ScoresScope) -> str:
-    """Makes a link to each model of a row, labeled by its seed."""
+    """Make a link to each model of a row, labeled by its seed."""
     return ", ".join(scope.make_model_link_html(m.submission.model.id,
                                                 m.submission.model.seed_label)
                      for m in row.scored_models)
 
 
 def _make_model_links_html(row: MethodScores, scope: ScoresScope) -> str:
-    """Makes the number of models, with a link to each, labeled by seed."""
+    """Make the number of models, with a link to each, labeled by seed."""
     return f'{row.num_models} <span class="muted">({_make_seed_links_html(row, scope)})</span>'
 
 
 def _make_row_cells_html(row: MethodScores, metric_cells: T.Iterable[str],
                          num_metrics: int) -> str:
-    """Makes the metric cells of a row, or one cell with its error across them."""
+    """Make the metric cells of a row, or one cell with its error across them."""
     if row.metrics is None:
         return f'<td colspan="{num_metrics}" class="error">{html.escape(row.error or "")}</td>'
     return "".join(metric_cells)
 
 
 def _are_tested(rows: T.Iterable[MethodScores]) -> bool:
-    """Returns whether the values of the rows are tested against the best
+    """Return whether the values of the rows are tested against the best
     (`compute_highlights`), which needs the rows with values on the same evaluation set
     (`method_scores.are_scored_on_same_set`)."""
     return are_scored_on_same_set(m for r in rows if r.metrics is not None for m in r.scored_models)
@@ -358,7 +372,7 @@ def _are_tested(rows: T.Iterable[MethodScores]) -> bool:
 def _make_method_notes_html(rows: T.Sequence[MethodScores], confidence: float,
                             axis: T.Literal["column", "row"], is_tested: bool,
                             comparisons: ReferenceComparisons | None) -> str:
-    """Explains a table of methods: their values and intervals, the highlights, which are tested
+    """Explain a table of methods: their values and intervals, the highlights, which are tested
     against the best if `is_tested` (`_are_tested`), the single models, and the differences from
     the reference method.
 
@@ -370,7 +384,7 @@ def _make_method_notes_html(rows: T.Sequence[MethodScores], confidence: float,
                 f" worse than the best.")
     else:
         bold = f"No bold, {_make_different_sets_reason_html()}."
-    lines = [(f"Values: means over the seeds of each method. Below each: its"
+    lines = [(f"Values: means over the models of each method. Below each: its"
               f" {_make_interval_link_html(confidence)}. {_make_shading_note(axis)} {bold}")]
     if any(_is_single_model(r) for r in rows):
         lines.append(_SINGLE_MODEL_NOTE)
@@ -379,38 +393,62 @@ def _make_method_notes_html(rows: T.Sequence[MethodScores], confidence: float,
     return _make_note_lines_html(*lines)
 
 
-def _make_notes_html(row: MethodScores) -> str:
+#: The most missing segments that the tooltip of a row's note lists (`_make_notes_html`).
+_MAX_NUM_LISTED_MISSING_SEGMENTS = 20
+
+
+def _make_notes_html(row: MethodScores, evaluation_set: str) -> str:
+    """Note the attributes and segments that the models of a row do not predict, and on the
+    model-compatible sets, the context offsets and in-split offsets of the models and the set
+    whose scores the row shows if it is a shared one.
+
+    Args:
+        evaluation_set: The name of the set of the table.
+    """
     notes = []
     if row.missing_attributes:
         title_attribute = make_title_attribute(", ".join(row.missing_attributes))
         notes.append(f"<span{title_attribute}>{len(row.missing_attributes)} not predicted</span>")
-    first_scores = row.scored_models[0].scores
-    if first_scores.evaluation_set == ie.MODEL_COMPATIBLE_SET_NAME:
-        notes.append(f"context offsets {format_context_offsets(first_scores.context_offsets)}")
+    if missing := row.missing_segment_ids:
+        listed = ie.format_examples(missing, max_num_shown=_MAX_NUM_LISTED_MISSING_SEGMENTS)
+        notes.append(f"<span{make_title_attribute(listed)}>{len(missing)} segments not"
+                     f" predicted</span>")
+    if evaluation_set == ie.MODEL_COMPATIBLE_SET_NAME:
+        offsets = "; ".join(dict.fromkeys(
+            format_context_window(m.submission.context_offsets, m.submission.in_split_offsets)
+            for m in row.scored_models))
+        scored_set = row.scored_models[0].scores.evaluation_set
+        notes.append(f"context offsets {offsets}" + (
+            "" if scored_set == evaluation_set else f" (the {scored_set} set)"))
     return "<br>".join(notes)
 
 
 def _make_sortable_metric_header_html(metric_name: str, is_sorted: bool) -> str:
-    """Makes the header of a metric column with a `data-sort` attribute (`make_method_table_html`)
+    """Make the header of a metric column with a `data-sort` attribute (`make_method_table_html`)
     and the description of the metric as its tooltip."""
+    # Escaped, since a class condition can have '<' or '>', e.g. totnc_{R>0}.
+    escaped_name = html.escape(metric_name)
     return (f'<th class="number sortable{" sorted" if is_sorted else ""}"'
-            f' data-sort="{metric_name}"{make_title_attribute(ie.describe_metric(metric_name))}>'
-            f'{metric_name}{" ▾" if is_sorted else ""}</th>')
+            f' data-sort="{escaped_name}"{make_title_attribute(ie.describe_metric(metric_name))}>'
+            f'{escaped_name}{" ▾" if is_sorted else ""}</th>')
 
 
 def make_method_table_html(rows: T.Sequence[MethodScores],
                            method_to_resamples: T.Mapping[str, RowResamples], confidence: float,
                            metric_names: T.Sequence[str], sort_metric: str, scope: ScoresScope,
+                           evaluation_set: str,
                            comparisons: ReferenceComparisons | None = None) -> str:
-    """Makes a table of method rows × attribute averages.
+    """Make a table of method rows × attribute aggregates.
 
     The metric headers have a `data-sort` attribute with the metric name, for a click handler.
 
     Args:
+        evaluation_set: The name of the set that the rows are scored on
+            (`scoring.SubmissionScoring.get_scores`).
         method_to_resamples: Method name -> its resampled values of `metric_names`, or None.
         confidence: The confidence of the intervals.
-        metric_names: The attribute averages of the columns, e.g. the shown ones
-            (`ShownMetrics.average_names`).
+        metric_names: The attribute aggregates of the columns, e.g. the shown ones
+            (`ShownMetrics.aggregate_names`).
         scope: For the links to the methods and models, and the marks of the methods that used
             the split.
         comparisons: The comparisons with a reference method, or None.
@@ -422,7 +460,7 @@ def make_method_table_html(rows: T.Sequence[MethodScores],
     row_resamples = [method_to_resamples.get(r.method_name) for r in rows]
     is_tested = _are_tested(rows)
     metric_columns = [
-        _make_compared_cells_html(rows, row_resamples, select_average_value(n), n, confidence,
+        _make_compared_cells_html(rows, row_resamples, select_aggregate_value(n), n, confidence,
                                   is_tested=is_tested, comparisons=comparisons)
         for n in metric_names]
     html_rows = []
@@ -433,15 +471,16 @@ def make_method_table_html(rows: T.Sequence[MethodScores],
         html_rows.append(f"<tr><td>{_make_method_label_html(row, comparisons, scope)}</td>"
                          f"<td>{_make_model_links_html(row, scope)}</td>{cells}"
                          f"<td>{html.escape(', '.join(row.submitters))}</td>"
-                         f"<td>{_make_notes_html(row)}</td><td>{description}</td></tr>")
+                         f"<td>{_make_notes_html(row, evaluation_set)}</td>"
+                         f"<td>{description}</td></tr>")
     return (make_table_html_from_header(header, html_rows)
             + _make_method_notes_html(rows, confidence, "column", is_tested, comparisons))
 
 
-def get_per_attribute_table_metric_names(metric_name: str) -> tuple[str, str]:
-    """Returns the metrics of `make_per_attribute_table_html` of `metric_name`, e.g. for
-    `ScoringWorker.get_method_resamples`: the metric and its attribute average."""
-    return metric_name, ie.get_attribute_average_name(metric_name)
+def get_per_attribute_table_metric_names(aggregate_name: str) -> tuple[str, str]:
+    """Return the metrics of `make_per_attribute_table_html` of an attribute aggregate, e.g. for
+    `ScoringWorker.get_method_resamples`: its per-attribute metric and the aggregate."""
+    return ie.parse_metric_name(aggregate_name).name, aggregate_name
 
 
 @dc.dataclass(frozen=True)
@@ -491,7 +530,7 @@ def _is_label_count_hidden(column: _LabelCountColumn, shows_class_counts: bool) 
 
 def _make_label_count_cells_html(counts: AttributeLabelCounts | None,
                                  shows_class_counts: bool) -> str:
-    """Makes the label count cells of an attribute, with '–' for counts that are None, undefined
+    """Make the label count cells of an attribute, with '–' for counts that are None, undefined
     or hidden."""
     def format_count(column: _LabelCountColumn) -> str:
         is_hidden = _is_label_count_hidden(column, shows_class_counts)
@@ -504,7 +543,7 @@ def _make_label_count_cells_html(counts: AttributeLabelCounts | None,
 def _make_label_count_note(split: str,
                            attribute_to_label_counts: T.Mapping[str, AttributeLabelCounts] | None,
                            shows_class_counts: bool) -> str:
-    """Explains the label count columns, and why some are '–' (`_make_label_count_cells_html`)."""
+    """Explain the label count columns, and why some are '–' (`_make_label_count_cells_html`)."""
     columns = _make_methodology_link_html(
         METRICS_SECTION, ", ".join(c.header for c in _LABEL_COUNT_COLUMNS))
     if attribute_to_label_counts is None:
@@ -531,7 +570,7 @@ def _get_per_attribute_table_sort_columns(
         rows: T.Iterable[MethodScores], metric_name: str,
         attribute_to_label_counts: T.Mapping[str, AttributeLabelCounts] | None,
         shows_class_counts: bool) -> dict[str, SortColumn[str]]:
-    """Returns the columns of `make_per_attribute_table_html` that its attribute rows can be
+    """Return the columns of `make_per_attribute_table_html` that its attribute rows can be
     sorted by, by their keys in a row sort (`row_sorting`): the label counts that are shown,
     smallest first, and the methods with values of the metric, worst first. A hidden label count
     is left out, since the order of the attributes would reveal it.
@@ -554,14 +593,14 @@ def _get_per_attribute_table_sort_columns(
 
 def make_per_attribute_table_html(
         rows: T.Sequence[MethodScores], method_to_resamples: T.Mapping[str, RowResamples],
-        confidence: float, metric_name: str, scope: ScoresScope,
+        confidence: float, aggregate_name: str, scope: ScoresScope,
         attribute_to_label_counts: T.Mapping[str, AttributeLabelCounts] | None,
         shows_class_counts: bool, comparisons: ReferenceComparisons | None = None,
         attribute_sort: str = "") -> str:
-    """Makes a table of attribute rows × method columns of one per-attribute metric, for the rows
-    without an error, in their order. The first row has the attribute average of the metric.
-    Before the method columns, label count columns describe the evaluation set of the methods
-    (`label_counts.AttributeLabelCounts`).
+    """Make a table of attribute rows × method columns of the per-attribute metric of an
+    attribute aggregate, for the rows without an error, in their order. The first row has the
+    aggregate, e.g. the average or the total. Before the method columns, label count columns
+    describe the evaluation set of the methods (`label_counts.AttributeLabelCounts`).
 
     The attribute rows can be sorted by a label count or a method
     (`_get_per_attribute_table_sort_columns`), by a click on its header (`row_sorting`).
@@ -569,7 +608,8 @@ def make_per_attribute_table_html(
     Args:
         rows: Over the same attribute subset.
         method_to_resamples: Method name -> its resampled values of
-            `get_per_attribute_table_metric_names(metric_name)`, or None.
+            `get_per_attribute_table_metric_names(aggregate_name)`, or None.
+        aggregate_name: The attribute aggregate, e.g. amF1 for the table of mF1.
         scope: For the links to the methods, and the marks of the methods that used the split.
         attribute_to_label_counts: Attribute -> its label counts in the evaluation set of the
             rows, for the attributes of the rows, or None if the rows are scored on different
@@ -587,18 +627,23 @@ def make_per_attribute_table_html(
         raise ValueError(f"The rows must be over one attribute subset, not {len(subsets)}.")
     [attributes] = subsets
     rows = [r for r in rows if r.metrics is not None]
+    parsed = ie.parse_metric_name(aggregate_name)
+    if not parsed.is_attribute_aggregate:
+        raise ValueError(f"{aggregate_name!r} is not an attribute aggregate.")
+    metric_name = parsed.name
     sorting = RowSorting(
         _get_per_attribute_table_sort_columns(rows, metric_name, attribute_to_label_counts,
                                               shows_class_counts), attribute_sort)
     row_resamples = [method_to_resamples.get(r.method_name) for r in rows]
     is_tested = _are_tested(rows)
-    average_name = ie.get_attribute_average_name(metric_name)
-    average_cells = _make_compared_cells_html(
-        rows, row_resamples, select_average_value(average_name), average_name, confidence,
+    aggregate_cells = _make_compared_cells_html(
+        rows, row_resamples, select_aggregate_value(aggregate_name), aggregate_name, confidence,
         is_tested=is_tested, comparisons=comparisons)
-    html_rows = [f"<tr><td{make_title_attribute(ie.describe_metric(average_name))}>Average</td>"
+    aggregate_title = make_title_attribute(ie.describe_metric(aggregate_name))
+    html_rows = [f"<tr><td{aggregate_title}>"
+                 f"{AGGREGATE_ATTRIBUTES[parsed.attribute_aggregation].capitalize()}</td>"
                  f'<td colspan="{len(_LABEL_COUNT_COLUMNS)}"></td>'
-                 f"{''.join(average_cells)}</tr>"]
+                 f"{''.join(aggregate_cells)}</tr>"]
     for attribute in sorting.sort(attributes):
         label_count_cells = _make_label_count_cells_html(
             None if attribute_to_label_counts is None else attribute_to_label_counts[attribute],
@@ -625,21 +670,22 @@ def make_per_attribute_table_html(
             + _make_method_notes_html(rows, confidence, "row", is_tested, comparisons))
 
 
-def _make_row_value_cell_html(row: MethodScores, resamples: RowResamples, average_name: str,
+def _make_row_value_cell_html(row: MethodScores, resamples: RowResamples, aggregate_name: str,
                               confidence: float) -> str:
-    """Makes the cell of an attribute average of a row, with its interval, without shading."""
-    select_value = select_average_value(average_name)
+    """Make the cell of an attribute aggregate of a row, with its interval, without shading."""
+    select_value = select_aggregate_value(aggregate_name)
     return make_value_cell_html(_select_row_value(row.metrics, select_value),
-                                _compute_row_interval(resamples, select_value, confidence))
+                                _compute_row_interval(resamples, select_value, confidence),
+                                aggregate_name)
 
 
 def _get_nums_invalid(scores: MethodScores, attributes: T.Iterable[str]) -> list[int]:
-    """Returns the number of invalid predictions of each model for each of the attributes."""
+    """Return the number of invalid predictions of each model for each of the attributes."""
     return [m.scores.num_invalid[a] for m in scores.scored_models for a in attributes]
 
 
 def _format_num_invalid(scores: MethodScores, attributes: T.Sequence[str]) -> str:
-    """Formats the number of invalid predictions of the attributes, the mean over the models and
+    """Format the number of invalid predictions of the attributes, the mean over the models and
     the attributes if there are several."""
     counts = _get_nums_invalid(scores, attributes)
     return str(counts[0]) if len(counts) == 1 else f"{sum(counts) / len(counts):.1f}"
@@ -653,7 +699,7 @@ _NUM_INVALID_SORT_KEY = "invalid"
 def _make_attribute_scores_table_html(scores: MethodScores, resamples: RowResamples,
                                      confidence: float, metric_names: T.Sequence[str],
                                      attribute_sort: str = "") -> str:
-    """Makes a table of the metrics and invalid predictions of each attribute of a subset, of one
+    """Make a table of the metrics and invalid predictions of each attribute of a subset, of one
     model or the mean over the models of a method. The attributes are compared with each other
     in each metric column, without tests against the best (bold), which are meant for comparing
     methods. The first row has the attribute averages and the mean number of invalid predictions,
@@ -690,12 +736,12 @@ def _make_attribute_scores_table_html(scores: MethodScores, resamples: RowResamp
         highlights = compute_highlights(values, None, ie.is_lower_better(n))
         intervals = [_compute_row_interval(resamples, select_attribute_value(n, a), confidence)
                      for a in attributes]
-        metric_columns.append([make_value_cell_html(v, i, highlight=h)
+        metric_columns.append([make_value_cell_html(v, i, n, highlight=h)
                                for v, i, h in zip(values, intervals, highlights)])
     average_cells = [_make_row_value_cell_html(scores, resamples,
                                                ie.get_attribute_average_name(n), confidence)
                      for n in metric_names]
-    average_title = make_title_attribute(ie.describe_attribute_average("the metric"))
+    average_title = make_title_attribute(ie.describe_attribute_aggregate("the metric", "a"))
     attribute_rows = [f"<tr><td{average_title}>Average</td>{''.join(average_cells)}"
                       f'<td class="number">{_format_num_invalid(scores, attributes)}</td></tr>']
     for attribute, metric_cells in zip(attributes, zip(*metric_columns)):
@@ -707,7 +753,7 @@ def _make_attribute_scores_table_html(scores: MethodScores, resamples: RowResamp
     invalid_header = ("Invalid predictions" if scores.num_models == 1
                       else "Invalid predictions (mean)")
     headers = [sorting.make_unsorted_header_html("Attribute"),
-               *(sorting.make_column_header_html(n, ie.describe_metric(n), n)
+               *(sorting.make_column_header_html(html.escape(n), ie.describe_metric(n), n)
                  for n in metric_names),
                sorting.make_column_header_html(invalid_header, "", _NUM_INVALID_SORT_KEY)]
     return make_table_html_from_header("".join(headers), attribute_rows)
@@ -715,8 +761,8 @@ def _make_attribute_scores_table_html(scores: MethodScores, resamples: RowResamp
 
 def make_model_scores_html(scores: MethodScores, resamples: RowResamples, confidence: float,
                            shown_metrics: ShownMetrics, attribute_sort: str = "") -> str:
-    """Makes the tables of the scores of one model over a subset of the attributes: the attribute
-    averages, and the metrics and invalid predictions of each attribute
+    """Make the tables of the scores of one model over a subset of the attributes: the attribute
+    aggregates, and the metrics and invalid predictions of each attribute
     (`_make_attribute_scores_table_html`). `make_model_scores_note_html` explains them.
 
     Args:
@@ -728,13 +774,15 @@ def make_model_scores_html(scores: MethodScores, resamples: RowResamples, confid
     """
     if scores.metrics is None:
         return f'<div class="error">{html.escape(scores.error or "")}</div>'
-    average_rows = [f"<tr><td{make_title_attribute(ie.describe_metric(n))}>{n}</td>"
-                    f"{_make_row_value_cell_html(scores, resamples, n, confidence)}</tr>"
-                    for n in shown_metrics.average_names if n in scores.metrics.averages]
-    average_table = make_table_html(["Average", "Value"], average_rows, number_headers=["Value"])
+    aggregate_rows = [f"<tr><td{make_title_attribute(ie.describe_metric(n))}>"
+                      f"{html.escape(n)}</td>"
+                      f"{_make_row_value_cell_html(scores, resamples, n, confidence)}</tr>"
+                      for n in shown_metrics.aggregate_names if n in scores.metrics.aggregates]
+    aggregate_table = make_table_html(["Metric", "Value"], aggregate_rows,
+                                      number_headers=["Value"])
     attribute_table = _make_attribute_scores_table_html(
         scores, resamples, confidence, shown_metrics.attribute_table_names, attribute_sort)
-    return f'<div class="score-tables">{average_table}{attribute_table}</div>'
+    return f'<div class="score-tables">{aggregate_table}{attribute_table}</div>'
 
 
 def make_method_scores_html(method_scores: MethodScores, method_resamples: RowResamples,
@@ -742,8 +790,8 @@ def make_method_scores_html(method_scores: MethodScores, method_resamples: RowRe
                             seed_resamples: T.Sequence[RowResamples], confidence: float,
                             shown_metrics: ShownMetrics, scope: ScoresScope,
                             attribute_sort: str = "") -> str:
-    """Makes the tables of the scores of a method over a subset of the attributes: the attribute
-    averages of the mean over its models and of each model alone (`_make_seed_table_html`), and
+    """Make the tables of the scores of a method over a subset of the attributes: the attribute
+    aggregates of the mean over its models and of each model alone (`_make_seed_table_html`), and
     the metrics and invalid predictions of each attribute of the mean
     (`_make_attribute_scores_table_html`), unless the mean has an error.
     `make_method_scores_note_html` explains them.
@@ -754,7 +802,7 @@ def make_method_scores_html(method_scores: MethodScores, method_resamples: RowRe
         seed_scores: `method_scores.compute_method_scores` of each model alone, in the order of the
             rows.
         seed_resamples: The resampled values of each of `seed_scores` of the shown attribute
-            averages, or None.
+            aggregates, or None.
         confidence: The confidence of the intervals.
         shown_metrics: The metrics of the tables.
         scope: For the links to the models.
@@ -762,13 +810,13 @@ def make_method_scores_html(method_scores: MethodScores, method_resamples: RowRe
     """
     seed_table = _make_seed_table_html(method_scores, method_resamples, seed_scores,
                                        seed_resamples, confidence,
-                                       shown_metrics.average_names, scope)
+                                       shown_metrics.aggregate_names, scope)
     tables_html = f"<div>{seed_table}</div>"
     if method_scores.metrics is not None:
         attribute_table = _make_attribute_scores_table_html(
             method_scores, method_resamples, confidence, shown_metrics.attribute_table_names,
             attribute_sort)
-        tables_html += f'<div><div class="muted">Mean over the seeds</div>{attribute_table}</div>'
+        tables_html += f'<div><div class="muted">Mean over the models</div>{attribute_table}</div>'
     return f'<div class="score-tables">{tables_html}</div>'
 
 
@@ -776,8 +824,8 @@ def _make_seed_table_html(method_scores: MethodScores, method_resamples: RowResa
                           seed_scores: T.Sequence[MethodScores],
                           seed_resamples: T.Sequence[RowResamples], confidence: float,
                           metric_names: T.Sequence[str], scope: ScoresScope) -> str:
-    """Makes a table of the mean over the models of a method and of each model alone (labeled by
-    seed, with a link) × the attribute averages `metric_names`. The models are compared with each
+    """Make a table of the mean over the models of a method and of each model alone (labeled by
+    seed, with a link) × the attribute aggregates `metric_names`. The models are compared with each
     other in each column, without tests against the best (bold), which are meant for comparing
     methods. The mean is not shaded.
 
@@ -786,7 +834,7 @@ def _make_seed_table_html(method_scores: MethodScores, method_resamples: RowResa
     mean_cells = [_make_row_value_cell_html(method_scores, method_resamples, n, confidence)
                   for n in metric_names]
     seed_columns = [
-        _make_compared_cells_html(seed_scores, seed_resamples, select_average_value(n), n,
+        _make_compared_cells_html(seed_scores, seed_resamples, select_aggregate_value(n), n,
                                   confidence, is_tested=False, comparisons=None)
         for n in metric_names]
     num_metrics = len(metric_names)

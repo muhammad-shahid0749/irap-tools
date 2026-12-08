@@ -8,12 +8,12 @@ import irap_evaluation as ie
 import numpy as np
 import pytest
 from irap_evaluation.reports.evaluation_report import to_labeled_metric_values
-from synthetic_vietnam import SPLIT, make_predictions, to_hard_predictions
+from synthetic_vietnam import DATASET, SPLIT, make_predictions, to_hard_predictions
 
 from irap_evaluation_server.archive import ModelArchive
 from irap_evaluation_server.method_scores import select_scored_models
 from irap_evaluation_server.scoring import score_predictions
-from irap_evaluation_server.uploads import apply_upload, plan_upload
+from irap_evaluation_server.uploads import plan_upload
 
 #: The second split of the `two_split_contexts` fixture.
 OTHER_SPLIT = "test"
@@ -23,21 +23,21 @@ def with_split(predictions: ie.Predictions, split: str) -> ie.Predictions:
     return dc.replace(predictions, header=dc.replace(predictions.header, split=split))
 
 
-def with_context_offsets(predictions: ie.Predictions,
-                         context_offsets: tuple[int, ...]) -> ie.Predictions:
-    return dc.replace(predictions,
-                      header=dc.replace(predictions.header, context_offsets=context_offsets))
+def with_context_offsets(predictions: ie.Predictions, context_offsets: tuple[int, ...],
+                         in_split_offsets: tuple[int, ...] = ()) -> ie.Predictions:
+    return dc.replace(predictions, header=dc.replace(
+        predictions.header, context_offsets=context_offsets, in_split_offsets=in_split_offsets))
 
 
 def with_model(predictions: ie.Predictions, **changes) -> ie.Predictions:
-    """Returns the predictions with changed fields of their `irap_evaluation.ModelInfo`."""
+    """Return the predictions with changed fields of their `irap_evaluation.ModelInfo`."""
     header = predictions.header
     return dc.replace(predictions,
                       header=dc.replace(header, model=dc.replace(header.model, **changes)))
 
 
 def assert_close(a, b, label=""):
-    """Asserts that metric values, intervals or floats are equal, with NaN equal to NaN."""
+    """Assert that metric values, intervals or floats are equal, with NaN equal to NaN."""
     if isinstance(a, ie.MetricValues):
         a, b = to_labeled_metric_values(a), to_labeled_metric_values(b)
         assert a.keys() == b.keys()
@@ -53,7 +53,7 @@ def assert_close(a, b, label=""):
 
 
 def assert_intervals_close(actual, expected):
-    """Asserts that intervals from the stored float32 resamples equal those of irap_evaluation,
+    """Assert that intervals from the stored float32 resamples equal those of irap_evaluation,
     up to the float32 rounding, for the metrics of `actual`. The rounding of the model values is
     amplified in a method's values by the Student-t draws (`combine_model_resamples`), e.g.
     about 9 times at the 97.5 % quantile of t(1) for 2 models."""
@@ -66,8 +66,8 @@ def assert_intervals_close(actual, expected):
 
 
 def score_and_get_models(worker, submission_ids, evaluation_set="reference"):
-    """Scores the submissions with the worker. Returns the scored models of all submissions."""
-    worker.update_submissions([worker.archive.get_submission(i) for i in submission_ids])
+    """Score the submissions with the worker. Return the scored models of all submissions."""
+    worker.enqueue_submissions(submission_ids)
     worker.run_pending()
     submissions = worker.archive.list_submissions()
     return select_scored_models(submissions, worker.get_current_scorings(submissions),
@@ -82,9 +82,9 @@ def score_submission_again(worker, submission, evaluation_set):
 
 def make_model(dataset_contexts, name="m", model_seed=0, random_seed=0,
                drop_attribute=None, is_hard=False, training_splits=()) -> ie.Predictions:
-    """Makes predictions of a model on `SPLIT`, without `drop_attribute`, and hard if
+    """Make predictions of a model on `SPLIT`, without `drop_attribute`, and hard if
     `is_hard`."""
-    metadata = dataset_contexts["vietnam"].metadata
+    metadata = dataset_contexts[DATASET].metadata
     predictions = make_predictions(metadata.vocabulary, list(metadata.splits[SPLIT]), name=name,
                                    seed=random_seed, model_seed=model_seed,
                                    training_splits=training_splits)
@@ -104,17 +104,18 @@ def write_upload(archive: ModelArchive, predictions: ie.Predictions) -> Path:
 
 
 def add_model(archive, dataset_contexts, predictions, description=None):
-    """Uploads and stores predictions, replacing the submission of their split, if any.
-    Returns the new submission."""
+    """Upload and store predictions, replacing the submission of their split, if any.
+    Return the new submission."""
     planned = plan_upload(archive, dataset_contexts, write_upload(archive, predictions),
-                          file_name="model.parquet", description=description)
-    [submission] = apply_upload(archive, planned, submitter="Al")
+                          file_name="model.parquet", missing_segment_policy="invalid",
+                          description=description)
+    [submission] = planned.apply(archive, submitter="Al")
     return submission
 
 
 def add_models_of_different_context_offsets(archive, dataset_contexts):
-    """Adds a model of each of the methods "m" and "n", whose context offsets differ, so that
-    their model-compatible sets differ. Returns the submissions."""
+    """Add a model of each of the methods "m" and "n", whose context offsets differ, so that
+    their model-compatible sets differ. Return the submissions."""
     return [add_model(archive, dataset_contexts,
                       with_context_offsets(make_model(dataset_contexts, name), offsets))
             for name, offsets in (("m", (0, -1)), ("n", (0, -2)))]

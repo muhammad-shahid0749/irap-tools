@@ -32,7 +32,7 @@ class AttributeLabelCounts:
 
 def count_attribute_labels(evaluation_set: ie.EvaluationSet,
                            attributes: T.Iterable[str]) -> dict[str, AttributeLabelCounts]:
-    """Counts the labels of each attribute in an evaluation set.
+    """Count the labels of each attribute in an evaluation set.
 
     Raises:
         ValueError: See `irap_data.metadata.compute_num_segments_per_class`.

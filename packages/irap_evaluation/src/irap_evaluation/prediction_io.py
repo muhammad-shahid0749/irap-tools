@@ -3,6 +3,7 @@
 `docs/prediction_format.md` specifies the file layout.
 """
 
+import contextlib
 import json
 import typing as T
 from pathlib import Path
@@ -41,6 +42,7 @@ def _to_header_json_dict(predictions: Predictions) -> dict[str, T.Any]:
         "dataset": header.dataset,
         "split": header.split,
         "context_offsets": None if offsets is None else list(offsets),
+        "in_split_offsets": list(header.in_split_offsets),
         "model": header.model.to_json_dict(),
         "attribute_to_irap_codes": {attr: list(codes)
                                     for attr, codes in predictions.attribute_to_irap_codes.items()},
@@ -56,7 +58,7 @@ def _is_string_list(value: T.Any) -> bool:
 
 
 def _from_model_json_dict(d: T.Any) -> ModelInfo:
-    """Parses the object of `ModelInfo.to_json_dict`, ignoring unknown fields.
+    """Parse the object of `ModelInfo.to_json_dict`, ignoring unknown fields.
 
     Raises:
         PredictionFormatError: If it is malformed.
@@ -67,19 +69,23 @@ def _from_model_json_dict(d: T.Any) -> ModelInfo:
             and "training_splits" in d
             and (d["training_splits"] is None or _is_string_list(d["training_splits"]))
             and _is_string_list(d.get("early_stopping_splits"))
+            and (d.get("other_training_datasets") is None
+                 or _is_string_list(d["other_training_datasets"]))
             and isinstance(d.get("details"), (dict, type(None)))):
         raise PredictionFormatError(
             "'model' must be an object with a string 'method_name', 'training_splits' (an array"
             " of split names, or null if unknown), 'early_stopping_splits' (an array of split"
-            " names), an optional string 'method_display_name', an optional integer 'seed' and"
-            " an optional object 'details'.")
+            " names), an optional string 'method_display_name', an optional integer 'seed', an"
+            " optional array of dataset names 'other_training_datasets' and an optional object"
+            " 'details'.")
     return ModelInfo(method_name=d["method_name"], training_splits=d["training_splits"],
                      early_stopping_splits=d["early_stopping_splits"], seed=d.get("seed"),
+                     other_training_datasets=d.get("other_training_datasets"),
                      method_display_name=d.get("method_display_name"), details=d.get("details"))
 
 
 def _from_header_json_dict(d: T.Any) -> tuple[PredictionHeader, dict[str, list]]:
-    """Parses the header written by `_to_header_json_dict`, ignoring unknown fields.
+    """Parse the header written by `_to_header_json_dict`, ignoring unknown fields.
 
     Returns:
         The header and `attribute_to_irap_codes`, whose codes `Predictions` validates.
@@ -104,18 +110,22 @@ def _from_header_json_dict(d: T.Any) -> tuple[PredictionHeader, dict[str, list]]
     model = _from_model_json_dict(d["model"])
     if not (offsets is None or (isinstance(offsets, list) and all(map(_is_int, offsets)))):
         raise PredictionFormatError("'context_offsets' must be null or an array of integers.")
+    # Optional, since files written before irap_evaluation 0.3.0 do not have it.
+    in_split_offsets = d.get("in_split_offsets", [])
+    if not (isinstance(in_split_offsets, list) and all(map(_is_int, in_split_offsets))):
+        raise PredictionFormatError("'in_split_offsets' must be an array of integers.")
     if not (isinstance(attribute_to_irap_codes, dict)
             and all(isinstance(codes, list) for codes in attribute_to_irap_codes.values())):
         raise PredictionFormatError("'attribute_to_irap_codes' must map attributes to arrays of"
                                     " iRAP codes.")
     header = PredictionHeader(dataset=d["dataset"], split=d["split"], model=model,
-                              context_offsets=offsets)
+                              context_offsets=offsets, in_split_offsets=in_split_offsets)
     return header, attribute_to_irap_codes
 
 
 def _parse_header_metadata(
         metadata: T.Mapping[bytes, bytes]) -> tuple[PredictionHeader, dict[str, list]]:
-    """Parses the header in the key-value metadata of a table or a Parquet file (see
+    """Parse the header in the key-value metadata of a table or a Parquet file (see
     `_from_header_json_dict`).
 
     Raises:
@@ -141,7 +151,7 @@ def _to_probability_column(probs: np.ndarray, is_valid: np.ndarray) -> pa.ListAr
 
 
 def _get_output_kind(attr: str, data_type: pa.DataType) -> OutputKind | None:
-    """The output kind that a column type stores, None for the null type, which dataframe
+    """Return the output kind that a column type stores, None for the null type, which dataframe
     libraries give to a column with only null values."""
     if pa.types.is_null(data_type):
         return None
@@ -157,7 +167,7 @@ def _get_output_kind(attr: str, data_type: pa.DataType) -> OutputKind | None:
 
 def _read_probabilities(attr: str, column: pa.Array, num_classes: int,
                         is_valid: np.ndarray) -> np.ndarray:
-    """(N, K) float32 distributions of a list column, NaN in the rows of null values."""
+    """Read the (N, K) float32 distributions of a list column, NaN in the rows of null values."""
     column = column.cast(pa.list_(pa.float32()))
     lengths = column.value_lengths().to_numpy(zero_copy_only=False)
     if not (lengths[is_valid] == num_classes).all():
@@ -169,7 +179,8 @@ def _read_probabilities(attr: str, column: pa.Array, num_classes: int,
 
 
 def _read_class_indices(attr: str, column: pa.Array, is_valid: np.ndarray) -> np.ndarray:
-    """(N,) int64 class indices of an integer column, `IGNORE_LABEL_INDEX` for null values."""
+    """Read the (N,) int64 class indices of an integer column, `IGNORE_LABEL_INDEX` for null
+    values."""
     indices = column.cast(pa.int64()).fill_null(IGNORE_LABEL_INDEX).to_numpy(zero_copy_only=False)
     if (indices[is_valid] == IGNORE_LABEL_INDEX).any():
         raise PredictionFormatError(f"{attr!r}: a non-null value is {IGNORE_LABEL_INDEX}. An"
@@ -180,8 +191,8 @@ def _read_class_indices(attr: str, column: pa.Array, is_valid: np.ndarray) -> np
 # Tables and files #################################################################################
 
 def to_arrow_table(predictions: Predictions) -> pa.Table:
-    """The table of `predictions`: list columns of probabilities, or integer columns of class
-    indices for hard predictions, null for invalid attribute predictions."""
+    """Convert `predictions` to a table: list columns of probabilities, or integer columns of
+    class indices for hard predictions, null for invalid attribute predictions."""
     attributes, is_valid = predictions.attributes, predictions.is_valid
     if SEGMENT_ID_COLUMN in attributes:
         raise PredictionFormatError(f"An attribute cannot be named {SEGMENT_ID_COLUMN!r}.")
@@ -205,7 +216,7 @@ def to_arrow_table(predictions: Predictions) -> pa.Table:
 
 def from_arrow_table(table: pa.Table,
                      metadata: T.Mapping[bytes, bytes] | None = None) -> Predictions:
-    """Parses a table written by `to_arrow_table`.
+    """Parse a table written by `to_arrow_table`.
 
     The column types give the output kind. The other column types that
     `docs/prediction_format.md` allows, e.g. those of Polars, are converted.
@@ -249,26 +260,38 @@ def from_arrow_table(table: pa.Table,
                                           is_valid)
 
 
-def make_prediction_file_name(method_name: str, seed: int | None, split: str) -> str:
-    """The conventional name of a prediction file: `<method>.<split>.predictions.parquet`, or
-    `<method>_seed<seed>.<split>.predictions.parquet` for a model with a seed.
+def make_model_file_name(method_name: str, seed: int | None, kept_suffix: str = "") -> str:
+    """Make the name of a model in file and directory names, followed by `kept_suffix`:
+    `<method>`, or `<method>_seed<seed>` for a model with a seed, i.e. its label
+    (`ModelInfo.label`) made valid by `to_valid_file_name`.
 
-    The method name and the split are made valid by `to_valid_file_name`. A method name that
-    would make the name longer than `MAX_FILE_NAME_BYTES` is cut by `shorten_file_name`. The
-    full method name is in the file's header.
+    A method name that would make the name longer than `MAX_FILE_NAME_BYTES` is cut by
+    `shorten_file_name`, so it ends with the same hash whatever `kept_suffix` is, e.g. in the
+    names of a model's prediction files and of its report directory.
+
+    Raises:
+        ValueError: If the seed and `kept_suffix` leave no room for the method name.
+    """
+    stem = to_valid_file_name(format_model_label(method_name, seed))
+    seed_part = "" if seed is None else f"_seed{seed}"
+    return shorten_file_name(stem.removesuffix(seed_part), seed_part + kept_suffix)
+
+
+def make_prediction_file_name(method_name: str, seed: int | None, split: str) -> str:
+    """Make the conventional name of a prediction file: `<method>.<split>.predictions.parquet`,
+    or `<method>_seed<seed>.<split>.predictions.parquet` for a model with a seed (see
+    `make_model_file_name`). The split is made valid by `to_valid_file_name`. The full method
+    name is in the file's header.
 
     Raises:
         ValueError: If the split name leaves no room for the method name.
     """
-    # The label is `<method>/seed<seed>` for a model with a seed, as for report directories.
-    stem = to_valid_file_name(format_model_label(method_name, seed))
-    seed_part = "" if seed is None else f"_seed{seed}"
-    return shorten_file_name(stem.removesuffix(seed_part),
-                             f"{seed_part}.{to_valid_file_name(split)}.predictions.parquet")
+    return make_model_file_name(method_name, seed,
+                                f".{to_valid_file_name(split)}.predictions.parquet")
 
 
 def write_predictions(path: str | Path, predictions: Predictions) -> None:
-    """Writes `predictions` to a Parquet file, conventionally named by
+    """Write `predictions` to a Parquet file, conventionally named by
     `make_prediction_file_name`."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,20 +299,104 @@ def write_predictions(path: str | Path, predictions: Predictions) -> None:
                    use_dictionary=predictions.output_kind == "hard")
 
 
+@contextlib.contextmanager
+def _open_parquet(source: str | Path | T.BinaryIO) -> T.Iterator[pq.ParquetFile]:
+    """Open a Parquet file. Raise pyarrow's refusal of a file that is not valid Parquet, e.g. an
+    empty file, also while it is read, as a `PredictionFormatError`."""
+    try:
+        with pq.ParquetFile(source) as file:
+            yield file
+    except pa.ArrowInvalid as e:
+        raise PredictionFormatError(f"The file is not a valid Parquet file: {e}") from e
+
+
 def read_predictions(path: str | Path) -> Predictions:
-    """Reads and validates a prediction file, e.g. one written by `write_predictions`.
+    """Read and validate a prediction file, e.g. one written by `write_predictions`.
 
     Raises:
-        PredictionFormatError: If the file does not match the format.
+        PredictionFormatError: If the file does not match the format, also if it is not a valid
+            Parquet file.
     """
     # Reads the header from the file metadata, since pyarrow's schema metadata lacks it for files
     # of some writers, e.g. Polars.
-    with pq.ParquetFile(path) as file:
-        return from_arrow_table(file.read(), file.metadata.metadata)
+    with _open_parquet(path) as file:
+        table, metadata = file.read(), file.metadata.metadata
+    return from_arrow_table(table, metadata)
+
+
+def copy_predictions_with_header(
+        source: str | Path, target: str | Path,
+        update_header: T.Callable[[dict[str, T.Any]], dict[str, T.Any]]) -> None:
+    """Copy a prediction file with a changed JSON header, e.g. after a dataset was renamed.
+
+    Only the header changes: the columns and the other key-value metadata are kept. The copy is
+    read back, validated and compared with the source.
+
+    Args:
+        update_header: Maps the JSON object of the header of the validated source to the new
+            JSON object. It gets the header JSON as it is in the file, with the fields that this
+            version does not know, which it should keep. It may check the source and raise
+            `PredictionFormatError`.
+
+    Raises:
+        PredictionFormatError: If the source or the copy does not match the format.
+        FileExistsError: If `target` exists.
+        RuntimeError: If the copy differs from the source in more than the header. The copy is
+            then removed.
+    """
+    target = Path(target)
+    if target.exists():
+        raise FileExistsError(f"{target} exists.")
+    with _open_parquet(source) as file:
+        metadata = dict(file.metadata.metadata or {})
+        table = file.read()
+    predictions = from_arrow_table(table, metadata)  # Validates the whole file.
+    header_json = update_header(json.loads(metadata[HEADER_METADATA_KEY].decode("utf-8")))
+    # pyarrow writes the Arrow schema again.
+    new_metadata = {key: value for key, value in metadata.items() if key != b"ARROW:schema"}
+    new_metadata[HEADER_METADATA_KEY] = json.dumps(header_json, ensure_ascii=False,
+                                                   allow_nan=False).encode("utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table.replace_schema_metadata(new_metadata), target,
+                   use_dictionary=predictions.output_kind == "hard")
+    try:
+        with pq.ParquetFile(target) as file:
+            written_metadata = dict(file.metadata.metadata or {})
+            written_table = file.read()
+        written_metadata.pop(b"ARROW:schema", None)
+        if not (written_metadata == new_metadata and written_table.equals(table)):
+            raise RuntimeError(f"The copy {target} of {source} differs in more than the"
+                               f" header.")
+        from_arrow_table(written_table, written_metadata)  # Validates the copy.
+    except BaseException:
+        target.unlink()
+        raise
+
+
+def copy_predictions_with_dataset(source: str | Path, target: str | Path, dataset: str, *,
+                                  expected_dataset: str) -> None:
+    """Copy a prediction file with another `dataset` in its header, e.g. after a dataset was
+    renamed (see `copy_predictions_with_header`).
+
+    Args:
+        expected_dataset: The dataset of the source, e.g. the old name, so that a file of another
+            dataset is not renamed by mistake.
+
+    Raises:
+        PredictionFormatError: As `copy_predictions_with_header`, or if the dataset of the source
+            is not `expected_dataset`.
+    """
+    def update_header(header_json: dict[str, T.Any]) -> dict[str, T.Any]:
+        if header_json["dataset"] != expected_dataset:
+            raise PredictionFormatError(f"{source}: the dataset is {header_json['dataset']!r},"
+                                        f" not {expected_dataset!r}.")
+        return {**header_json, "dataset": dataset}
+
+    copy_predictions_with_header(source, target, update_header)
 
 
 def read_prediction_header(source: str | Path | T.BinaryIO) -> PredictionHeader:
-    """Reads the header of a prediction file without its columns, e.g. to show the model of a
+    """Read the header of a prediction file without its columns, e.g. to show the model of a
     file before it is read. The attributes and the columns are not checked, so `read_predictions`
     may still refuse the file.
 
@@ -297,7 +404,9 @@ def read_prediction_header(source: str | Path | T.BinaryIO) -> PredictionHeader:
         source: A path or a seekable binary file, e.g. a member of a .zip archive.
 
     Raises:
-        PredictionFormatError: If the header does not match the format.
+        PredictionFormatError: If the header does not match the format, also if the file is not a
+            valid Parquet file.
     """
-    with pq.ParquetFile(source) as file:
-        return _parse_header_metadata(file.metadata.metadata or {})[0]
+    with _open_parquet(source) as file:
+        metadata = file.metadata.metadata or {}
+    return _parse_header_metadata(metadata)[0]

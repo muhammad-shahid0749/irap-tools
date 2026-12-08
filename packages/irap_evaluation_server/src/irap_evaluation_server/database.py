@@ -12,18 +12,27 @@ from pathlib import Path
 _logger = logging.getLogger(__name__)
 
 #: Changes the tables of a database from one schema version to the next (`initialize_schema`),
-#: with `sqlite3.Connection.execute`, since `executescript` would commit the transaction.
-Migration = T.Callable[[sqlite3.Connection], None]
+#: with `sqlite3.Connection.execute`, since `executescript` would commit the transaction. A
+#: migration that also changes files returns a function that undoes those changes, which is
+#: called if the transaction does not commit. If the migration itself fails, it undoes its file
+#: changes before it raises.
+Migration = T.Callable[[sqlite3.Connection], T.Callable[[], None] | None]
+
+
+class NotFoundError(LookupError):
+    """A record that a store looks up does not exist, e.g. a deleted model. Callers catch it
+    rather than `LookupError`, so that a `KeyError` or `IndexError` of a bug is not taken for a
+    missing record."""
 
 
 def get_utc_now() -> datetime:
-    """Returns the current time in UTC, to whole seconds."""
+    """Return the current time in UTC, to whole seconds."""
     return datetime.now(UTC).replace(microsecond=0)
 
 
 @contextlib.contextmanager
 def connect(database_path: Path) -> T.Iterator[sqlite3.Connection]:
-    """Opens a connection in autocommit mode, so that transactions are explicit (`begin_write`),
+    """Open a connection in autocommit mode, so that transactions are explicit (`begin_write`),
     with foreign keys enforced, e.g. so that deleting a scoring deletes its scores
     (`scoring.ScoreStore`).
 
@@ -39,10 +48,17 @@ def connect(database_path: Path) -> T.Iterator[sqlite3.Connection]:
         connection.close()
 
 
+def get_database_path(connection: sqlite3.Connection) -> Path:
+    """Return the file of the main database of a connection, e.g. for a migration that reads
+    files next to it."""
+    return Path(next(file for _, name, file in connection.execute("PRAGMA database_list")
+                     if name == "main"))
+
+
 def initialize_schema(database_path: Path, schema: str, schema_version: int,
                       database_name: str, migrations: T.Mapping[int, Migration]) -> None:
-    """Creates the tables of a new database, or migrates a database of an older schema version,
-    and checks that its tables are those of `schema` (`check_schema`).
+    """Create the tables of a new database, or migrate a database of an older schema version,
+    and check that its tables are those of `schema` (`check_schema`).
 
     A migration first copies the database to a backup file next to it, e.g.
     'archive.v1.2026-10-12T150000Z.backup.sqlite3'. It then runs the migrations from the version
@@ -77,7 +93,7 @@ def initialize_schema(database_path: Path, schema: str, schema_version: int,
 def _migrate(connection: sqlite3.Connection, database_path: Path, version: int, schema: str,
              schema_version: int, database_name: str,
              migrations: T.Mapping[int, Migration]) -> None:
-    """Migrates a database from `version` to `schema_version` (see `initialize_schema`)."""
+    """Migrate a database from `version` to `schema_version` (see `initialize_schema`)."""
     if version > schema_version:
         raise ValueError(f"The {database_name} database {database_path} has the schema version"
                          f" {version}, which is newer than that of this server"
@@ -90,21 +106,27 @@ def _migrate(connection: sqlite3.Connection, database_path: Path, version: int, 
     _logger.warning("Migrating the %s database %s from schema version %d to %d. The backup is"
                     " %s.", database_name, database_path, version, schema_version, backup_path)
     connection.execute("PRAGMA foreign_keys = OFF")  # Has no effect in a transaction.
+    undo_file_changes = []
     try:
         with _write_transaction(connection):
             for from_version in range(version, schema_version):
-                migrations[from_version](connection)
+                if (undo := migrations[from_version](connection)) is not None:
+                    undo_file_changes.append(undo)
             if violations := connection.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError(f"The migration of the {database_name} database breaks foreign"
                                  f" keys: {[tuple(v) for v in violations]}.")
             check_schema(connection, schema, database_name)
             connection.execute(f"PRAGMA user_version = {schema_version}")
+    except BaseException:
+        for undo in reversed(undo_file_changes):
+            undo()
+        raise
     finally:
         connection.execute("PRAGMA foreign_keys = ON")
 
 
 def _back_up_database(connection: sqlite3.Connection, database_path: Path, version: int) -> Path:
-    """Copies the database to a file next to it, named after its version and the time. A backup
+    """Copy the database to a file next to it, named after its version and the time. A backup
     of the same second is replaced, which is of the same database, since a failed migration is
     rolled back."""
     backup_path = database_path.with_name(
@@ -117,7 +139,7 @@ def _back_up_database(connection: sqlite3.Connection, database_path: Path, versi
 
 def _describe_schema(connection: sqlite3.Connection,
                      names: T.Collection[str] | None = None) -> dict[str, tuple]:
-    """Describes the tables (columns and foreign keys, without CHECK constraints) and indexes
+    """Describe the tables (columns and foreign keys, without CHECK constraints) and indexes
     (table, uniqueness and columns) of a database, those in `names`, or all."""
     descriptions = {}
     for row in connection.execute("SELECT type, name, tbl_name FROM sqlite_master"
@@ -142,7 +164,7 @@ def _describe_schema(connection: sqlite3.Connection,
 
 
 def check_schema(connection: sqlite3.Connection, schema: str, database_name: str) -> None:
-    """Checks that the tables and indexes that `schema` creates are in the database as `schema`
+    """Check that the tables and indexes that `schema` creates are in the database as `schema`
     creates them. The database can have others.
 
     Raises:
@@ -161,7 +183,7 @@ def check_schema(connection: sqlite3.Connection, schema: str, database_name: str
 
 @contextlib.contextmanager
 def begin_write(database_path: Path) -> T.Iterator[sqlite3.Connection]:
-    """Opens a write transaction, which is committed at the end of the block, or rolled back on
+    """Open a write transaction, which is committed at the end of the block, or rolled back on
     an exception. It holds the database lock from the start, so that a check and the write that
     depends on it are not interleaved with another write."""
     with connect(database_path) as connection, _write_transaction(connection):
@@ -170,7 +192,7 @@ def begin_write(database_path: Path) -> T.Iterator[sqlite3.Connection]:
 
 @contextlib.contextmanager
 def _write_transaction(connection: sqlite3.Connection) -> T.Iterator[None]:
-    """Runs the block in a write transaction of `connection` (see `begin_write`)."""
+    """Run the block in a write transaction of `connection` (see `begin_write`)."""
     connection.execute("BEGIN IMMEDIATE")
     try:
         yield

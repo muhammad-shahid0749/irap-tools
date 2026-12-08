@@ -22,7 +22,7 @@ _ABSENT_COLOR = "#c44e52"
 def _get_bar_positions(
     distributions: T.Sequence[AttributeDistribution],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The y positions of the class bars, one unit apart, with a row for the name of each
+    """Compute the y positions of the class bars, one unit apart, with a row for the name of each
     attribute above its bars.
 
     Returns:
@@ -43,7 +43,7 @@ def plot_class_frequencies(
     normalize: bool = False,
     log: bool = True,
 ) -> Figure:
-    """Plots the number of segments of each class as horizontal bars grouped by attribute.
+    """Plot the number of segments of each class as horizontal bars grouped by attribute.
 
     Attributes without a labeled segment are left out. A class without a segment is drawn as a
     short red bar, as zero has no position on a logarithmic axis and no width on a linear one.
@@ -116,7 +116,7 @@ def write_class_frequency_plot(
     log: bool = True,
     dpi: int = 200,
 ) -> None:
-    """Writes `plot_class_frequencies` to `path`, in the format of its extension (e.g. .pdf or
+    """Write `plot_class_frequencies` to `path`, in the format of its extension (e.g. .pdf or
     .png)."""
     plot_class_frequencies(distributions, title=title, normalize=normalize, log=log).savefig(
         path, dpi=dpi)

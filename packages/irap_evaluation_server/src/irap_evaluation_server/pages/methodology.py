@@ -8,7 +8,7 @@ from nicegui import ui
 
 from ..components.account_sessions import AccountSessions
 from ..components.page_frame import create_markdown_text, create_page_frame
-from ..components.routes import METHODOLOGY_PATH, get_library_path
+from ..components.routes import METHODOLOGY_PAGE_PATH, get_library_path
 from ..display_settings import DisplaySettingsStore
 from ..methodology import MethodologySection, check_described_settings, make_methodology_sections
 from ..scoring import ScoringSettings
@@ -26,13 +26,13 @@ window.MathJax = {{tex: {{inlineMath: [['$', '$']]}}, options: {{enableMenu: fal
 
 
 def _make_document_markdown(sections: T.Sequence[MethodologySection]) -> str:
-    """Makes the Markdown of the page: the title, the contents and the sections, whose headings
+    """Make the Markdown of the page: the title, the contents and the sections, whose headings
     have the ids of the sections."""
     contents = "\n".join(f"{i}. [{s.title}](#{s.id})" for i, s in enumerate(sections, start=1))
     body = "\n\n".join(f'<h2 id="{s.id}">{html.escape(s.title)}</h2>\n\n{s.markdown}'
                        for s in sections)
-    return (f"# Methodology\n\nHow the server scores the prediction files, and how to read the"
-            f" score tables.\n\n{contents}\n\n{body}")
+    return (f"# Methodology\n\nHow the server scores prediction files, and how to read the"
+            f" score and analysis tables.\n\n{contents}\n\n{body}")
 
 
 def register_methodology_page(settings: ScoringSettings, dataset_names: T.Sequence[str],
@@ -49,11 +49,11 @@ def register_methodology_page(settings: ScoringSettings, dataset_names: T.Sequen
     """
     check_described_settings(settings)  # At the start, not at the first visit.
 
-    @ui.page(METHODOLOGY_PATH, title="Methodology · iRAP evaluation")
+    @ui.page(METHODOLOGY_PAGE_PATH, title="Methodology · iRAP evaluation")
     async def methodology_page() -> None:
         document_markdown = _make_document_markdown(make_methodology_sections(
             settings, dataset_names, display_settings.get_shown_metrics()))
-        with create_page_frame(METHODOLOGY_PATH, sessions.get_account()):
+        with create_page_frame(METHODOLOGY_PAGE_PATH, sessions.get_account()):
             if math_error is None:
                 ui.add_head_html(_MATHJAX_HEAD_HTML)
             with ui.element("article").classes("panel methodology"):

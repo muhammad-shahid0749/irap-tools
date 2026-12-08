@@ -10,10 +10,10 @@ Typical use::
     import irap_evaluation as ie
 
     predictions = ie.read_predictions("resnet.predictions.parquet")
-    metadata = load_irap_metadata("/data/IRAP_Vietnam")
-    reference_set = ie.get_reference_set(metadata, "vietnam", "val")
+    metadata = load_irap_metadata("/data/iRAP-Vietnam-2026-11-26")
+    reference_set = ie.get_reference_set(metadata, "iRAP-Vietnam-2026-11-26", "val")
     result = ie.evaluate_predictions(predictions, reference_set)
-    print(result.metrics.averages["amF1"])
+    print(result.metrics.aggregates["amF1"])
 """
 
 from .bootstrap import (
@@ -30,16 +30,16 @@ from .ensembling import (
     MEMBER_COMBINATIONS,
     MemberCombination,
     ensemble_predictions,
+    make_composite_model_info,
     make_ensemble_method_name,
-    make_ensemble_model_info,
 )
 from .evaluation import (
-    AttributeSelection,
     ClassMetrics,
     EvaluationResult,
     MissingAttributePolicy,
     NullPolicy,
     align_to_evaluation_set,
+    check_metric_names,
     compute_class_metrics,
     compute_review_curves,
     evaluate_predictions,
@@ -49,10 +49,13 @@ from .evaluation import (
 )
 from .evaluation_sets import (
     FULL_SET_NAME,
+    MISSING_SEGMENT_POLICIES,
     MODEL_COMPATIBLE_SET_NAME,
     REFERENCE_SET_NAME,
     SHARED_EVALUATION_SET_NAMES,
     EvaluationSet,
+    EvaluationSetSelection,
+    MissingSegmentPolicy,
     get_evaluation_set,
     get_full_set,
     get_model_compatible_set,
@@ -63,6 +66,7 @@ from .evaluation_sets import (
 )
 from .file_names import MAX_FILE_NAME_BYTES, shorten_file_name, to_valid_file_name
 from .methods import (
+    TRAINING_DATA_FIELDS,
     check_method_models,
     check_method_results,
     check_models_have_same_metrics,
@@ -70,19 +74,27 @@ from .methods import (
     check_results_are_comparable,
     compute_mean_metrics,
     compute_method_metrics,
+    get_model_field_name,
     group_models_by_method,
 )
 from .metric_names import (
+    ATTRIBUTE_TOTAL_METRICS,
     IRAP_ATTRIBUTE_METRIC_NAMES,
     IRAP_MAIN_METRIC,
     MANUAL_REVIEW_PROPORTION_METRIC,
     MANUAL_REVIEW_TARGET_MF1,
+    NUM_CALIBRATION_BINS,
+    AttributeAggregation,
+    ClassCondition,
     ParsedMetricName,
     add_per_attribute_metric_names,
-    describe_attribute_average,
+    can_compute_metric,
+    describe_attribute_aggregate,
     describe_metric,
+    get_attribute_aggregate_name,
     get_attribute_average_name,
     get_irap_metric_names,
+    is_count_metric,
     is_lower_better,
     parse_metric_name,
 )
@@ -103,6 +115,9 @@ from .metrics import (
     sum_statistics,
 )
 from .prediction_io import (
+    copy_predictions_with_dataset,
+    copy_predictions_with_header,
+    make_model_file_name,
     make_prediction_file_name,
     read_prediction_header,
     read_predictions,
@@ -122,6 +137,7 @@ from .predictions import (
     check_class_codes,
     check_split_names,
     explain_split_use,
+    format_examples,
     format_model_label,
     get_common_dataset_and_split,
     select_segments,

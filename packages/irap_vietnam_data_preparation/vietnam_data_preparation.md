@@ -4,7 +4,7 @@ Version: 2026-10-07
 
 End-to-end procedure for turning the raw iRAP-Vietnam release (images on Seafile
 + iRAP coding tables – per-segment attribute annotations – in
-`coding-tables.zip`) into a dataset usable for training and evaluation through
+`coding-tables/`) into a dataset usable for training and evaluation through
 `irap_data` (`make_vietnam_data`).
 
 The goal is to mirror the **iRAP-BH** metadata layout closely enough that the
@@ -13,8 +13,8 @@ BH loader, `irap_data.IRAPDataset`, can load it without substantial changes.
 ## Decisions
 
 1. Dataset name: **`iRAP-Vietnam`** (data and metadata dir: `IRAP_Vietnam`).
-2. `coding-tables.zip` is downloaded manually from Google Drive for now;
-   automated download is out of scope.
+2. The coding tables are downloaded manually from Google Drive into
+   `_raw/coding-tables/` for now; automated download is out of scope.
 3. **Invariant: `distance[i+1] − distance[i] == 0.01 km × (seg_id[i+1] − seg_id[i])`**
    within ±2.5 m, across consecutive labeled segments of a section sorted by
    distance. Each unit of seg_id corresponds to 10 m along the road, so a 20 m
@@ -25,7 +25,7 @@ BH loader, `irap_data.IRAPDataset`, can load it without substantial changes.
    underlying coding table can be corrected. `IRAPDataset` resolves context by
    position within `road_id_to_segment_id_sequence.json`, so any well-formed
    sub-sequence is directly usable; no loader variant needed.
-4. The zip contains multiple XLS files; some have the data, some don't.
+4. `coding-tables/` contains multiple XLS files; some have the data, some don't.
    Skip files missing the required columns; one sheet per file.
 5. One section per file is expected; **warn** if a file mixes sections.
 6. On duplicate `seg_id` rows, keep the row with **the most non-empty
@@ -120,7 +120,7 @@ Module: `irap_vietnam_data_preparation/download_images.py`
 
 The share link is a required argument. The iRAP-Vietnam release contains 7 RAR archives
 (`split1.rar` … `split7.rar`, ~110 GB total) plus an `.xlsx` index and
-instructions. `coding-tables.zip` is downloaded **manually from Google
+instructions. The coding tables are downloaded **manually from Google
 Drive** (Decision 2); we don't automate that.
 
 ---
@@ -136,8 +136,24 @@ Module: `irap_vietnam_data_preparation/extract_images.py`
 - Stops if two archives contain the same path, and writes all copies to
   `_work/FRAMES_duplicates/`. With `--ignore-duplicates`, it continues, keeps
   one copy of each path, and warns about the paths whose copies differ.
-- Applies the patch archives last (name contains `missing_segments` or
-  `new files`). Their images replace or add files.
+- Applies the patch archives last, in the order of `PATCH_ARCHIVE_ORDER`, which
+  lists them by the dates of their files, from the oldest. Their images replace
+  the image of the same seg_id or add files, so a later patch archive wins.
+  Name order would be wrong: `missing_segments*` and `new files` would override
+  the newer `Corrected_sequences*`. For example, `new files` has the same image
+  for 1827333 and 1827343, and `Corrected_sequences*` replace both.
+- A patch image is written to the folder that its name gives, and an image of
+  its seg_id in another folder is removed, so that each seg_id keeps one image
+  and the result does not depend on an earlier run. A patch archive can thereby
+  rename the folder of a recording. `UpdatedData-24Nov2026.rar` renames 4
+  recordings of the regular archives, each as a whole:
+  `_20241211_140925_00_004` to `VID_20241211_140925_00_004`, one recording in
+  `nan` to `VID_20241211_132012_00_001`, `Road_1` to
+  `VID_20241210_130912_00_021_20251019055055`, and
+  `VID_20241213_111121_00_052` to `VID_20241213_111121_00_052_20251122152605`.
+  Of their 237 images, 234 are equal to the images that they replace.
+- An archive that is neither `split<N>.rar` nor a listed patch archive, or a
+  missing patch archive, stops the script.
 
 Result: `FRAMES/<video_dir>/<video_dir>_seg<seg_id>.png`, e.g.
 `FRAMES/VID_20241211_135439_00_011/VID_20241211_135439_00_011_seg1814508.png`.
@@ -145,9 +161,9 @@ The video directory is usually the section name.
 
 ---
 
-## 4. Stage 3 – Build labels and metadata from `coding-tables.zip`
+## 4. Stage 3 – Build labels and metadata from `coding-tables/`
 
-The zip contains XLS(X?) files with one row per labeled
+The directory contains XLS(X?) files with one row per labeled
 segment. Each table has many columns; we use a fixed subset:
 
 | Source column                        | Use                                                          |
@@ -163,7 +179,7 @@ segment. Each table has many columns; we use a fixed subset:
 
 ### Step 3.1 – Collect labeled rows
 
-For each `.xls`/`.xlsx` in the unzipped `coding-tables/` directory:
+For each `.xls`/`.xlsx` in `_raw/coding-tables/` (recursively):
 
 1. Read the (single) sheet via `openpyxl` / `pandas.read_excel`.
 2. **Identify columns by header name**, not position. If any required column
@@ -171,7 +187,7 @@ For each `.xls`/`.xlsx` in the unzipped `coding-tables/` directory:
    Image Reference FPZ, Comments, or any expected attribute column), **error
    out** with a clear message naming the file and missing columns.
 3. **Skip files** whose headers don't include the labeling columns at all
-   (= files in the zip that aren't coding tables).
+   (= files in `coding-tables/` that aren't coding tables).
 4. Drop rows where any required field is missing or `Length != 0.02`.
 5. Parse `Image Reference FPZ` (e.g. `[seg. no. 1814508](...)`) → `seg_id`
    via the trailing integer in the markdown link.
@@ -197,13 +213,16 @@ suffix of the images under `FRAMES/`.
   images are those that `repeated_images.find_images_to_exclude` finds by equal
   files, printed as warnings and listed in the build report. They are found
   automatically, so that the rule, not a list, is the source of truth, and it
-  applies to new images too. An image folder with a frozen frame at its start or
+  applies to new images too. A recording with a frozen frame at its start or
   end (at least `MIN_NUM_FROZEN_IMAGES` = 3 equal images) is left out whole: the
   GNSS coordinates used to sample its frames are time-shifted, so all its images
-  are offset from the labels, whose coordinates are better aligned. Of the other
-  equal images, the one with the lowest seg_id is kept: in a short run at the
-  end of a folder the others repeat it, and elsewhere they were frames from the
-  wrong time in the checked cases (2026-11-11). Near-copies of frames (e.g.
+  are offset from the labels, whose coordinates are better aligned. The rule
+  applies to a recording and not to its image folder, since `nan` holds several
+  recordings, and a frozen frame in the recording that
+  `UpdatedData-24Nov2026.rar` added to it would leave out the others. Of the
+  other equal images, the one with the lowest seg_id is kept: in a short run at
+  the end of a recording the others repeat it, and elsewhere they were frames
+  from the wrong time in the checked cases (2026-11-11). Near-copies of frames (e.g.
   1817093 of 1817061, and 1817124/1817131), which are not equal files, stay in:
   they are few, and finding them needs every image decoded.
 - If no image matches, drop the row and log it (count + first N examples).
@@ -285,6 +304,16 @@ already when parsing.
   different recording session); blocking the pipeline would make iteration
   on the rest of the dataset awkward. Loaders skip split-boundary segments
   as context centres automatically because no offset window fits.
+- A recording is an image folder, or a part of a folder that holds several.
+  A folder is split where consecutive seg_ids are more than 10 apart
+  (`MAX_SEG_ID_STEP_WITHIN_RECORDING`), as in `nan`, and where two consecutive
+  labeled segments are over 100 m farther apart than their seg_id step gives
+  (`MAX_POSITION_JUMP_WITHIN_RECORDING_KM`). The second rule separates
+  recordings whose seg_ids follow each other without a step. In the checked
+  rows (2026-11-26), there are 3 such places, each with a jump of 847 m or
+  more: two in `nan` (at 1950816 and 1950886) and one in
+  `VID_20241213_160440_00_048_2` (at 1919842). A change of section does not
+  delimit recordings, as a recording often continues into the next section.
 - Insert each unlabeled segment that lies between two adjacent labeled
   segments of the same recording into that section road sequence. A segment
   that several road sequences span goes into each of them (reported as
@@ -302,6 +331,15 @@ splits by drawing rectangles on a map. Done as the **last** step of the
 pipeline so we can iterate on splits independently of the heavy parsing
 work.
 
+`assign_nearest_splits.py` assigns the sequences that a rebuild added to the
+split of the nearest assigned sequence, so that the editor is not needed for
+them. This follows from the splits being separate regions. In the checked data
+(2026-11-26), the nearest other sequence of each of the 1056 assigned labeled
+sequences is in the same split, sequences of different splits are at least
+2.7 km apart, and each of the 108 unassigned labeled sequences is within 4.7 km
+of an assigned sequence and more than 3 times as far from a second split. A
+sequence that is less than twice as far from a second split stays unassigned.
+
 ### Step 3.7 – Output layout
 
 "Directory layout" in [`README.md`](README.md) gives the layout. The data root
@@ -312,9 +350,11 @@ is `<IRAP_HOME>/IRAP_Vietnam`, and the metadata files are in it (§1).
 ## 5. Stage 4 – Loading
 
 `irap_data.make_vietnam_data` builds the splits with `make_irap_data` and
-`IRAPDataset`, like `make_bh_data` does for BH. Its defaults come from
-`irap_data.DATASET_PRESETS["vietnam"]`: no N-context filter
-(`use_ncontext_filter=False`) and `allow_missing_attributes=True`. It reads the
+`IRAPDataset`, like `make_bh_data` does for BH. It requires the `dataset_name`
+of the build, e.g. `"iRAP-Vietnam-2026-11-26"` (one of `irap_data.VIETNAM_DATASET_NAMES`,
+to which a new build must be added). Its defaults are no N-context filter
+(`use_ncontext_filter=False`) and those of `irap_data.VIETNAM_PRESET`, the preset
+of every build: the canonical attributes and `allow_missing_attributes=True`. It reads the
 metadata from the data root and leaves out an empty `test` split.
 
 ---
@@ -326,10 +366,9 @@ All new modules go under
 
 CLI: each step takes the dataset root `<data_dir>` as its only positional
 argument, and reads and writes the paths of `layout.py` ("Directory layout"
-in [`README.md`](README.md)). The inputs are `_raw/coding-tables.zip`,
+in [`README.md`](README.md)). The inputs are `_raw/coding-tables/`,
 `_raw/attribute_metadata.json` and, from step 2 on, the images in `FRAMES/`.
-`parse_coding_tables.py` extracts the zip into `_work/coding-tables/` again
-on every run.
+The scripts read the coding tables in place, without copying them.
 
 The `Section` cell of every row is taken verbatim as the `road_id` (Step
 3.5). A mismatch with the video directory of the matched image is reported,

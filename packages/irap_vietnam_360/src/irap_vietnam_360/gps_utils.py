@@ -65,7 +65,7 @@ def parse_timestamp(timestamp_str: str) -> float:
 
 
 def _parse_gpx_root(root) -> List[dict]:
-    """Parses GPX root element and extract track points. Returns list of track points with lat, lon,
+    """Parse GPX root element and extract track points. Return list of track points with lat, lon,
     and timestamp.
     """
     ns = {"gpx": "http://www.topografix.com/GPX/1/1"}  # GPX 1.1 namespace
@@ -83,13 +83,13 @@ def _parse_gpx_root(root) -> List[dict]:
 
 
 def parse_gpx_from_string(gpx_content: str) -> List[TrackPoint]:
-    """Parses a GPX string and extracts coordinates with timestamps. Returns list of track points."""
+    """Parse a GPX string and extract coordinates with timestamps. Return list of track points."""
     root = ET.fromstring(gpx_content)
     return _parse_gpx_root(root)
 
 
 def parse_gpx_track_from_string(gpx_content: str) -> GPSTrack:
-    """Parses a GPX string and extracts coordinates with timestamps. Returns list of track points."""
+    """Parse a GPX string into a `GPSTrack` of its coordinates with timestamps."""
     root = ET.fromstring(gpx_content)
     return GPSTrack.from_track_points(_parse_gpx_root(root))
 

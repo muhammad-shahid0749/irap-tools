@@ -45,7 +45,7 @@ def find_file(directory: Path, name: str) -> Path | None:
 
 
 def get_group_segments(group: T.Any) -> list[str]:
-    """The segments of a group: a road sequence is a list, an unlabeled sequence a dict."""
+    """Return the segments of a group: a road sequence is a list, an unlabeled sequence a dict."""
     return [str(s) for s in (group["segs"] if isinstance(group, dict) else group)]
 
 
@@ -69,7 +69,7 @@ def describe_mapping_difference(old: dict, new: dict) -> list[str]:
 
 
 def describe_regrouping(old: dict, new: dict) -> list[str]:
-    """Where the segments of each old group that is not in the new build unchanged went."""
+    """Describe where the segments of each old group that is not in the new build unchanged went."""
     new_segment_to_group = {s: g for g, group in new.items() for s in get_group_segments(group)}
     lines = []
     for group_id, group in old.items():
@@ -100,7 +100,7 @@ def describe_difference(old: T.Any, new: T.Any, is_grouping: bool) -> list[str]:
 
 
 def compare(old_dir: Path, new_dir: Path) -> int:
-    """Prints the comparison and returns the number of files that differ."""
+    """Print the comparison and return the number of files that differ."""
     num_different = 0
     for name, is_grouping in FILE_TO_IS_GROUPING.items():
         old_path, new_path = find_file(old_dir, name), find_file(new_dir, name)

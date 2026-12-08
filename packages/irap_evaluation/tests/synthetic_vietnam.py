@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from irap_data.metadata import ClassVocabulary, IRAPMetadata, MetaFiles
+from irap_data.attrs import get_attrs_to_include
+from irap_data.metadata import DATASET_PRESETS, ClassVocabulary, IRAPMetadata, MetaFiles
 from irap_evaluation.evaluation import EvaluationResult, evaluate_predictions
 from irap_evaluation.evaluation_sets import EvaluationSet
 from irap_evaluation.predictions import (
@@ -23,6 +24,17 @@ ATTRIBUTE_CODES = {"Carriageway label": [1, 2, 3], "Number of lanes": [1, 2, 3, 
                    "Lane width": [3, 2, 1], "Curvature": [1, 2], "Shoulder rumble strips": [1, 2]}
 NUM_ROADS, ROAD_LENGTH = 4, 15
 SPLIT = "val"
+#: The dataset of the synthetic metadata, a Vietnam build for its preset.
+DATASET = "iRAP-Vietnam-2026-11-26"
+#: The preset of `DATASET` with the canonical attributes of the synthetic metadata, which lacks
+#: the others. `use_synthetic_preset` sets it.
+SYNTHETIC_PRESET = dc.replace(
+    DATASET_PRESETS[DATASET],
+    attributes=tuple(a for a in get_attrs_to_include() if a in ATTRIBUTE_CODES))
+
+
+def use_synthetic_preset(monkeypatch) -> None:
+    monkeypatch.setitem(DATASET_PRESETS, DATASET, SYNTHETIC_PRESET)
 
 
 def _write_json(path: Path, obj) -> None:
@@ -30,7 +42,7 @@ def _write_json(path: Path, obj) -> None:
 
 
 def write_metadata_dir(path: Path) -> Path:
-    """Writes metadata of NUM_ROADS roads of ROAD_LENGTH segments, all in the 'val' split.
+    """Write metadata of NUM_ROADS roads of ROAD_LENGTH segments, all in the 'val' split.
 
     'Curvature' is missing (-1) in every fifth segment.
     """
@@ -65,7 +77,7 @@ def write_metadata_dir(path: Path) -> Path:
 def make_predictions(vocabulary: ClassVocabulary, segment_ids, *, name: str, seed: int,
                      model_seed: int | None = None, training_splits=(), early_stopping_splits=(),
                      context_offsets=(0, -1), reverse_classes: bool = False):
-    """Random predictions of every attribute, optionally with the class order reversed.
+    """Make random predictions of every attribute, optionally with the class order reversed.
 
     Args:
         name: `ModelInfo.method_name`.
@@ -77,8 +89,9 @@ def make_predictions(vocabulary: ClassVocabulary, segment_ids, *, name: str, see
     if reverse_classes:
         attribute_to_irap_codes = {a: codes[::-1] for a, codes in attribute_to_irap_codes.items()}
     model = ModelInfo(method_name=name, training_splits=training_splits,
-                      early_stopping_splits=early_stopping_splits, seed=model_seed)
-    header = PredictionHeader(dataset="vietnam", split=SPLIT, model=model,
+                      early_stopping_splits=early_stopping_splits, seed=model_seed,
+                      other_training_datasets=())
+    header = PredictionHeader(dataset=DATASET, split=SPLIT, model=model,
                               context_offsets=context_offsets)
     logits = {a: 3 * rng.normal(size=(len(segment_ids), len(codes)))
               for a, codes in attribute_to_irap_codes.items()}
@@ -87,13 +100,14 @@ def make_predictions(vocabulary: ClassVocabulary, segment_ids, *, name: str, see
 
 def invalidate_attribute_predictions(predictions: Predictions, attr: str,
                                      is_valid: np.ndarray) -> Predictions:
-    """`predictions` with the predictions of `attr` invalid (NaN) where `is_valid` is False."""
+    """Return `predictions` with the predictions of `attr` invalid (NaN) where `is_valid` is
+    False."""
     probs = np.where(is_valid[:, None], predictions.probs[attr], np.nan).astype(np.float32)
     return dc.replace(predictions, probs={**predictions.probs, attr: probs})
 
 
 def to_hard_predictions(predictions: Predictions) -> Predictions:
-    """Hard predictions of the predicted classes of `predictions`."""
+    """Convert `predictions` to hard predictions of the predicted classes."""
     return Predictions.from_class_indices(
         predictions.header, predictions.attribute_to_irap_codes, predictions.segment_ids,
         to_class_indices(predictions))
@@ -101,7 +115,7 @@ def to_hard_predictions(predictions: Predictions) -> Predictions:
 
 def evaluate_models(metadata: IRAPMetadata, evaluation_set: EvaluationSet, name: str,
                     prediction_seeds) -> list[EvaluationResult]:
-    """Results of models with seeds 0, 1, ... of random predictions with `prediction_seeds`."""
+    """Evaluate models with seeds 0, 1, ... of random predictions with `prediction_seeds`."""
     segments = list(metadata.splits[SPLIT])
     return [evaluate_predictions(make_predictions(metadata.vocabulary, segments, name=name,
                                                   seed=s, model_seed=i), evaluation_set)
@@ -111,4 +125,5 @@ def evaluate_models(metadata: IRAPMetadata, evaluation_set: EvaluationSet, name:
 def with_model(result: EvaluationResult, method_name: str, seed=None,
                early_stopping_splits=()) -> EvaluationResult:
     return dc.replace(result, model=ModelInfo(method_name, result.model.training_splits,
-                                              early_stopping_splits, seed))
+                                              early_stopping_splits, seed,
+                                              other_training_datasets=()))

@@ -4,7 +4,7 @@ Usage:
     python parse_coding_tables.py <data_dir>
 
 Reads (under ``<data_dir>/_raw/``):
-    coding-tables.zip                # re-extracted into _work/coding-tables/
+    coding-tables/                   # .xls/.xlsx files, searched recursively
     attribute_metadata.json         # BH-compatible: attribute_to_idx +
                                      # attribute_value_to_irap_number
 
@@ -58,9 +58,7 @@ import difflib
 import json
 import math
 import re
-import shutil
 import sys
-import zipfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -99,28 +97,6 @@ MISSING_ATTR_CODE = -1
 SEG_ID_RE = re.compile(r"seg\.?\s*no\.?\s*(\d+)", re.IGNORECASE)
 
 
-def resolve_coding_tables_dir(data_dir: Path) -> Path:
-    """Return a directory containing the coding tables.
-
-    Always removes any existing ``_work/coding-tables/`` directory and
-    re-extracts ``_raw/coding-tables.zip`` into a fresh one, then returns it.
-    """
-    unzipped = layout.coding_tables_dir(data_dir)
-    zip_path = layout.coding_tables_zip_path(data_dir)
-    if not zip_path.is_file():
-        raise FileNotFoundError(
-            f"'{zip_path}' not found."
-        )
-    if unzipped.is_dir():
-        print(f"Removing existing {unzipped}...")
-        shutil.rmtree(unzipped)
-    print(f"Unzipping {zip_path} -> {unzipped}...")
-    unzipped.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(unzipped)
-    return unzipped
-
-
 def load_attribute_metadata(path: Path) -> tuple[list[str], dict[str, set[int]]]:
     """Load ``attribute_metadata.json``.
 
@@ -144,7 +120,7 @@ def load_attribute_metadata(path: Path) -> tuple[list[str], dict[str, set[int]]]
 
 
 def ordered_attribute_names(meta: T.Mapping[str, T.Any]) -> list[str]:
-    """Attribute names of an attribute-metadata dict, ordered by ``attribute_to_idx``."""
+    """Return the attribute names of an attribute-metadata dict, ordered by ``attribute_to_idx``."""
     idx_to_attr = {int(v): k for k, v in meta["attribute_to_idx"].items()}
     return [idx_to_attr[i] for i in sorted(idx_to_attr)]
 
@@ -178,7 +154,7 @@ def find_table_files(coding_tables_dir: Path) -> list[Path]:
 
 
 def is_blank(value: T.Any) -> bool:
-    """True if a cell is empty/NaN/blank-string."""
+    """Return whether a cell is empty/NaN/blank-string."""
     if value is None:
         return True
     if isinstance(value, float) and math.isnan(value):
@@ -189,7 +165,7 @@ def is_blank(value: T.Any) -> bool:
 
 
 def is_real_attribute_code(code: T.Any) -> bool:
-    """True if an attribute ``code`` is a real annotation (not absent/blank)."""
+    """Return whether an attribute ``code`` is a real annotation (not absent/blank)."""
     return code not in (None, MISSING_ATTR_CODE)
 
 
@@ -261,6 +237,8 @@ class Issue:
     row: int | None = None  # Excel row number, None for a file-level issue
     column: str | None = None  # canonical attribute name for an attribute column
     value: T.Hashable = None
+    # For a duplicate issue (of a dropped row): the source file and Excel row of the kept row.
+    kept_location: tuple[str, int] | None = None
 
 
 class InvalidCellValueError(ValueError):
@@ -273,7 +251,7 @@ class InvalidCellValueError(ValueError):
 
 
 def parse_seg_id(cell: T.Any) -> int | None:
-    """Extracts the segment id from an Image Reference FPZ cell ("seg. no. <N>"), or returns None."""
+    """Extract the segment id from an Image Reference FPZ cell ("seg. no. <N>"), or return None."""
     if is_blank(cell):
         return None
     m = SEG_ID_RE.search(str(cell))
@@ -281,7 +259,7 @@ def parse_seg_id(cell: T.Any) -> int | None:
 
 
 def parse_float(cell: T.Any) -> float | None:
-    """Converts a cell to float, or returns None for a blank cell.
+    """Convert a cell to float, or return None for a blank cell.
 
     Raises :class:`InvalidCellValueError` for a non-numeric cell.
     """
@@ -294,7 +272,7 @@ def parse_float(cell: T.Any) -> float | None:
 
 
 def parse_int_code(cell: T.Any) -> int | None:
-    """Converts a cell to int, or returns None for a blank cell.
+    """Convert a cell to int, or return None for a blank cell.
 
     Raises :class:`InvalidCellValueError` for a non-numeric or non-integer cell.
     """
@@ -312,7 +290,7 @@ ClassifiedValue = tuple[int | None, str | None]
 
 
 def classify_road_volume(cell: T.Any) -> ClassifiedValue:
-    """Maps an intersecting road volume (vehicle count) to an iRAP code.
+    """Map an intersecting road volume (vehicle count) to an iRAP code.
 
     Codes match attribute_metadata.json:
         1: ≥15,000 vehicles
@@ -339,7 +317,7 @@ def classify_road_volume(cell: T.Any) -> ClassifiedValue:
 
 
 def classify_speed_limit_kmh(cell: T.Any) -> ClassifiedValue:
-    """Maps a speed limit in km/h to an iRAP code.
+    """Map a speed limit in km/h to an iRAP code.
 
     Codes match attribute_metadata.json:
         1: <30km/h (also 30 km/h, which has no code of its own)
@@ -377,7 +355,7 @@ ATTR_VALUE_CLASSIFIERS: dict[str, T.Callable[[T.Any], ClassifiedValue]] = {
 
 
 def read_sheet(path: Path) -> tuple[pd.DataFrame, list[str]]:
-    """Reads the first non-empty sheet of an XLS/XLSX file as a DataFrame.
+    """Read the first non-empty sheet of an XLS/XLSX file as a DataFrame.
 
     Returns the DataFrame (empty if all sheets are empty) and the names of the
     other non-empty sheets, which are ignored.
@@ -392,7 +370,7 @@ def read_sheet(path: Path) -> tuple[pd.DataFrame, list[str]]:
 
 
 def excel_row(df_index: int) -> int:
-    """Returns the Excel row number of a DataFrame row read by :func:`read_sheet` (the header is row 1)."""
+    """Return the Excel row number of a DataFrame row read by :func:`read_sheet` (the header is row 1)."""
     return df_index + 2
 
 
@@ -400,7 +378,7 @@ def file_is_coding_table(
     df: pd.DataFrame,
     attribute_names: T.Sequence[str],
 ) -> bool:
-    """True if the file looks like a labeling sheet.
+    """Return whether the file looks like a labeling sheet.
 
     Heuristic: must have a "Section" column AND at least one of the canonical
     attribute columns (case-insensitive after whitespace stripping). Files
@@ -418,7 +396,7 @@ def validate_columns(
     ignored_attributes: list[str] | None = None,
     name_mapping: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
-    """Resolves the table column of every required column.
+    """Resolve the table column of every required column.
 
     Returns ``{logical_name: actual_column_name}`` for every required column,
     and the ignored attributes whose column is present in the table and has a
@@ -557,7 +535,7 @@ def parse_row_attributes(
     file: str,
     row: int,
 ) -> tuple[dict[str, int], list[Issue]]:
-    """Resolves every attribute code of one row.
+    """Resolve every attribute code of one row.
 
     Returns the codes, and the issues of the cells, which have the given
     ``file`` and ``row``. The cells of classifier-backed attributes are
@@ -590,6 +568,7 @@ def parse_row_attributes(
 
 def process_file(
     df: pd.DataFrame,
+    cols: T.Mapping[str, str],
     path: Path,
     inputs: ParseInputs,
     report: ParseReport,
@@ -597,6 +576,8 @@ def process_file(
     drop_missing_attrs: bool = False,
 ) -> list[dict]:
     """Parse one coding-table sheet (``df``, read from ``path``) into normalized row dicts.
+
+    ``cols`` is the column of each required column (see :func:`validate_columns`).
 
     Records are dicts with keys:
         section, distance, length, lat, lon, seg_id, comments, source_file,
@@ -609,14 +590,6 @@ def process_file(
     file are reported once, as EMPTY_ATTRIBUTE.
     """
     attribute_names = inputs.attribute_names
-    cols, ignored_with_values = validate_columns(
-        df, attribute_names, file=path,
-        ignored_attributes=inputs.ignored_attributes,
-        name_mapping=inputs.name_mapping,
-    )
-
-    report.issues.extend(Issue(IssueKind.IGNORED_COLUMN_WITH_VALUES, path.name, column=attr)
-                         for attr in ignored_with_values)
 
     # Optional FPZ-to-annotation offset column (not a required column).
     norm_to_actual = {normalize_header(c).lower(): c for c in df.columns}
@@ -711,7 +684,6 @@ def process_file(
             "seg_id": str(seg_id),
             "comments": comments,
             "source_file": path.name,
-            # Provenance for downstream tooling. Dropped before rows.parquet.
             "source_row": row,
         }
         rec.update(attrs)
@@ -731,13 +703,14 @@ def resolve_duplicates(
     rows: list[dict],
     attribute_names: T.Sequence[str],
 ) -> tuple[list[dict], list[dict], list[Issue]]:
-    """Keeps one row per seg_id: the one with the most filled cells, and the first one in a tie.
+    """Keep one row per seg_id: the one with the most filled cells, and the first one in a tie.
 
     Returns the kept rows, the dropped duplicate rows, and the issues of the
     dropped rows: DUPLICATE_TIE for a row dropped in a tie, and
     DUPLICATE_CONFLICT (value: ``(kept code, dropped code)``) for each
     attribute where the dropped row has a genuine code that differs from the
-    kept one, including where the kept row's cell is missing.
+    kept one, including where the kept row's cell is missing. Each issue names
+    the kept row in ``kept_location``.
     """
     by_seg: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -752,13 +725,16 @@ def resolve_duplicates(
                         key=lambda filled_and_row: -filled_and_row[0])
         (winner_filled, winner), losers = scored[0], scored[1:]
         kept.append(winner)
+        kept_location = (winner["source_file"], winner["source_row"])
         for num_filled, r in losers:
             dropped.append(r)
             file, row = r["source_file"], r["source_row"]
             if num_filled == winner_filled:
-                issues.append(Issue(IssueKind.DUPLICATE_TIE, file, row, SEG_ID_COLUMN))
+                issues.append(Issue(IssueKind.DUPLICATE_TIE, file, row, SEG_ID_COLUMN,
+                                    kept_location=kept_location))
             issues.extend(
-                Issue(IssueKind.DUPLICATE_CONFLICT, file, row, attr, (winner[attr], r[attr]))
+                Issue(IssueKind.DUPLICATE_CONFLICT, file, row, attr, (winner[attr], r[attr]),
+                      kept_location=kept_location)
                 for attr in attribute_names
                 if is_real_attribute_code(r[attr]) and r[attr] != winner[attr])
     return kept, dropped, issues
@@ -782,20 +758,23 @@ def prepare_parse_inputs(data_dir: Path) -> ParseInputs:
     """Resolve attribute metadata, ignore/rename config, and the coding-table files.
 
     Loads ``attribute_metadata.json`` and the ``incompatible_attributes.json``
-    mapping, applies the ignored-attribute filter, and (re-)extracts the coding
-    tables. Raises :class:`ParseSetupError` (with a CLI exit code) if the raw
-    dir, metadata file, or any spreadsheet files are missing.
+    mapping, applies the ignored-attribute filter, and lists the coding-table
+    files. Raises :class:`ParseSetupError` (with a CLI exit code) if the raw
+    dir, metadata file, coding-tables dir, or any spreadsheet files are missing.
     """
     raw = layout.raw_dir(data_dir)
     if not raw.is_dir():
         raise ParseSetupError(
             f"{raw} not found. Expected a directory containing "
-            f"attribute_metadata.json and coding-tables[.zip].",
+            f"attribute_metadata.json and coding-tables/.",
             2,
         )
     attr_meta_path = layout.attr_meta_path(data_dir)
     if not attr_meta_path.is_file():
         raise ParseSetupError(f"{attr_meta_path} not found.", 2)
+    coding_tables_dir = layout.coding_tables_dir(data_dir)
+    if not coding_tables_dir.is_dir():
+        raise ParseSetupError(f"{coding_tables_dir} not found.", 2)
 
     attribute_names, valid_codes = load_attribute_metadata(attr_meta_path)
     ignored_attributes, name_mapping = load_incompatible_attributes(Path(__file__).parent)
@@ -811,7 +790,6 @@ def prepare_parse_inputs(data_dir: Path) -> ParseInputs:
     if name_mapping:
         print(f"Translating {len(name_mapping)} attribute name(s) to their "
               f"Vietnam table header per mapping file.")
-    coding_tables_dir = resolve_coding_tables_dir(data_dir)
     files = find_table_files(coding_tables_dir)
     if not files:
         raise ParseSetupError(
@@ -826,6 +804,55 @@ def prepare_parse_inputs(data_dir: Path) -> ParseInputs:
         coding_tables_dir=coding_tables_dir,
         files=files,
     )
+
+
+def read_coding_tables(
+    inputs: ParseInputs,
+    report: ParseReport,
+) -> T.Iterator[tuple[Path, pd.DataFrame, dict[str, str]]]:
+    """Read the coding-table files, and yield each file with its sheet and required columns.
+
+    The columns are those of :func:`validate_columns`. Skips the other files
+    with a message: empty sheets, files that are not coding tables, and files
+    that fail the column validation. Records the skipped files, the ignored
+    extra sheets and the ignored columns with values in ``report``.
+    """
+    for path in tqdm(inputs.files, desc="Parsing", unit="file"):
+        try:
+            df, ignored_sheets = read_sheet(path)
+        except Exception as e:
+            print(f"ERROR reading {path}: {e}", file=sys.stderr)
+            raise
+        if ignored_sheets:
+            report.issues.append(Issue(IssueKind.EXTRA_SHEETS_IGNORED, path.name,
+                                       value=tuple(ignored_sheets)))
+        if df.empty:
+            print(f"INFO: {path.name}: skipping – empty sheet", file=sys.stderr)
+            report.skipped_files[path.name] = "empty sheet"
+            continue
+        if not file_is_coding_table(df, inputs.attribute_names):
+            print(f"INFO: {path.name}: skipping – not a coding table "
+                  f"(no 'Section' column or no recognizable attribute column)",
+                  file=sys.stderr)
+            report.skipped_files[path.name] = (
+                "not a coding table (no 'Section' column or no recognizable "
+                "attribute column)"
+            )
+            continue
+        try:
+            cols, ignored_with_values = validate_columns(
+                df, inputs.attribute_names, file=path,
+                ignored_attributes=inputs.ignored_attributes,
+                name_mapping=inputs.name_mapping,
+            )
+        except ValueError as e:
+            print(f"WARN: {path.name}: skipping – column validation failed:\n{e}",
+                  file=sys.stderr)
+            report.skipped_files[path.name] = f"column validation failed: {e}"
+            continue
+        report.issues.extend(Issue(IssueKind.IGNORED_COLUMN_WITH_VALUES, path.name, column=attr)
+                             for attr in ignored_with_values)
+        yield path, df, cols
 
 
 def collect_all_rows(
@@ -843,36 +870,8 @@ def collect_all_rows(
     """
     rep = report if report is not None else ParseReport()
     all_rows: list[dict] = []
-    for path in tqdm(inputs.files, desc="Parsing", unit="file"):
-        try:
-            df, ignored_sheets = read_sheet(path)
-        except Exception as e:
-            print(f"ERROR reading {path}: {e}", file=sys.stderr)
-            raise
-        if ignored_sheets:
-            rep.issues.append(Issue(IssueKind.EXTRA_SHEETS_IGNORED, path.name,
-                                    value=tuple(ignored_sheets)))
-        if df.empty:
-            print(f"INFO: {path.name}: skipping – empty sheet", file=sys.stderr)
-            rep.skipped_files[path.name] = "empty sheet"
-            continue
-        if not file_is_coding_table(df, inputs.attribute_names):
-            print(f"INFO: {path.name}: skipping – not a coding table "
-                  f"(no 'Section' column or no recognizable attribute column)",
-                  file=sys.stderr)
-            rep.skipped_files[path.name] = (
-                "not a coding table (no 'Section' column or no recognizable "
-                "attribute column)"
-            )
-            continue
-        try:
-            rows = process_file(df, path, inputs, rep,
-                                drop_missing_attrs=drop_missing_attrs)
-        except ValueError as e:
-            print(f"WARN: {path.name}: skipping – column validation failed:\n{e}",
-                  file=sys.stderr)
-            rep.skipped_files[path.name] = f"column validation failed: {e}"
-            continue
+    for path, df, cols in read_coding_tables(inputs, rep):
+        rows = process_file(df, cols, path, inputs, rep, drop_missing_attrs=drop_missing_attrs)
         rep.processed_files.append(path.name)
         rep.rows_kept_per_file[path.name] = len(rows)
         all_rows.extend(rows)
@@ -888,26 +887,43 @@ MAX_SUMMARY_LINES_PER_ISSUE_KIND = 10
 IssueGroupKey = tuple[str, str, str | None, T.Hashable]  # (file, kind, column, value)
 
 
-def group_issues(issues: T.Iterable[Issue]) -> dict[IssueGroupKey, list[int]]:
-    """Groups issues by (file, kind, column, value), with the Excel rows of each group.
+def group_issues(issues: T.Iterable[Issue]) -> dict[IssueGroupKey, list[Issue]]:
+    """Group issues by (file, kind, column, value), with the row issues of each group.
 
     Groups are ordered by file, kind (as in ISSUE_KINDS_BY_EFFECT), column and
-    value. The rows of a file-level group are empty.
+    value, and their issues by row. The list of a file-level group is empty.
     """
     def sort_key(i: Issue):
         return (i.file, ISSUE_KIND_ORDER.index(i.kind), i.column or "", str(i.value),
                 i.row or 0)
 
-    groups: dict[IssueGroupKey, list[int]] = {}
+    groups: dict[IssueGroupKey, list[Issue]] = {}
     for i in sorted(issues, key=sort_key):
-        rows = groups.setdefault((i.file, i.kind, i.column, i.value), [])
+        row_issues = groups.setdefault((i.file, i.kind, i.column, i.value), [])
         if i.row is not None:
-            rows.append(i.row)
+            row_issues.append(i)
     return groups
 
 
+def format_issue_rows(row_issues: T.Sequence[Issue]) -> str:
+    """Format the Excel rows of issues, each with its kept row if it is a dropped duplicate.
+
+    Rows without kept rows are joined into ranges (see :func:`format_row_ranges`),
+    e.g. ``"5329, 5346-5347"``. A kept row is shown as ``"6820 (kept: 6780)"``,
+    with the file name if it is in another file.
+    """
+    if all(i.kept_location is None for i in row_issues):
+        return format_row_ranges([i.row for i in row_issues])
+
+    def format_kept_location(i: Issue) -> str:
+        kept_file, kept_row = i.kept_location
+        return str(kept_row) if kept_file == i.file else f"{kept_file} row {kept_row}"
+
+    return ", ".join(f"{i.row} (kept: {format_kept_location(i)})" for i in row_issues)
+
+
 def issue_label(column: str | None, value: T.Hashable) -> str:
-    """Returns ``"<column> = <value>"``, leaving out the parts that are None."""
+    """Return ``"<column> = <value>"``, leaving out the parts that are None."""
     parts = [] if column is None else [column]
     if value is not None:
         parts.append(repr(value))
@@ -915,7 +931,7 @@ def issue_label(column: str | None, value: T.Hashable) -> str:
 
 
 def to_json_value(value: T.Any) -> T.Any:
-    """Converts an issue value to a JSON-serializable value (str for unusual cell types)."""
+    """Convert an issue value to a JSON-serializable value (str for unusual cell types)."""
     if isinstance(value, tuple):
         return [to_json_value(v) for v in value]
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -923,32 +939,35 @@ def to_json_value(value: T.Any) -> T.Any:
     return str(value)
 
 
-def issue_group_entry(kind: str, column: str | None, value: T.Hashable, rows: list[int]) -> dict:
-    """Returns the parse_report.json entry of an issue group from :func:`group_issues`."""
+def issue_group_entry(kind: str, column: str | None, value: T.Hashable,
+                      row_issues: list[Issue]) -> dict:
+    """Return the parse_report.json entry of an issue group from :func:`group_issues`."""
     return {
         "kind": kind,
         **({"column": column} if column is not None else {}),
         **({"value": to_json_value(value)} if value is not None else {}),
-        **({"num_rows": len(rows), "rows": format_row_ranges(rows)} if rows else {}),
+        **({"num_rows": len(row_issues), "rows": format_issue_rows(row_issues)}
+           if row_issues else {}),
     }
 
 
 def count_issues_by_kind(issues: T.Iterable[Issue]) -> dict[str, int]:
-    """Counts issues by kind, in the order of ISSUE_KINDS_BY_EFFECT."""
+    """Count issues by kind, in the order of ISSUE_KINDS_BY_EFFECT."""
     counts = Counter(i.kind for i in issues)
     return {kind: counts[kind] for kind in ISSUE_KIND_ORDER if counts[kind]}
 
 
-def print_issue_warnings(issue_groups: T.Mapping[IssueGroupKey, list[int]]) -> None:
-    """Prints a warning per issue group of :func:`group_issues` to stderr."""
-    for (fname, kind, column, value), rows in issue_groups.items():
+def print_issue_warnings(issue_groups: T.Mapping[IssueGroupKey, list[Issue]]) -> None:
+    """Print a warning per issue group of :func:`group_issues` to stderr."""
+    for (fname, kind, column, value), row_issues in issue_groups.items():
         label = issue_label(column, value)
-        where = f" in {len(rows)} row(s): {format_row_ranges(rows)}" if rows else ""
+        where = (f" in {len(row_issues)} row(s): {format_issue_rows(row_issues)}"
+                 if row_issues else "")
         print(f"WARN: {fname}: {kind}{f' ({label})' if label else ''}{where}", file=sys.stderr)
 
 
 def print_issue_summary(issues: T.Sequence[Issue]) -> None:
-    """Prints the numbers of issues by effect, kind, column and value.
+    """Print the numbers of issues by effect, kind, column and value.
 
     Shows at most MAX_SUMMARY_LINES_PER_ISSUE_KIND (column, value) lines per
     kind, the most frequent first.
@@ -1005,6 +1024,13 @@ def main(argv: list[str] | None = None) -> int:
         drop_missing_attrs=args.drop_rows_missing_attributes,
         report=rep,
     )
+    if not all_rows:
+        # An empty rows.parquet has no columns, so build_metadata.py would fail later
+        # with an unclear error.
+        print(f"ERROR: no rows were parsed: {len(rep.skipped_files)} of {len(inputs.files)} "
+              f"file(s) were skipped (see the warnings above), and the others had no "
+              f"kept rows. Nothing was written.", file=sys.stderr)
+        return 1
 
     kept, dup_dropped, dup_issues = resolve_duplicates(all_rows, attribute_names)
     issues = rep.issues + dup_issues
@@ -1064,9 +1090,7 @@ def main(argv: list[str] | None = None) -> int:
     print_issue_summary(issues)
 
     layout.work_dir(args.data_dir).mkdir(parents=True, exist_ok=True)
-    # ``source_row`` is provenance for other tools (e.g. cross-annotator eval);
-    # keep it out of rows.parquet so the public schema stays stable.
-    df_out = pd.DataFrame(kept).drop(columns=["source_row"], errors="ignore")
+    df_out = pd.DataFrame(kept)
     parquet_path = layout.rows_path(args.data_dir)
     df_out.to_parquet(parquet_path, index=False)
     print(f"Wrote {parquet_path} ({len(df_out)} rows)")
@@ -1088,9 +1112,9 @@ def main(argv: list[str] | None = None) -> int:
     for fname, reason in rep.skipped_files.items():
         files_section[fname] = {"status": "skipped", "skip_reason": reason}
     # Every file with an issue is processed or skipped.
-    for (fname, kind, column, value), rows in issue_groups.items():
+    for (fname, kind, column, value), row_issues in issue_groups.items():
         files_section[fname].setdefault("issues", []).append(
-            issue_group_entry(kind, column, value, rows))
+            issue_group_entry(kind, column, value, row_issues))
     files_section = dict(sorted(files_section.items()))
 
     issues_per_column: dict[str | None, list[Issue]] = defaultdict(list)

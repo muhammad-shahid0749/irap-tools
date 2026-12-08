@@ -13,7 +13,7 @@ from irap_evaluation.methods import (
 from irap_evaluation.metrics import select_metric_attributes
 from irap_evaluation.predictions import ModelInfo, PredictionHeader
 
-from synthetic_vietnam import SPLIT, evaluate_models, make_predictions, with_model
+from synthetic_vietnam import DATASET, SPLIT, evaluate_models, make_predictions, with_model
 
 
 def test_compute_mean_metrics_equals_the_method_metrics(metadata, reference_set):
@@ -39,7 +39,7 @@ def test_models_must_be_distinct_comparable_models_of_one_method(metadata, refer
         ([model_0, with_model(model_1, "m")], "each needs a seed"),
         ([model_0, with_model(model_1, "other", seed=1)], "different methods"),
         ([model_0, with_model(model_1, "m", seed=1, early_stopping_splits=("val",))],
-         "different training or early stopping splits"),
+         "differ in their early stopping splits"),
         ([model_0, dc.replace(model_1, null_policy="exclude")], "null policies"),
         ([model_0, evaluate_predictions(
             make_predictions(metadata.vocabulary, list(metadata.splits[SPLIT]), name="m",
@@ -53,8 +53,10 @@ def test_models_must_be_distinct_comparable_models_of_one_method(metadata, refer
     assert group_models_by_method([model_0, model_1]) == {"m": (model_0, model_1)}
 
 
-def _header(split, seed=None, training_splits=("train",), method_name="m"):
-    return PredictionHeader("vietnam", split, ModelInfo(method_name, training_splits, (), seed))
+def _header(split, seed=None, training_splits=("train",), method_name="m",
+            other_training_datasets=()):
+    return PredictionHeader(DATASET, split, ModelInfo(
+        method_name, training_splits, (), seed, other_training_datasets=other_training_datasets))
 
 
 def test_files_of_one_model_on_several_splits():
@@ -62,10 +64,14 @@ def test_files_of_one_model_on_several_splits():
     check_prediction_file_models([_header("val", 0), _header("val", 1), _header("test", 0)])
     for headers, message in [
         ([_header("val"), _header("test", training_splits=("train", "val"))],
-         r"models \['m'\] on vietnam differ"),
+         rf"models \['m'\] on {DATASET} differ"),
         ([_header("val", 0), _header("test", 1, training_splits=None)],
-         "different training or early stopping splits"),
-        ([_header("val"), _header("val")], "vietnam/val: Method 'm' has 2 models"),
+         "differ in their training splits"),
+        ([_header("val", 0), _header("test", 1, other_training_datasets=None)],
+         "differ in their other training datasets"),
+        ([_header("val"), _header("test", other_training_datasets=("iRAP-BH",))],
+         rf"models \['m'\] on {DATASET} differ"),
+        ([_header("val"), _header("val")], f"{DATASET}/val: Method 'm' has 2 models"),
     ]:
         with pytest.raises(ValueError, match=message):
             check_prediction_file_models(headers)

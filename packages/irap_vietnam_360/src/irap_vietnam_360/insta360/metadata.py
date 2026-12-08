@@ -21,8 +21,8 @@ DEFAULT_CACHE_DIR = Path(".cache/insta")
 
 
 def parse_metadata_value(value: str) -> Any:
-    """Parses a metadata value string into its appropriate type.
-    Handles integers, floats, and lists of numbers.
+    """Parse a metadata value string into its appropriate type.
+    Handle integers, floats, and lists of numbers.
     """
 
     def parse_float_list(value: str) -> List[float]:
@@ -217,7 +217,7 @@ def _parse_exiftool_output(out: str) -> Dict[str, Any]:
 
 
 def extract_metadata(filepath: str, use_telemetry_parser: bool = True) -> Dict[str, Any]:
-    """Extracts metadata from the INSV file using telemetry-parser (default) or exiftool.
+    """Extract metadata from the INSV file using telemetry-parser (default) or exiftool.
 
     Args:
         filepath: Path to the INSV file
@@ -324,7 +324,7 @@ def extract_metadata_cached(
 
 
 def compute_sampling_rate(times: np.ndarray) -> float:
-    """Computes the average sampling rate from a list of timestamps.
+    """Compute the average sampling rate from a list of timestamps.
 
     Assumes that each timestamp corresponds to the beginning (or end) of one frame.
     """

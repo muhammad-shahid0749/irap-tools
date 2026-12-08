@@ -5,7 +5,8 @@ A model (`Model`) is one model of a method on a dataset, e.g. one trained networ
 its dataset, method name and seed. Its submissions (`Submission`) are its prediction files, at most
 one per split. A submission of a split that the model already has replaces the old one, which is
 deleted. Deletion is permanent: deleting a submission removes its row and its file, and the score
-cache then deletes its scores (`scoring.ScoreStore.delete_scorings_of_deleted_submissions`).
+cache deletes its scores at the next start of the server
+(`scoring.ScoreStore.delete_scorings_of_deleted_submissions`).
 Deleting a model removes it with all its submissions, and deleting a method removes all its models
 on a dataset. The last submission of a model is deleted only with the model, so each model has a
 submission. The action log keeps the actions on deleted models and submissions. Each action
@@ -16,15 +17,20 @@ A method on a dataset can have a display name, which the pages show instead of t
 An update sets it, given with the update or from the files that have one
 (`irap_evaluation.ModelInfo.method_display_name`), and it can be edited.
 
+The training data of a method (`irap_evaluation.methods.TRAINING_DATA_FIELDS`), which all files of
+its models share, can be edited too (`ModelArchive.set_method_training_data`). The headers of the
+files are rewritten, so that the files stay the source of the training data, also in downloads.
+
 The data directory holds:
 
 - `archive.sqlite3`: the index of the models and submissions, the method display names, and the
   action log,
 - `submissions/<id>/predictions.parquet`: the stored files, which are not modified until they are
-  deleted,
+  deleted, except by `_replace_stored_files`: in a migration (`_rename_datasets`), or an edit of
+  the training data,
 - `uploads/`: files that are not stored yet: uploaded files and .zip archives, the files
-  extracted from archives or rewritten with another seed, ensembles, and the .zip archives of
-  downloads while they are sent.
+  extracted from archives or rewritten with another seed or the method's training data,
+  ensembles, and the .zip archives of downloads while they are sent.
 """
 
 import dataclasses as dc
@@ -45,7 +51,15 @@ from pathlib import Path
 
 import irap_evaluation as ie
 
-from .database import Migration, begin_write, connect, get_utc_now, initialize_schema
+from .database import (
+    Migration,
+    NotFoundError,
+    begin_write,
+    connect,
+    get_database_path,
+    get_utc_now,
+    initialize_schema,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -54,17 +68,18 @@ _logger = logging.getLogger(__name__)
 AddingActionKind = T.Literal["upload", "ensemble"]
 ADDING_ACTION_KINDS: tuple[str, ...] = T.get_args(AddingActionKind)
 ActionKind = AddingActionKind | T.Literal[
-    "delete", "delete_model", "edit_description", "edit_method_display_name"]
+    "delete", "delete_model", "edit_description", "edit_method_display_name",
+    "edit_training_data"]
 
 DATABASE_FILE_NAME = "archive.sqlite3"
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
 #: migrated (`_MIGRATIONS`). Version 1 is the schema of commit c084f1a (2026-10-12), the first in
-#: production.
-SCHEMA_VERSION = 3
+#: production. Version 5 has the same tables as version 4, with the datasets renamed.
+SCHEMA_VERSION = 6
 
 
 def _drop_score_cache(connection: sqlite3.Connection) -> None:
-    """Migrates version 1 to 2: drops the score cache, which is now in its own database
+    """Migrate version 1 to 2: drop the score cache, which is now in its own database
     (`scoring.ScoreStore`), and its trigger, which would make deletions fail."""
     for statement in ["DROP TRIGGER IF EXISTS delete_submission_results",
                       "DROP TABLE IF EXISTS result_submissions",
@@ -76,7 +91,7 @@ def _drop_score_cache(connection: sqlite3.Connection) -> None:
 
 
 def _replace_intersect_segments(connection: sqlite3.Connection) -> None:
-    """Migrates version 2 to 3: replaces 'intersect_segments' in the details of each ensemble
+    """Migrate version 2 to 3: replace 'intersect_segments' in the details of each ensemble
     action by 'segment_combination' and 'attribute_combination' (`ensembles.prepare_ensemble`).
     Ensembles of version 2 required the same attributes.
 
@@ -99,8 +114,194 @@ def _replace_intersect_segments(connection: sqlite3.Connection) -> None:
                            (json.dumps(details), action_id))
 
 
+def _add_in_split_offsets(connection: sqlite3.Connection) -> None:
+    """Migrate version 3 to 4: add the in-split offsets of the submissions
+    (`irap_evaluation.PredictionHeader.in_split_offsets`), read from the headers of their files.
+    A file stored by a server of version 3 can have them, since its irap_evaluation ignored
+    unknown header fields.
+
+    Raises:
+        OSError: If a file cannot be read, e.g. since it is missing.
+        irap_evaluation.PredictionFormatError: If the header of a file is invalid.
+    """
+    data_dir = get_database_path(connection).parent
+    connection.execute("ALTER TABLE submissions ADD COLUMN in_split_offsets TEXT NOT NULL"
+                       " DEFAULT '[]'")
+    for (submission_id,) in connection.execute("SELECT id FROM submissions").fetchall():
+        header = ie.read_prediction_header(_get_predictions_path(data_dir, submission_id))
+        connection.execute("UPDATE submissions SET in_split_offsets = ? WHERE id = ?",
+                           (json.dumps(list(header.in_split_offsets)), submission_id))
+
+
+#: Old dataset name -> new name, which the migration from version 4 renames (`_rename_datasets`),
+#: and so does that of the label reviews (`label_reviews`). The iRAP-Vietnam dataset of servers
+#: of version 4 scored its files on the metadata build of 2026-10-09.
+DATASET_RENAMES: T.Mapping[str, str] = {"vietnam": "iRAP-Vietnam-2026-10-09", "bh": "iRAP-BH"}
+
+
+@dc.dataclass(frozen=True)
+class _StoredFileReplacement:
+    """Stored files replaced by `_replace_stored_files`, whose originals are in `backup_dir`.
+
+    Attributes:
+        undo: Puts the original files back, e.g. if the transaction does not commit.
+    """
+
+    undo: T.Callable[[], None]
+    backup_dir: Path
+
+    def remove_backup(self) -> None:
+        """Remove the original files after the transaction has committed, if they need not be
+        kept. A failure is logged, since the replacement is done."""
+        try:
+            shutil.rmtree(self.backup_dir)
+        except OSError as e:
+            _logger.warning("Could not remove the replaced files in %s: %s", self.backup_dir, e)
+
+
+def _replace_stored_files(
+        connection: sqlite3.Connection,
+        submission_to_entry: T.Mapping[int, T.Mapping[str, T.Any]],
+        copy_file: T.Callable[[Path, Path, T.Mapping[str, T.Any]], None], *, backup_prefix: str,
+        manifest_name: str) -> _StoredFileReplacement:
+    """Replace the stored files of submissions by changed copies and update their hashes, in a
+    write transaction of `connection`, e.g. in a migration that changes the file headers.
+
+    The original files are moved to `<backup_prefix>.<UTC time>.backup/<submission id>/` in the
+    data directory, with the manifest `manifest_name`, which lists the entries of
+    `submission_to_entry` with the submission ids and the old and new hashes.
+
+    Args:
+        submission_to_entry: Submission id -> what its change is, for `copy_file` and the
+            manifest. Without submissions nothing is done.
+        copy_file: Writes the changed copy of the file of a submission: `copy_file(path,
+            copy_path, entry)`, e.g. with `irap_evaluation.copy_predictions_with_header`.
+
+    Raises:
+        OSError: If a file cannot be read or moved.
+        Exception: What `copy_file` raises. The files are then put back.
+    """
+    data_dir = get_database_path(connection).parent
+    backup_dir = data_dir / f"{backup_prefix}.{get_utc_now():%Y-%m-%dT%H%M%SZ}.backup"
+    copies: list[Path] = []
+    moved: list[tuple[Path, Path]] = []  # (stored path, backup path)
+    is_backup_dir_created = False
+
+    def undo() -> None:
+        for path, backup_path in reversed(moved):
+            os.replace(backup_path, path)
+        for copy_path in copies:
+            copy_path.unlink(missing_ok=True)
+        if is_backup_dir_created:
+            shutil.rmtree(backup_dir)
+
+    try:
+        manifest = []
+        for submission_id, entry in submission_to_entry.items():
+            path = _get_predictions_path(data_dir, submission_id)
+            copy_path = path.with_name(path.name + ".replacing")
+            copy_path.unlink(missing_ok=True)  # Left by an interrupted replacement.
+            copies.append(copy_path)
+            copy_file(path, copy_path, entry)
+            file_sha256 = compute_file_sha256(copy_path)
+            (old_file_sha256,) = connection.execute(
+                "SELECT file_sha256 FROM submissions WHERE id = ?", (submission_id,)).fetchone()
+            manifest.append({"submission_id": submission_id, **entry,
+                             "old_file_sha256": old_file_sha256, "new_file_sha256": file_sha256})
+            connection.execute("UPDATE submissions SET file_sha256 = ? WHERE id = ?",
+                               (file_sha256, submission_id))
+        if submission_to_entry:
+            backup_dir.mkdir()
+            is_backup_dir_created = True
+            (backup_dir / manifest_name).write_text(json.dumps(manifest, indent=2),
+                                                    encoding="utf-8")
+        for submission_id, copy_path in zip(submission_to_entry, copies, strict=True):
+            path = _get_predictions_path(data_dir, submission_id)
+            backup_path = backup_dir / str(submission_id) / path.name
+            backup_path.parent.mkdir()
+            os.replace(path, backup_path)
+            moved.append((path, backup_path))
+            os.replace(copy_path, path)
+    except BaseException:
+        undo()
+        raise
+    return _StoredFileReplacement(undo, backup_dir)
+
+
+def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
+    """Migrate version 4 to 5: rename the datasets of `DATASET_RENAMES` in the models, the
+    method display names and the headers of the stored files.
+
+    Each file of a renamed model is copied with the new dataset
+    (`irap_evaluation.copy_predictions_with_dataset`) by `_replace_stored_files`, which moves the
+    original files to `submissions.v4.<UTC time>.backup/` with `renamed_datasets.json`. The action
+    log is kept as it is.
+
+    Returns:
+        A function that puts the original files back, for a migration that does not commit.
+
+    Raises:
+        OSError: If a file cannot be read or moved.
+        irap_evaluation.PredictionFormatError: If a file is invalid or its header has another
+            dataset than its model.
+    """
+    placeholders = ", ".join("?" * len(DATASET_RENAMES))
+    submission_to_entry = {
+        submission_id: {"old_dataset": dataset, "new_dataset": DATASET_RENAMES[dataset]}
+        for submission_id, dataset in connection.execute(
+            f"SELECT s.id, m.dataset FROM submissions s JOIN models m ON m.id = s.model_id"
+            f" WHERE m.dataset IN ({placeholders}) ORDER BY s.id", list(DATASET_RENAMES))}
+    # Before the files are replaced, so that only the commit can fail after it.
+    for old_name, new_name in DATASET_RENAMES.items():
+        connection.execute("UPDATE models SET dataset = ? WHERE dataset = ?",
+                           (new_name, old_name))
+        connection.execute("UPDATE methods SET dataset = ? WHERE dataset = ?",
+                           (new_name, old_name))
+
+    def copy_file(path: Path, copy_path: Path, entry: T.Mapping[str, T.Any]) -> None:
+        ie.copy_predictions_with_dataset(path, copy_path, entry["new_dataset"],
+                                         expected_dataset=entry["old_dataset"])
+
+    replacement = _replace_stored_files(
+        connection, submission_to_entry, copy_file, backup_prefix="submissions.v4",
+        manifest_name="renamed_datasets.json")
+    if submission_to_entry:
+        _logger.warning("Renamed the datasets of %d stored files. The original files are in %s.",
+                        len(submission_to_entry), replacement.backup_dir)
+    return replacement.undo
+
+
+def _copy_with_model_fields(path: Path, copy_path: Path,
+                            model_fields: T.Mapping[str, T.Any]) -> None:
+    """Copy a prediction file with fields of the JSON object of its model replaced, e.g. the
+    training data (`_replace_stored_files`)."""
+    ie.copy_predictions_with_header(
+        path, copy_path, lambda header: {**header, "model": {**header["model"], **model_fields}})
+
+
+def _add_other_training_datasets(connection: sqlite3.Connection) -> None:
+    """Migrate version 5 to 6: add the other training datasets of the submissions
+    (`irap_evaluation.ModelInfo.other_training_datasets`), read from the headers of their files,
+    NULL if unknown. A file stored by a server of version 5 can have them, since its
+    irap_evaluation ignored unknown header fields.
+
+    Raises:
+        OSError: If a file cannot be read, e.g. since it is missing.
+        irap_evaluation.PredictionFormatError: If the header of a file is invalid.
+    """
+    data_dir = get_database_path(connection).parent
+    connection.execute("ALTER TABLE submissions ADD COLUMN other_training_datasets TEXT")
+    for (submission_id,) in connection.execute("SELECT id FROM submissions").fetchall():
+        header = ie.read_prediction_header(_get_predictions_path(data_dir, submission_id))
+        connection.execute("UPDATE submissions SET other_training_datasets = ? WHERE id = ?",
+                           (_to_optional_json(header.model.other_training_datasets),
+                            submission_id))
+
+
 #: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
-_MIGRATIONS: dict[int, Migration] = {1: _drop_score_cache, 2: _replace_intersect_segments}
+_MIGRATIONS: dict[int, Migration] = {1: _drop_score_cache, 2: _replace_intersect_segments,
+                                     3: _add_in_split_offsets, 4: _rename_datasets,
+                                     5: _add_other_training_datasets}
 
 #: SQLite stores integers as signed 64-bit values.
 _SQLITE_INTEGER_RANGE = range(-2**63, 2**63)
@@ -142,7 +343,12 @@ CREATE TABLE submissions (
     num_segments INTEGER NOT NULL,
     num_attributes INTEGER NOT NULL,
     submitter TEXT NOT NULL,
-    uploaded_at TEXT NOT NULL
+    uploaded_at TEXT NOT NULL,
+    -- Last and with a default, as the migration from version 3 adds it (`_add_in_split_offsets`).
+    in_split_offsets TEXT NOT NULL DEFAULT '[]',
+    -- NULL if unknown. Last, as the migration from version 5 adds it
+    -- (`_add_other_training_datasets`).
+    other_training_datasets TEXT
 );
 CREATE UNIQUE INDEX submission_split ON submissions (model_id, split);
 -- Without foreign keys, since the actions outlive deleted models and submissions.
@@ -214,7 +420,9 @@ class Submission:
     files.
 
     Attributes:
-        training_splits, early_stopping_splits: See `irap_evaluation.ModelInfo`.
+        context_offsets, in_split_offsets: See `irap_evaluation.PredictionHeader`.
+        training_splits, early_stopping_splits, other_training_datasets: See
+            `irap_evaluation.ModelInfo`.
         submitter: The account name of the writer who uploaded it.
         uploaded_at: The time of the upload, in UTC.
     """
@@ -225,8 +433,10 @@ class Submission:
     file_sha256: str
     output_kind: ie.OutputKind
     context_offsets: tuple[int, ...] | None
+    in_split_offsets: tuple[int, ...]
     training_splits: tuple[str, ...] | None
     early_stopping_splits: tuple[str, ...]
+    other_training_datasets: tuple[str, ...] | None
     num_segments: int
     num_attributes: int
     submitter: str
@@ -249,31 +459,32 @@ class Submission:
         """The model of the header of the file, without its details."""
         return ie.ModelInfo(method_name=self.model.method_name,
                             training_splits=self.training_splits,
-                            early_stopping_splits=self.early_stopping_splits, seed=self.model.seed)
+                            early_stopping_splits=self.early_stopping_splits, seed=self.model.seed,
+                            other_training_datasets=self.other_training_datasets)
 
 
 def list_submitters(submissions: T.Iterable[Submission]) -> list[str]:
-    """Lists the distinct submitters of submissions, in the order of their first upload."""
+    """List the distinct submitters of submissions, in the order of their first upload."""
     return list(dict.fromkeys(
         s.submitter for s in sorted(submissions, key=lambda s: s.uploaded_at)))
 
 
 def get_method_description(models: T.Iterable[Model]) -> str:
-    """Returns the description of the model of a method with the lowest seed, or '' if there are
+    """Return the description of the model of a method with the lowest seed, or '' if there are
     no models. `ModelArchive.set_method_description` gives the models of a method the same one."""
     lowest_seed_model = min(models, key=lambda m: m.seed, default=None)
     return "" if lowest_seed_model is None else lowest_seed_model.description
 
 
 def get_description_summary(description: str) -> str:
-    """Returns the first line of a description, which the tables show instead of the whole
+    """Return the first line of a description, which the tables show instead of the whole
     Markdown text."""
     return description.partition("\n")[0].rstrip()
 
 
 def describe_description_change(label: str, old_description: str,
                                 description: str) -> str | None:
-    """Describes a change of the description of a model for the user to confirm, or returns None
+    """Describe a change of the description of a model for the user to confirm, or return None
     if it replaces no other description. A description of several lines is shown by its first
     line and '…'."""
     if not old_description or description == old_description:
@@ -354,12 +565,12 @@ class NewSubmission:
         return self.header.context_offsets
 
     @property
-    def training_splits(self) -> tuple[str, ...] | None:
-        return self.header.model.training_splits
+    def in_split_offsets(self) -> tuple[int, ...]:
+        return self.header.in_split_offsets
 
     @property
-    def early_stopping_splits(self) -> tuple[str, ...]:
-        return self.header.model.early_stopping_splits
+    def model_info(self) -> ie.ModelInfo:
+        return self.header.model
 
 
 #: The fields that the files of a model share: name -> the getter of a `Submission` or a
@@ -367,13 +578,17 @@ class NewSubmission:
 MODEL_FILE_FIELDS: T.Mapping[str, T.Callable[[Submission | NewSubmission], T.Any]] = {
     "output kind": lambda s: s.output_kind,
     "context offsets": lambda s: s.context_offsets,
-    "training splits": lambda s: s.training_splits,
-    "early stopping splits": lambda s: s.early_stopping_splits,
+    "in-split offsets": lambda s: s.in_split_offsets,
+    **{ie.get_model_field_name(f): lambda s, f=f: getattr(s.model_info, f)
+       for f in ie.TRAINING_DATA_FIELDS},
 }
+#: States that the files of a model share the `MODEL_FILE_FIELDS`, for messages.
+MODEL_FILE_FIELDS_RULE = (f"The files of a model must have the same"
+                          f" {', '.join(MODEL_FILE_FIELDS)}.")
 
 
 def get_differing_model_fields(files: T.Iterable[Submission | NewSubmission]) -> list[str]:
-    """Returns the names of the `MODEL_FILE_FIELDS` in which the files differ."""
+    """Return the names of the `MODEL_FILE_FIELDS` in which the files differ."""
     files = list(files)
     return [name for name, get in MODEL_FILE_FIELDS.items() if len({get(f) for f in files}) > 1]
 
@@ -385,14 +600,14 @@ def get_download_file_name(submission: Submission) -> str:
 
 def make_label_file_name(label: str, suffix: str, *,
                          max_bytes: int = ie.MAX_FILE_NAME_BYTES) -> str:
-    """Makes the name of a downloaded file from a label, e.g. of a model, with a long label cut
+    """Make the name of a downloaded file from a label, e.g. of a model, with a long label cut
     like in `ie.make_prediction_file_name`, so that `suffix` is kept whole."""
     return ie.shorten_file_name(ie.to_valid_file_name(label), ie.to_valid_file_name(suffix),
                                 max_bytes=max_bytes)
 
 
 def describe_model_fields(file: Submission | NewSubmission, names: T.Iterable[str]) -> str:
-    """Formats the values of some `MODEL_FILE_FIELDS` of a file, e.g. those that differ."""
+    """Format the values of some `MODEL_FILE_FIELDS` of a file, e.g. those that differ."""
     return ", ".join(f"{name} {MODEL_FILE_FIELDS[name](file)}" for name in names)
 
 
@@ -453,7 +668,7 @@ class ModelUpdate:
         """The changes that the user confirms before the update is applied: replaced files, which
         are deleted, and a description or a method display name that replaces another one."""
         def describe(submission: Submission) -> str:
-            return (f"file #{submission.id} of {self.label}, uploaded"
+            return (f"prediction file #{submission.id} of {self.label}, uploaded"
                     f" {submission.uploaded_at:%Y-%m-%d %H:%M} UTC by {submission.submitter},"
                     f" with its scores")
 
@@ -478,7 +693,7 @@ class ModelUpdate:
 
 
 def _get_method_display_name(headers: T.Iterable[ie.PredictionHeader]) -> str | None:
-    """Returns the method display name of the headers that have one, None if none has.
+    """Return the method display name of the headers that have one, None if none has.
 
     Raises:
         ValueError: If they have different ones.
@@ -489,15 +704,61 @@ def _get_method_display_name(headers: T.Iterable[ie.PredictionHeader]) -> str | 
     return next(iter(names), None)
 
 
-def discard_model_update(update: ModelUpdate) -> None:
-    """Removes the files of the new submissions of an update that is not applied, or those that
-    remain after it is applied (the others are moved into the archive)."""
-    for new in update.new_submissions:
-        new.file_path.unlink(missing_ok=True)
+@dc.dataclass(frozen=True)
+class PlannedModelUpdate:
+    """A model update with the files that were made for it, e.g. the files of an ensemble or an
+    upload rewritten with another seed (`ensembles.prepare_ensemble`, `uploads.plan_upload`).
+
+    Attributes:
+        temporary_paths: The files made for the update, which `discard` removes after the update
+            is applied (`apply`) or dropped. Those of applied new submissions have been moved
+            into the archive.
+        consumed_paths: The input files of the update, e.g. an uploaded file, which `apply`
+            removes after the update is stored. `discard` keeps them, so that a refused or
+            cancelled update can be planned again.
+    """
+
+    update: ModelUpdate
+    temporary_paths: tuple[Path, ...]
+    consumed_paths: tuple[Path, ...] = ()
+
+    @property
+    def notes(self) -> list[str]:
+        """The notes of the files (`NewSubmission.notes`), with their splits."""
+        return [f"{new.header.split}: {note}" for new in self.update.new_submissions
+                for note in new.notes]
+
+    def apply(self, archive: "ModelArchive", *, submitter: str) -> list[Submission]:
+        """Apply the update (`ModelArchive.apply_model_update`) and discard it. Remove the
+        consumed files if the update is stored.
+
+        Raises:
+            ValueError: See `ModelArchive.apply_model_update`.
+        """
+        try:
+            submissions = archive.apply_model_update(self.update, submitter=submitter)
+        finally:
+            self.discard()
+        for path in self.consumed_paths:  # Unless moved into the archive.
+            path.unlink(missing_ok=True)
+        return submissions
+
+    def discard(self) -> None:
+        for path in self.temporary_paths:
+            path.unlink(missing_ok=True)
 
 
 class _DryRunFinished(Exception):
     """Ends the transaction of a dry run of `ModelArchive._apply`, which rolls it back."""
+
+
+def _get_submissions_dir(data_dir: Path) -> Path:
+    return data_dir / "submissions"
+
+
+def _get_predictions_path(data_dir: Path, submission_id: int) -> Path:
+    """Return the path of the stored file of a submission (`ModelArchive.get_predictions_path`)."""
+    return _get_submissions_dir(data_dir) / str(submission_id) / "predictions.parquet"
 
 
 def compute_file_sha256(path: Path) -> str:
@@ -507,6 +768,22 @@ def compute_file_sha256(path: Path) -> str:
 
 def _to_optional_json(values: T.Sequence | None) -> str | None:
     return None if values is None else json.dumps(list(values))
+
+
+#: The columns of the submissions of `irap_evaluation.TRAINING_DATA_FIELDS`, which are named as the
+#: fields, in the order of `_to_training_data_columns`, for SQL.
+_TRAINING_DATA_COLUMNS = ", ".join(ie.TRAINING_DATA_FIELDS)
+
+
+def _to_training_data_columns(model: ie.ModelInfo) -> tuple[str | None, ...]:
+    """Return the values of the `_TRAINING_DATA_COLUMNS`, in their order."""
+    return tuple(_to_optional_json(getattr(model, f)) for f in ie.TRAINING_DATA_FIELDS)
+
+
+def get_training_data_json(model: ie.ModelInfo) -> dict[str, list[str] | None]:
+    """Return the `irap_evaluation.TRAINING_DATA_FIELDS` of a model as in its JSON object."""
+    model_json = model.to_json_dict()
+    return {f: model_json[f] for f in ie.TRAINING_DATA_FIELDS}
 
 
 def _from_optional_json(text: str | None) -> tuple | None:
@@ -521,14 +798,16 @@ def _to_model(row: sqlite3.Row, id_column: str = "id") -> Model:
 
 
 def _to_submission(row: sqlite3.Row) -> Submission:
-    """Converts a row of `_SUBMISSION_QUERY`."""
+    """Convert a row of `_SUBMISSION_QUERY`."""
     model = _to_model(row, id_column="model_id")
     return Submission(
         id=row["id"], model=model, split=row["split"],
         file_sha256=row["file_sha256"], output_kind=row["output_kind"],
         context_offsets=_from_optional_json(row["context_offsets"]),
+        in_split_offsets=tuple(json.loads(row["in_split_offsets"])),
         training_splits=_from_optional_json(row["training_splits"]),
         early_stopping_splits=tuple(json.loads(row["early_stopping_splits"])),
+        other_training_datasets=_from_optional_json(row["other_training_datasets"]),
         num_segments=row["num_segments"], num_attributes=row["num_attributes"],
         submitter=row["submitter"], uploaded_at=datetime.fromisoformat(row["uploaded_at"]))
 
@@ -541,7 +820,7 @@ def _to_action_log_entry(row: sqlite3.Row) -> ActionLogEntry:
 
 
 def _check_actor(actor: str) -> str:
-    """Strips the account name of who does an action.
+    """Strip the account name of who does an action.
 
     Raises:
         ValueError: If it is empty.
@@ -552,7 +831,7 @@ def _check_actor(actor: str) -> str:
 
 
 def _check_seed(seed: int | None) -> int:
-    """Checks the seed of a model in its file headers. Unlike `irap_evaluation`, the archive
+    """Check the seed of a model in its file headers. Unlike `irap_evaluation`, the archive
     requires a seed also for the only model of a method, so that a method never has a model
     without a seed next to models with one (`irap_evaluation.check_method_models`), which could be
     given a seed only by storing its files again.
@@ -571,7 +850,7 @@ def _check_seed(seed: int | None) -> int:
 def _get_model(connection: sqlite3.Connection, model_id: int) -> Model:
     row = connection.execute(f"{_MODEL_QUERY} WHERE m.id = ?", (model_id,)).fetchone()
     if row is None:
-        raise LookupError(f"There is no model #{model_id}.")
+        raise NotFoundError(f"There is no model #{model_id}.")
     return _to_model(row)
 
 
@@ -589,20 +868,20 @@ def _get_method_models(connection: sqlite3.Connection, dataset: str,
         f"{_MODEL_QUERY} WHERE m.dataset = ? AND m.method_name = ? ORDER BY m.id",
         (dataset, method_name))
     if not (models := [_to_model(row) for row in rows]):
-        raise LookupError(f"The method {method_name!r} has no models on {dataset}.")
+        raise NotFoundError(f"The method {method_name!r} has no models on {dataset}.")
     return models
 
 
 def _get_submission(connection: sqlite3.Connection, submission_id: int) -> Submission:
     row = connection.execute(f"{_SUBMISSION_QUERY} WHERE s.id = ?", (submission_id,)).fetchone()
     if row is None:
-        raise LookupError(f"There is no file #{submission_id}.")
+        raise NotFoundError(f"There is no file #{submission_id}.")
     return _to_submission(row)
 
 
 def _list_submissions(connection: sqlite3.Connection, where: str | None = None,
                       parameters: T.Sequence[T.Any] = ()) -> list[Submission]:
-    """Lists the submissions, newest first, optionally only those that match an SQL condition."""
+    """List the submissions, newest first, optionally only those that match an SQL condition."""
     where_clause = "" if where is None else f" WHERE {where}"
     rows = connection.execute(f"{_SUBMISSION_QUERY}{where_clause} ORDER BY s.id DESC",
                               parameters)
@@ -630,7 +909,7 @@ def _log_action(connection: sqlite3.Connection, actor: str, action: ActionKind, 
 
 def _delete_submission_row(connection: sqlite3.Connection, submission: Submission, actor: str,
                            details: T.Mapping[str, T.Any]) -> None:
-    """Deletes a submission from the index and logs it."""
+    """Delete a submission from the index and log it."""
     connection.execute("DELETE FROM submissions WHERE id = ?", (submission.id,))
     _log_action(connection, actor, "delete", submission.model, submission.id,
                 {"split": submission.split, **details})
@@ -638,8 +917,8 @@ def _delete_submission_row(connection: sqlite3.Connection, submission: Submissio
 
 def _delete_model_rows(connection: sqlite3.Connection, model: Model, actor: str,
                        details: T.Mapping[str, T.Any]) -> list[Submission]:
-    """Deletes a model and its submissions from the index, and the display name of its method if
-    no other model of the method on the dataset remains, and logs it. Returns the deleted
+    """Delete a model and its submissions from the index, and the display name of its method if
+    no other model of the method on the dataset remains, and log it. Return the deleted
     submissions."""
     submissions = _list_model_submissions(connection, model.id)
     for submission in submissions:
@@ -655,7 +934,7 @@ def _delete_model_rows(connection: sqlite3.Connection, model: Model, actor: str,
 
 def _set_description(connection: sqlite3.Connection, model: Model, description: str,
                      actor: str) -> None:
-    """Changes the description of a model, if it differs, and logs it."""
+    """Change the description of a model, if it differs, and log it."""
     if description != model.description:
         connection.execute("UPDATE models SET description = ? WHERE id = ?",
                            (description, model.id))
@@ -674,8 +953,8 @@ def _read_method_display_name(connection: sqlite3.Connection, dataset: str,
 def _set_method_display_name(connection: sqlite3.Connection, model: Model,
                              display_name: str | None, actor: str,
                              details: T.Mapping[str, T.Any]) -> None:
-    """Sets or, for None, clears the display name of the method of a model, if it differs, and
-    logs it on the model.
+    """Set or, for None, clear the display name of the method of a model, if it differs, and
+    log it on the model.
 
     Args:
         details: More details of the action, e.g. the action that it is part of ('by').
@@ -698,8 +977,8 @@ def _set_method_display_name(connection: sqlite3.Connection, model: Model,
 
 def _delete_replaced_submissions(connection: sqlite3.Connection, model: Model,
                                  update: ModelUpdate, actor: str) -> None:
-    """Deletes the submissions that an update replaces from the index, as planned
-    (`ModelUpdate.replaced` and `ModelUpdate.replaced_other_splits`), and logs it.
+    """Delete the submissions that an update replaces from the index, as planned
+    (`ModelUpdate.replaced` and `ModelUpdate.replaced_other_splits`), and log it.
 
     Raises:
         ValueError: If the submissions of the model have changed since the update was planned,
@@ -717,7 +996,7 @@ def _delete_replaced_submissions(connection: sqlite3.Connection, model: Model,
 
 
 def _check_model_invariant(connection: sqlite3.Connection, model_id: int) -> None:
-    """Checks that the submissions of a model have the same `MODEL_FILE_FIELDS`.
+    """Check that the submissions of a model have the same `MODEL_FILE_FIELDS`.
 
     Raises:
         ValueError: If they differ.
@@ -728,15 +1007,14 @@ def _check_model_invariant(connection: sqlite3.Connection, model_id: int) -> Non
         values = "; ".join(f"{s.split}: {describe_model_fields(s, differing)}"
                            for s in sorted(submissions, key=lambda s: s.split))
         raise ValueError(f"The files of the splits of {submissions[0].label} would differ in"
-                         f" {', '.join(differing)}: {values}. The files of a model must have the"
-                         f" same output kind, context offsets, and training and early stopping"
-                         f" splits. To change them, replace all its files together, e.g. with a"
-                         f" .zip archive, or delete the other files first.")
+                         f" {', '.join(differing)}: {values}. {MODEL_FILE_FIELDS_RULE} To change"
+                         f" them, replace all its files together, e.g. with a .zip archive, or"
+                         f" delete the other files first.")
 
 
 def _check_method_invariant(connection: sqlite3.Connection, dataset: str,
                             method_name: str) -> None:
-    """Checks that the models of a method can be averaged (`irap_evaluation.check_method_models`).
+    """Check that the models of a method can be averaged (`irap_evaluation.check_method_models`).
     Each model has a submission, which gives its splits.
 
     Raises:
@@ -755,7 +1033,7 @@ def _check_method_invariant(connection: sqlite3.Connection, dataset: str,
 
 def _check_sources_exist(connection: sqlite3.Connection,
                          sources: T.Iterable[Submission]) -> None:
-    """Checks that the submissions that new ones are made of still exist
+    """Check that the submissions that new ones are made of still exist
     (`ModelUpdate.source_submissions`).
 
     Raises:
@@ -798,13 +1076,13 @@ class ModelArchive:
 
     @property
     def submissions_dir(self) -> Path:
-        return self.data_dir / "submissions"
+        return _get_submissions_dir(self.data_dir)
 
     def get_predictions_path(self, submission_id: int) -> Path:
-        return self.submissions_dir / str(submission_id) / "predictions.parquet"
+        return _get_predictions_path(self.data_dir, submission_id)
 
     def _list_deleted_submission_dirs(self, connection: sqlite3.Connection) -> list[Path]:
-        """Lists the directories in `submissions_dir` of the submissions that are deleted as
+        """List the directories in `submissions_dir` of the submissions that are deleted as
         `connection` sees the database, e.g. in the transaction of a deletion: those deleted in
         it and those whose removal failed before (`_remove_submission_dirs`).
 
@@ -823,7 +1101,7 @@ class ModelArchive:
 
     @staticmethod
     def _remove_submission_dirs(paths: T.Iterable[Path]) -> None:
-        """Removes the directories of deleted submissions, after the deletion is committed. A
+        """Remove the directories of deleted submissions, after the deletion is committed. A
         directory that cannot be removed, e.g. because its file is being read on Windows, is
         logged and removed by a later deletion."""
         for path in paths:
@@ -836,7 +1114,7 @@ class ModelArchive:
     # Uploads ######################################################################################
 
     def make_upload_path(self, file_name: str) -> Path:
-        """Makes a new path in `uploads_dir` for an uploaded file: a .zip archive if `file_name`
+        """Make a new path in `uploads_dir` for an uploaded file: a .zip archive if `file_name`
         has that suffix, otherwise a prediction file.
 
         Args:
@@ -847,7 +1125,7 @@ class ModelArchive:
         return self.uploads_dir / f"{uuid.uuid4().hex}{suffix}"
 
     def make_download_path(self, suffix: str) -> Path:
-        """Makes a new path in `uploads_dir` for a file that is prepared for a download, e.g. a
+        """Make a new path in `uploads_dir` for a file that is prepared for a download, e.g. a
         coding table, which `remove_uploads` also removes. `get_upload_path` does not accept its
         name, so that a browser cannot pass it as an upload.
 
@@ -857,14 +1135,14 @@ class ModelArchive:
         return self.uploads_dir / f"download-{uuid.uuid4().hex}{suffix}"
 
     def get_upload_path(self, upload_name: str) -> Path | None:
-        """Returns the path of an upload by the name of its file, None if `make_upload_path` does
+        """Return the path of an upload by the name of its file, None if `make_upload_path` does
         not make such names, e.g. if a browser sent a name that points outside `uploads_dir`."""
         if _UPLOAD_NAME_PATTERN.fullmatch(upload_name) is None:
             return None
         return self.uploads_dir / upload_name
 
     def remove_uploads(self, *, older_than_s: float | None = None) -> int:
-        """Removes the files in `uploads_dir`, e.g. those left when the server stopped, or those
+        """Remove the files in `uploads_dir`, e.g. those left when the server stopped, or those
         of abandoned uploads.
 
         Args:
@@ -888,7 +1166,7 @@ class ModelArchive:
     # Reading ######################################################################################
 
     def list_models(self) -> list[Model]:
-        """Lists the models, newest first."""
+        """List the models, newest first."""
         with connect(self.database_path) as connection:
             rows = connection.execute(f"{_MODEL_QUERY} ORDER BY m.id DESC")
             return [_to_model(row) for row in rows]
@@ -896,46 +1174,46 @@ class ModelArchive:
     def get_model(self, model_id: int) -> Model:
         """
         Raises:
-            LookupError: If there is no such model, e.g. since it has been deleted.
+            NotFoundError: If there is no such model, e.g. since it has been deleted.
         """
         with connect(self.database_path) as connection:
             return _get_model(connection, model_id)
 
     def list_submissions(self) -> list[Submission]:
-        """Lists the submissions of all models, newest first."""
+        """List the submissions of all models, newest first."""
         with connect(self.database_path) as connection:
             return _list_submissions(connection)
 
     def list_model_submissions(self, model_id: int) -> list[Submission]:
-        """Lists the submissions of a model, newest first."""
+        """List the submissions of a model, newest first."""
         with connect(self.database_path) as connection:
             return _list_model_submissions(connection, model_id)
 
     def get_submission(self, submission_id: int) -> Submission:
         """
         Raises:
-            LookupError: If there is no such submission, e.g. since it has been deleted.
+            NotFoundError: If there is no such submission, e.g. since it has been deleted.
         """
         with connect(self.database_path) as connection:
             return _get_submission(connection, submission_id)
 
     def get_method_models(self, dataset: str, method_name: str) -> list[Model]:
-        """Returns the models of a method on a dataset, by id.
+        """Return the models of a method on a dataset, by id.
 
         Raises:
-            LookupError: If the method has no models on the dataset, e.g. since they have been
+            NotFoundError: If the method has no models on the dataset, e.g. since they have been
                 deleted.
         """
         with connect(self.database_path) as connection:
             return _get_method_models(connection, dataset, method_name)
 
     def list_method_submissions(self, dataset: str, method_name: str) -> list[Submission]:
-        """Lists the submissions of the models of a method on a dataset, newest first."""
+        """List the submissions of the models of a method on a dataset, newest first."""
         with connect(self.database_path) as connection:
             return _list_method_submissions(connection, dataset, method_name)
 
     def list_actions(self, *, model_ids: T.Collection[int] | None = None) -> list[ActionLogEntry]:
-        """Lists the actions, newest first, optionally only those on some models and their
+        """List the actions, newest first, optionally only those on some models and their
         submissions."""
         query, parameters = "SELECT * FROM actions", ()
         if model_ids is not None:
@@ -949,7 +1227,7 @@ class ModelArchive:
 
     def get_inherited_method_display_name(
             self, headers: T.Sequence[ie.PredictionHeader]) -> str | None:
-        """Returns the method display name that an update with files of these headers sets when
+        """Return the method display name that an update with files of these headers sets when
         none is given (see `plan_model_update`): that of the headers, or else the method's.
 
         Args:
@@ -971,7 +1249,7 @@ class ModelArchive:
                           method_display_name: str | None = None,
                           replaces_all_files: bool = False,
                           source_submissions: T.Sequence[Submission] = ()) -> ModelUpdate:
-        """Plans storing new submissions of one model, the model of their headers.
+        """Plan storing new submissions of one model, the model of their headers.
 
         The update creates the model if it does not exist, e.g. after it was deleted, replaces
         the submissions of the same splits, which are deleted, and sets the method display name
@@ -1031,8 +1309,8 @@ class ModelArchive:
         return update
 
     def apply_model_update(self, update: ModelUpdate, *, submitter: str) -> list[Submission]:
-        """Stores the new submissions of an update, moved from their `file_path`, deletes the
-        submissions that they replace, with their files, and logs the actions:
+        """Store the new submissions of an update, moved from their `file_path`, delete the
+        submissions that they replace, with their files, and log the actions:
         the action of each new submission (`ModelUpdate.action`), with the id of the submission
         that it replaces ('replaced_submission_id'), the deletion of each replaced submission,
         also of other splits (`ModelUpdate.replaced_other_splits`), and the changes of the
@@ -1054,7 +1332,7 @@ class ModelArchive:
         return self._apply(update, _check_actor(submitter), is_dry_run=False)
 
     def _apply(self, update: ModelUpdate, actor: str, is_dry_run: bool) -> list[Submission]:
-        """Applies an update (`apply_model_update`), or, for a dry run, does its checks and
+        """Apply an update (`apply_model_update`), or, for a dry run, do its checks and
         writes in a transaction that is rolled back, without moving the files. A dry run ends
         with `_DryRunFinished`."""
         file_sha256s = ([""] * len(update.new_submissions) if is_dry_run
@@ -1092,7 +1370,7 @@ class ModelArchive:
 
     @staticmethod
     def _update_model(connection: sqlite3.Connection, update: ModelUpdate, actor: str) -> Model:
-        """Checks that the model is as planned, and creates or describes it.
+        """Check that the model is as planned, and create or describe it.
 
         Raises:
             ValueError: If the model has changed since the update was planned.
@@ -1116,7 +1394,7 @@ class ModelArchive:
     @staticmethod
     def _update_method_display_name(connection: sqlite3.Connection, model: Model,
                                     update: ModelUpdate, actor: str) -> None:
-        """Checks that the method display name is as planned, and sets the one of the new
+        """Check that the method display name is as planned, and set the one of the new
         submissions, if any.
 
         Raises:
@@ -1132,19 +1410,18 @@ class ModelArchive:
     @staticmethod
     def _insert_submission(connection: sqlite3.Connection, model: Model, new: NewSubmission,
                            file_sha256: str, update: ModelUpdate, actor: str) -> int:
-        """Inserts a new submission and logs it, with the id of the submission that it replaces
-        (`ModelUpdate.replaced`), if any. Returns its id."""
+        """Insert a new submission and log it, with the id of the submission that it replaces
+        (`ModelUpdate.replaced`), if any. Return its id."""
         header = new.header
         replaced = update.replaced.get(header.split)
         cursor = connection.execute(
-            "INSERT INTO submissions (model_id, split, file_sha256, output_kind, context_offsets,"
-            " training_splits, early_stopping_splits, num_segments, num_attributes, submitter,"
-            " uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO submissions (model_id, split, file_sha256, output_kind, context_offsets,"
+            f" in_split_offsets, {_TRAINING_DATA_COLUMNS}, num_segments, num_attributes,"
+            f" submitter, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (model.id, header.split, file_sha256, new.output_kind,
-             _to_optional_json(header.context_offsets),
-             _to_optional_json(header.model.training_splits),
-             json.dumps(list(header.model.early_stopping_splits)), new.num_segments,
-             new.num_attributes, actor, get_utc_now().isoformat()))
+             _to_optional_json(header.context_offsets), json.dumps(list(header.in_split_offsets)),
+             *_to_training_data_columns(header.model), new.num_segments, new.num_attributes,
+             actor, get_utc_now().isoformat()))
         details = {**new.details, "notes": list(new.notes)}
         if replaced is not None:
             details["replaced_submission_id"] = replaced.id
@@ -1154,11 +1431,11 @@ class ModelArchive:
     # Other changes ################################################################################
 
     def delete_submission(self, submission_id: int, *, actor: str) -> Submission:
-        """Deletes a submission permanently, with its file, and logs it.
-        Returns it as it was.
+        """Delete a submission permanently, with its file, and log it.
+        Return it as it was.
 
         Raises:
-            LookupError: If there is no such submission, e.g. since another user deleted it.
+            NotFoundError: If there is no such submission, e.g. since another user deleted it.
             ValueError: If `actor` is empty, or it is the last submission of its model, which is
                 deleted with `delete_model` instead.
         """
@@ -1175,12 +1452,12 @@ class ModelArchive:
         return submission
 
     def delete_model(self, model_id: int, *, actor: str) -> list[Submission]:
-        """Deletes a model permanently, with all its submissions and their files, and logs it.
-        Also deletes the display name of its method if no other model of the method on the
-        dataset remains. Returns the deleted submissions.
+        """Delete a model permanently, with all its submissions and their files, and log it.
+        Also delete the display name of its method if no other model of the method on the
+        dataset remains. Return the deleted submissions.
 
         Raises:
-            LookupError: If there is no such model, e.g. since another user deleted it.
+            NotFoundError: If there is no such model, e.g. since another user deleted it.
             ValueError: If `actor` is empty.
         """
         actor = _check_actor(actor)
@@ -1192,11 +1469,11 @@ class ModelArchive:
         return submissions
 
     def delete_method(self, dataset: str, method_name: str, *, actor: str) -> list[Submission]:
-        """Deletes all models of a method on a dataset permanently, as `delete_model` does, with
-        their display name. Returns the deleted submissions.
+        """Delete all models of a method on a dataset permanently, as `delete_model` does, with
+        their display name. Return the deleted submissions.
 
         Raises:
-            LookupError: If the method has no models on the dataset, e.g. since another user
+            NotFoundError: If the method has no models on the dataset, e.g. since another user
                 deleted them.
             ValueError: If `actor` is empty.
         """
@@ -1211,11 +1488,11 @@ class ModelArchive:
         return submissions
 
     def write_model_predictions_zip(self, model_id: int, target: T.BinaryIO) -> None:
-        """Writes a .zip archive of the files of a model, which an upload accepts as the files of
+        """Write a .zip archive of the files of a model, which an upload accepts as the files of
         one model.
 
         Raises:
-            LookupError: If there is no such model.
+            NotFoundError: If there is no such model.
         """
         with connect(self.database_path) as connection:
             _get_model(connection, model_id)
@@ -1226,10 +1503,10 @@ class ModelArchive:
                                get_download_file_name(submission))
 
     def set_model_description(self, model_id: int, description: str, *, actor: str) -> Model:
-        """Changes the description of a model and logs it.
+        """Change the description of a model and log it.
 
         Raises:
-            LookupError: If there is no such model.
+            NotFoundError: If there is no such model.
             ValueError: If `actor` is empty, or the description is unchanged.
         """
         actor = _check_actor(actor)
@@ -1243,14 +1520,14 @@ class ModelArchive:
 
     def set_method_description(self, dataset: str, method_name: str, description: str, *,
                                actor: str) -> list[Model]:
-        """Changes the description of each model of a method on a dataset to the same one, and
-        logs it on each changed model.
+        """Change the description of each model of a method on a dataset to the same one, and
+        log it on each changed model.
 
         Returns:
             The models of the method, with the new description, by id.
 
         Raises:
-            LookupError: If the method has no models on the dataset.
+            NotFoundError: If the method has no models on the dataset.
             ValueError: If `actor` is empty, or all models already have the description.
         """
         actor = _check_actor(actor)
@@ -1265,8 +1542,8 @@ class ModelArchive:
 
     def set_method_display_name(self, dataset: str, method_name: str, display_name: str | None,
                                 *, actor: str) -> list[Model]:
-        """Changes the display name of a method on a dataset, which all its models share, and
-        logs it on its first model (the lowest id), since the action log is of models.
+        """Change the display name of a method on a dataset, which all its models share, and
+        log it on its first model (the lowest id), since the action log is of models.
 
         Args:
             display_name: The new display name, None or blank to clear it.
@@ -1275,7 +1552,7 @@ class ModelArchive:
             The models of the method, with the new display name, by id.
 
         Raises:
-            LookupError: If the method has no models on the dataset.
+            NotFoundError: If the method has no models on the dataset.
             ValueError: If `actor` is empty, or the display name is unchanged.
         """
         actor = _check_actor(actor)
@@ -1286,3 +1563,60 @@ class ModelArchive:
                 raise ValueError("The display name is unchanged.")
             _set_method_display_name(connection, models[0], display_name, actor, {})
             return _get_method_models(connection, dataset, method_name)
+
+    def set_method_training_data(self, dataset: str, method_name: str, *,
+                                 training_splits: T.Sequence[str] | None,
+                                 early_stopping_splits: T.Sequence[str],
+                                 other_training_datasets: T.Sequence[str] | None,
+                                 actor: str) -> list[Submission]:
+        """Change the training data of a method on a dataset (see `irap_evaluation.ModelInfo`)
+        in the headers of all files of its models and in the index, and log it on each model.
+
+        The files are rewritten (`irap_evaluation.copy_predictions_with_header`), which changes
+        their hashes. Their scores stay valid, since the predictions do not change.
+
+        Returns:
+            The submissions of the method, newest first.
+
+        Raises:
+            NotFoundError: If the method has no models on the dataset.
+            ValueError: If `actor` is empty, or the training data is unchanged.
+            irap_evaluation.PredictionFormatError: If the training data is invalid, e.g. has a
+                split both as a training and an early stopping split, or the other training
+                datasets contain `dataset`. The split names are not checked against the dataset's
+                (see `irap_evaluation.check_split_names`).
+        """
+        actor = _check_actor(actor)
+        replacement = None
+        try:
+            with begin_write(self.database_path) as connection:
+                models = _get_method_models(connection, dataset, method_name)
+                submissions = _list_method_submissions(connection, dataset, method_name)
+                old_info = submissions[0].model_info
+                # Validates and sorts the training data.
+                new_info = dc.replace(old_info, training_splits=training_splits,
+                                      early_stopping_splits=early_stopping_splits,
+                                      other_training_datasets=other_training_datasets)
+                ie.PredictionHeader(dataset, submissions[0].split, new_info)
+                # Only the training data differs.
+                if new_info == old_info:
+                    raise ValueError("The training data is unchanged.")
+                old_data, new_data = map(get_training_data_json, (old_info, new_info))
+                replacement = _replace_stored_files(
+                    connection, {s.id: new_data for s in submissions}, _copy_with_model_fields,
+                    backup_prefix="submissions.training_data", manifest_name="training_data.json")
+                set_columns = ", ".join(f"{f} = ?" for f in ie.TRAINING_DATA_FIELDS)
+                connection.executemany(
+                    f"UPDATE submissions SET {set_columns} WHERE id = ?",
+                    [(*_to_training_data_columns(new_info), s.id) for s in submissions])
+                _check_method_invariant(connection, dataset, method_name)
+                for model in models:
+                    _log_action(connection, actor, "edit_training_data", model, None,
+                                {**{f"old_{k}": v for k, v in old_data.items()}, **new_data})
+                new_submissions = _list_method_submissions(connection, dataset, method_name)
+        except BaseException:
+            if replacement is not None:
+                replacement.undo()
+            raise
+        replacement.remove_backup()
+        return new_submissions

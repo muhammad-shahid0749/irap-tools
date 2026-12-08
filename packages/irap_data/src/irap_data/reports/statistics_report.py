@@ -14,7 +14,8 @@ import numpy as np
 
 from . import document as rd
 from . import segment_map
-from ..metadata import IRAPMetadata, get_dataset_preset, is_unlabeled_split
+from ..metadata import (IRAPMetadata, get_dataset_preset, get_preset_vocabulary,
+                        is_unlabeled_split)
 from .statistics import (
     SELECTION_DESCRIPTIONS,
     AttributeDistribution,
@@ -39,7 +40,7 @@ CLASS_FREQUENCY_COLUMNS = ("dataset", "selection", "split", "attribute", "class_
 # Formatting helpers ###############################################################################
 
 def _format_context_offsets(context_offsets: T.Sequence[int]) -> str:
-    """Formats consecutive ascending offsets as a range, e.g. '-4..4', and others as a list."""
+    """Format consecutive ascending offsets as a range, e.g. '-4..4', and others as a list."""
     first, last = context_offsets[0], context_offsets[-1]
     if len(context_offsets) > 2 and list(context_offsets) == list(range(first, last + 1)):
         return f"{first}..{last}"
@@ -47,14 +48,14 @@ def _format_context_offsets(context_offsets: T.Sequence[int]) -> str:
 
 
 def _format_selection_name(selection: SelectionKind) -> str:
-    """The name of a selection in a report, e.g. 'with context' for 'with_context'."""
+    """Return the name of a selection in a report, e.g. 'with context' for 'with_context'."""
     return selection.replace("_", " ")
 
 
 def _describe_selection(selection: SelectionKind,
                         context_offsets: T.Sequence[int] | None) -> str:
-    """'labeled segments', or 'labeled segments with context [-4..0]' for a selection with a
-    context."""
+    """Return 'labeled segments', or 'labeled segments with context [-4..0]' for a selection with
+    a context."""
     if context_offsets is None:
         return f"{selection} segments"
     return f"labeled segments with context [{_format_context_offsets(context_offsets)}]"
@@ -62,7 +63,7 @@ def _describe_selection(selection: SelectionKind,
 
 def _get_report_stem(dataset: str, selection: SelectionKind,
                      context_offsets: T.Sequence[int] | None) -> str:
-    """The file name stem of the report of a selection: 'vietnam_labeled_segments',
+    """Return the file name stem of the report of a selection: 'vietnam_labeled_segments',
     'vietnam_labeled_segments_with_context' for the with-context selection, and
     'vietnam_labeled_segments_with_context_<context_offsets>' for the model selection."""
     if selection == "labeled":
@@ -78,7 +79,7 @@ def _format_count(n: int) -> str:
 
 
 def _format_share(x: float) -> str:
-    """A share with one decimal, with a bound for a share that would round to 0% or 100%
+    """Format a share with one decimal, with a bound for a share that would round to 0% or 100%
     without being either, e.g. 2 missing labels of 10,000."""
     if np.isnan(x):
         return ""
@@ -96,7 +97,7 @@ def _format_ratio(x: float) -> str:
 
 
 def _format_class_count(n: int, share: float | None = None) -> str:
-    """A class count, with its share if given and the count is not zero."""
+    """Format a class count, with its share if given and the count is not zero."""
     if n == 0 or share is None:
         return _format_count(n)
     return f"{_format_count(n)} ({_format_share(share)})"
@@ -117,7 +118,7 @@ def compose_report(
     split_to_figure_path: T.Mapping[str, str] | None = None,
     map_path: str | None = None,
 ) -> list[rd.Block]:
-    """Composes the report of one selection of segments, to be rendered with `document.to_html`.
+    """Compose the report of one selection of segments, to be rendered with `document.to_html`.
 
     The class balance is measured on the base split, the first split of `statistics` with
     segments in the selection, and the other splits are compared to it.
@@ -159,13 +160,11 @@ def _compose_header(statistics: DatasetStatistics, selection: SelectionKind, des
     items = [
         f"Date: {report_date}",
         f"Selection: {_format_selection_name(selection)}. {SELECTION_DESCRIPTIONS[selection]}",
-        "A segment with a missing attribute code is "
+        f"Attributes: the {len(preset.attributes)} attributes of the release"
+        f" (`DatasetPreset.attributes`). A segment with a missing code of one of them is "
         + ("kept without a label for the attribute." if preset.allow_missing_attributes
            else "left out."),
     ]
-    if preset.use_ncontext_filter and selection != "labeled":
-        items.append("The segments are restricted to the precomputed N-context subsets"
-                     " (`seg_to_res`).")
     return [rd.Heading(f"Dataset statistics of {statistics.dataset}: {description}", 1),
             rd.BulletList(tuple(items))]
 
@@ -175,7 +174,7 @@ def _compose_overview(statistics: DatasetStatistics, selection: SelectionKind,
     selections = statistics.selections
 
     def format_row(name: str, splits: T.Sequence[SplitStatistics]) -> list[str]:
-        """The cells of a split, or the totals of several splits."""
+        """Format the cells of a split, or the totals of several splits."""
         def format_total(counts: T.Sequence[int]) -> str:
             return _format_count(sum(counts)) if counts else ""
 
@@ -375,7 +374,7 @@ def _compose_class_frequencies(
 # JSON and CSV #####################################################################################
 
 def to_json_dict(statistics: DatasetStatistics, *, report_date: str) -> dict[str, T.Any]:
-    """A JSON-compatible document of all statistics, with NaN as None."""
+    """Return a JSON-compatible document of all statistics, with NaN as None."""
     def distribution_to_json(d: AttributeDistribution) -> dict[str, T.Any]:
         return {
             "attribute": d.attribute, "num_labeled": d.num_labeled, "num_missing": d.num_missing,
@@ -418,8 +417,8 @@ def to_json_dict(statistics: DatasetStatistics, *, report_date: str) -> dict[str
 
 def to_class_frequency_rows(statistics: DatasetStatistics,
                             selection: SelectionKind) -> list[dict[str, T.Any]]:
-    """One row per (split with segments in the selection, attribute, class), with the columns
-    `CLASS_FREQUENCY_COLUMNS`. `share` is the share of all segments of the split, and
+    """Return one row per (split with segments in the selection, attribute, class), with the
+    columns `CLASS_FREQUENCY_COLUMNS`. `share` is the share of all segments of the split, and
     `share_labeled` the share of its labeled segments of the attribute, None for an attribute
     without a label."""
     return [{"dataset": statistics.dataset, "selection": selection, "split": split,
@@ -459,7 +458,7 @@ def write_selection_report(
     rare_fraction: float = 0.01,
     dpi: int = 200,
 ) -> list[Path]:
-    """Writes the HTML report of one selection of segments to `out_dir`, with a class-frequency
+    """Write the HTML report of one selection of segments to `out_dir`, with a class-frequency
     plot of each labeled split, a CSV table of the class frequencies (`to_class_frequency_rows`)
     and a map of the segments of all splits of `statistics` (`segment_map`).
 
@@ -527,7 +526,7 @@ def write_statistics_reports(
     selections: T.Sequence[SelectionKind] | None = None,
     **selection_report_kwargs,
 ) -> list[Path]:
-    """Writes the report of each selection with `write_selection_report`, and all statistics to
+    """Write the report of each selection with `write_selection_report`, and all statistics to
     `<dataset>_statistics.json` (`to_json_dict`).
 
     The JSON file is written last. `write_selection_report` imports matplotlib before it writes
@@ -570,7 +569,7 @@ def write_split_class_frequency_plot(
     log: bool = True,
     dpi: int = 200,
 ) -> None:
-    """Plots the class frequencies of all attributes of one split in one figure, in the format
+    """Plot the class frequencies of all attributes of one split in one figure, in the format
     given by the extension of `path`.
 
     Args:
@@ -590,8 +589,9 @@ def write_split_class_frequency_plot(
     class_frequency_plot = _import_class_frequency_plot()
     if is_unlabeled_split(split):
         raise ValueError(f"The split {split!r} has no labels.")
-    selected = compute_selection_statistics(metadata, select_segments(
-        metadata, dataset_name, split, selection, context_offsets))
+    selected = compute_selection_statistics(
+        metadata, get_preset_vocabulary(metadata, dataset_name),
+        select_segments(metadata, dataset_name, split, selection, context_offsets))
     if selection == "with_context":
         context_offsets = get_dataset_preset(dataset_name).reference_context_offsets
     distributions = sort_distributions(selected.distributions, attribute_order=attribute_order,

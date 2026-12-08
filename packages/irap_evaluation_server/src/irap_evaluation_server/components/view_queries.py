@@ -8,6 +8,10 @@ import regex  # Unlike `re`, it has timeouts, so that a user's pattern cannot bl
 
 from ..datasets import EVALUATION_SET_NAMES, DatasetContext
 
+#: The evaluation set of a page whose link has no `set` parameter. A model that does not predict
+#: every segment of the full set, e.g. since it requires context frames, has no scores on it,
+#: and the pages show it only on the other sets.
+DEFAULT_EVALUATION_SET = ie.FULL_SET_NAME
 #: The longest time that a name filter may take over all names (`select_matching_names`).
 #: Plain filters take microseconds, while a catastrophic pattern, e.g. '^(\w|\w\w)*$', can take
 #: minutes.
@@ -16,7 +20,7 @@ NAME_FILTER_TIMEOUT_S = 0.1
 
 def parse_dataset(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, DatasetContext],
                   default: str | None = None) -> str:
-    """Parses the `dataset` parameter.
+    """Parse the `dataset` parameter.
 
     Args:
         default: The dataset without the parameter, by default the first one.
@@ -31,14 +35,14 @@ def parse_dataset(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, D
 
 
 def select_default_split(split_names: T.Sequence[str]) -> str:
-    """Selects the split that a page shows without the `split` parameter: the first that is not
+    """Select the split that a page shows without the `split` parameter: the first that is not
     "train", or the first if there is no other."""
     return next((s for s in split_names if s != "train"), split_names[0])
 
 
 def parse_dataset_and_split(query: T.Mapping[str, str],
                             dataset_contexts: T.Mapping[str, DatasetContext]) -> tuple[str, str]:
-    """Parses the `dataset` and `split` parameters of a page of any split. They default to the first
+    """Parse the `dataset` and `split` parameters of a page of any split. They default to the first
     dataset and its default split (`select_default_split`).
 
     Raises:
@@ -54,32 +58,34 @@ def parse_dataset_and_split(query: T.Mapping[str, str],
 
 
 def parse_evaluation_set(query: T.Mapping[str, str]) -> str:
-    """Parses the `set` parameter, which defaults to the reference set.
+    """Parse the `set` parameter, which defaults to `DEFAULT_EVALUATION_SET`.
 
     Raises:
         ValueError: For an unknown evaluation set.
     """
-    evaluation_set = query.get("set") or ie.REFERENCE_SET_NAME
+    evaluation_set = query.get("set") or DEFAULT_EVALUATION_SET
     if evaluation_set not in EVALUATION_SET_NAMES:
         raise ValueError(f"Unknown evaluation set {evaluation_set!r}. Evaluation sets:"
                          f" {', '.join(EVALUATION_SET_NAMES)}.")
     return evaluation_set
 
 
-def make_view_options(per_attribute_names: T.Iterable[str]) -> dict[str, str]:
-    """Makes the options of the View select of a page with the attribute averages or one
+def make_view_options(per_attribute_names: T.Iterable[str], aggregate_kinds: str) -> dict[str, str]:
+    """Make the options of the View select of a page with the attribute aggregates or one
     per-attribute metric (the `metric` parameter, `parse_per_attribute_metric`).
 
     Args:
         per_attribute_names: The shown per-attribute metrics
             (`method_ranking.ShownMetrics.per_attribute_names`).
+        aggregate_kinds: `method_ranking.ShownMetrics.aggregate_kinds`.
     """
-    return {"": "Attribute averages", **{m: f"Per attribute: {m}" for m in per_attribute_names}}
+    return {"": f"Attribute {aggregate_kinds}",
+            **{m: f"Per attribute: {m}" for m in per_attribute_names}}
 
 
 def parse_per_attribute_metric(query: T.Mapping[str, str],
                                per_attribute_names: T.Sequence[str]) -> str:
-    """Parses the `metric` parameter: a per-attribute metric, or '' for the attribute averages.
+    """Parse the `metric` parameter: a per-attribute metric, or '' for the attribute aggregates.
 
     Args:
         per_attribute_names: The shown per-attribute metrics
@@ -96,7 +102,7 @@ def parse_per_attribute_metric(query: T.Mapping[str, str],
 
 
 def select_matching_names(text: str, names: T.Iterable[str]) -> set[str]:
-    """Selects the names that the case-insensitive regular expression of a name filter, e.g. of
+    """Select the names that the case-insensitive regular expression of a name filter, e.g. of
     the methods, matches in any part. '' matches all names.
 
     Raises:

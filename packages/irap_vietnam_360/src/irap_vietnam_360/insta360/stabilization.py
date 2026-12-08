@@ -18,8 +18,8 @@ def apply_gravity_correction(
     current_rot: Rotation, acc: np.ndarray, gravity_vec: np.ndarray, correction_gain: float
 ) -> Rotation:
     """
-    Applies a complementary filter style gravity correction to the orientation.
-    Blends the gyroscope-based orientation with the orientation suggested by the accelerometer.
+    Apply a complementary filter style gravity correction to the orientation.
+    Blend the gyroscope-based orientation with the orientation suggested by the accelerometer.
     """
 
     def normalize(v):

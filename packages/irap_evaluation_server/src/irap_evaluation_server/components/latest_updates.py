@@ -14,7 +14,7 @@ class LatestUpdates:
         self._num_started = 0
 
     def start(self) -> T.Callable[[], bool]:
-        """Starts an update. Returns a check of whether it is still the latest update and the page
+        """Start an update. Return a check of whether it is still the latest update and the page
         is still open."""
         self._num_started += 1
         number = self._num_started

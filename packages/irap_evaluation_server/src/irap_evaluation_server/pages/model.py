@@ -1,5 +1,6 @@
-"""The Model page: a model's details, files, scores, coding-table export and actions, and the
-endpoints for downloading the files of a model and the scores of a submission."""
+"""The Model page: a model's details, prediction files, scores, coding-table export and actions,
+and the endpoints for downloading the prediction files of a model and the scores of a submission.
+"""
 
 import asyncio
 import dataclasses as dc
@@ -13,7 +14,7 @@ from pathlib import Path
 import irap_evaluation as ie
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from nicegui import app, run, ui
+from nicegui import app, ui
 from starlette.background import BackgroundTask
 
 from ..accounts import Account, can_see_class_scores, can_write
@@ -43,8 +44,8 @@ from ..components.changes import (
     run_refreshes,
 )
 from ..components.confirmation_dialog import confirm_changes
+from ..components.downloads import make_prepared_download_response
 from ..components.formatting import (
-    format_context_offsets,
     format_evaluation_set_title,
     format_training_split_rows,
     format_utc_time,
@@ -73,15 +74,15 @@ from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
     CODING_TABLE_DOWNLOAD_PATH,
-    MODEL_PATH,
+    MODEL_PAGE_PATH,
     MODEL_PREDICTIONS_DOWNLOAD_PATH,
-    MODELS_PATH,
+    MODELS_PAGE_PATH,
     SCORES_DOWNLOAD_PATH,
-    get_download_path,
-    get_method_path,
-    get_model_download_path,
-    get_model_path,
-    get_models_path,
+    get_method_page_path,
+    get_model_page_path,
+    get_model_predictions_download_path,
+    get_models_page_path,
+    get_predictions_download_path,
     get_scores_download_path,
 )
 from ..components.score_tables import (
@@ -90,17 +91,18 @@ from ..components.score_tables import (
     make_model_scores_note_html,
 )
 from ..components.split_scores_panel import ShownSplitScores, create_split_scores_panel
-from ..datasets import DatasetContext
+from ..database import NotFoundError
+from ..datasets import DatasetContext, format_context_window
 from ..display_settings import DisplaySettingsStore
 from ..method_ranking import ShownMetrics
 from ..method_scores import ScoredModel, compute_method_scores
 from ..model_listing import ModelSummary, group_submissions_by_split
-from ..scoring import remove_class_scores
+from ..scoring import remove_class_scores, set_report_training_data
 from ..scoring_worker import ScoringWorker
 
 
 def _make_attachment_header(file_name: str) -> str:
-    """Makes a Content-Disposition header, with the RFC 5987 form for a name that needs
+    """Make a Content-Disposition header, with the RFC 5987 form for a name that needs
     percent-encoding, e.g. a non-ASCII one."""
     quoted = urllib.parse.quote(file_name)
     return (f'attachment; filename="{file_name}"' if quoted == file_name
@@ -119,7 +121,7 @@ class _ModelSnapshot:
     def load(cls, archive: ModelArchive, model_id: int) -> T.Self:
         """
         Raises:
-            LookupError: If there is no such model.
+            NotFoundError: If there is no such model.
         """
         return cls(archive.get_model(model_id), archive.list_model_submissions(model_id),
                    archive.list_actions(model_ids=[model_id]))
@@ -133,7 +135,7 @@ def _make_set_score_tables_html(worker: ScoringWorker,
                                 set_to_models: T.Mapping[str, T.Sequence[ScoredModel]],
                                 subset: AttributeSubset, shown_metrics: ShownMetrics,
                                 attribute_sort: str) -> dict[str, str]:
-    """Makes the score tables of a submission over the attributes of `subset`
+    """Make the score tables of a submission over the attributes of `subset`
     (`make_model_scores_html`) on each evaluation set that it is scored on.
 
     Args:
@@ -148,6 +150,15 @@ def _make_set_score_tables_html(worker: ScoringWorker,
         set_to_tables_html[name] = make_model_scores_html(
             scores, resamples, worker.settings.confidence, shown_metrics, attribute_sort)
     return set_to_tables_html
+
+
+def _make_missing_segments_html(missing_segment_ids: T.Sequence[str]) -> str:
+    """Make a warning that the file lacks segments of an evaluation set, which lists them when
+    it is clicked."""
+    return (f'<details class="collapsible-section"><summary class="error">The file has no'
+            f" predictions for {len(missing_segment_ids)} segments of this set, which are scored"
+            f" as invalid predictions. It may be of an older metadata build.</summary>"
+            f'<div class="muted">{html.escape(", ".join(missing_segment_ids))}</div></details>')
 
 
 @dc.dataclass(frozen=True)
@@ -169,7 +180,7 @@ class _CodingTableFiles:
         self._token_to_file: dict[str, _PreparedFile] = {}
 
     def add(self, path: Path, file_name: str) -> str:
-        """Adds a prepared file. Returns its download path, which works once."""
+        """Add a prepared file. Return its download path, which works once."""
         token = secrets.token_urlsafe(16)
         self._token_to_file[token] = _PreparedFile(path, file_name)
         return CODING_TABLE_DOWNLOAD_PATH.format(token=token)
@@ -208,19 +219,17 @@ class _ModelPage:
         self.refreshes: list[T.Callable[[], T.Any]] = []
 
     async def run_change(self, change: T.Callable[[str], T.Any], status_label: ui.label) -> None:
-        """Runs a change of the model (`run_change_in_thread`), rescores what it affects and shows
-        the model as it is then, also after a refused change, e.g. of a model that another user
-        has changed. Goes to the Models page if the model has been deleted.
+        """Run a change of the model (`run_change_in_thread`), and show the model as it is then,
+        also after a refused change, e.g. of a model that another user has changed. Go to the
+        Models page if the model has been deleted.
 
         Args:
             change: Gets the actor (`get_actor`).
         """
-        model = self.snapshot.model
-        if await run_change_in_thread(change, self.get_actor, status_label):
-            await run.io_bound(self.worker.update_model_submissions, model)
+        await run_change_in_thread(change, self.get_actor, status_label)
         snapshot = await load_after_change(
             functools.partial(_ModelSnapshot.load, self.archive, self.model_id),
-            get_models_path(model.dataset), self.client)
+            get_models_page_path(self.snapshot.model.dataset), self.client)
         if snapshot is not None:
             self.snapshot = snapshot
             await run_refreshes(self.refreshes)
@@ -234,13 +243,15 @@ class _ModelPage:
             rows: dict[str, str | tuple[str, str]] = {
                 "Dataset": model.dataset,
                 # Its display name is edited on its page.
-                "Method": (model.method_name, get_method_path(model.dataset, model.method_name)),
+                "Method": (model.method_name,
+                           get_method_page_path(model.dataset, model.method_name)),
                 "Method display name": model.method_display_name or "–",
                 "Seed": str(model.seed),
                 **format_training_split_rows(summary.model_info),
                 "Output": summary.output_kind or "–",
                 "Context offsets": ("–" if not summary.submissions
-                                    else format_context_offsets(summary.context_offsets)),
+                                    else format_context_window(summary.context_offsets,
+                                                               summary.in_split_offsets)),
                 "Created": format_utc_time(model.created_at),
             }
             ui.html(f"Model {make_truncated_name_html(model.shown_label)}",
@@ -256,9 +267,9 @@ class _ModelPage:
 
         async def on_delete_model_clicked() -> None:
             label = self.snapshot.model.label
-            changes = [f"Permanently deletes the model {label} with all its files and their"
-                       f" scores. To keep a copy, first download the files (.zip) under Files,"
-                       f" which can be uploaded again."]
+            changes = [f"Permanently deletes the model {label} with all its prediction files and"
+                       f" their scores. To keep a copy, first download the files as a .zip"
+                       f" archive in the Prediction files section. It can be uploaded again."]
             if await confirm_changes(f"Delete model {label}", changes, "Delete"):
                 await self.run_change(lambda actor: self.archive.delete_model(
                     self.model_id, actor=actor), status_label)
@@ -294,7 +305,7 @@ class _ModelPage:
                     f'<td class="number">{submission.num_attributes}</td>'
                     f"<td>{html.escape(submission.submitter)}</td>"
                     f"<td>{format_utc_time(submission.uploaded_at)}</td>"
-                    f'<td><a href="{get_download_path(submission.id)}">Download</a>'
+                    f'<td><a href="{get_predictions_download_path(submission.id)}">Download</a>'
                     f"{delete_button}</td>"
                     f"<td>{details}</td></tr>")
 
@@ -303,12 +314,13 @@ class _ModelPage:
             submissions, actions = self.snapshot.submissions, self.snapshot.actions
             # The last file is deleted with the model (`ModelArchive.delete_submission`).
             can_delete = self.can_write and len(submissions) > 1
-            ui.label("Files").classes("section-title")
-            ui.label("A model has one file per split. A new file of a split replaces the old one,"
-                     " which is deleted permanently. Deleting a file also removes it"
-                     " permanently. The last file is deleted with the model.").classes("muted")
-            ui.html(f'<a href="{get_model_download_path(self.model_id)}">Download the files'
-                    f" (.zip)</a>, which can be uploaded again as the files of this model.",
+            ui.label("Prediction files").classes("section-title")
+            ui.label("A model has one prediction file per split. A new file of a split replaces"
+                     " the old one. Replaced and deleted files are removed permanently. The last"
+                     " file can only be deleted with the model.").classes("muted")
+            ui.html(f'<a href="{get_model_predictions_download_path(self.model_id)}">Download the'
+                    f" prediction files (.zip)</a>, which can be uploaded again as the files of"
+                    f" this model.",
                     sanitize=False)
             ui.html(make_table_html(
                 ["Split", "#", "Segments", "Attributes", "Submitter", "Upload time", "", "Notes"],
@@ -327,10 +339,11 @@ class _ModelPage:
                 set_status(status_label, f"File #{submission_id} is not a file of this model.",
                            is_error=True)
                 return
-            changes = [f"Permanently deletes the {submission.split} file #{submission.id} of"
-                       f" {submission.label}, so that the model has no {submission.split} scores."
+            changes = [f"Permanently deletes the {submission.split} prediction file"
+                       f" #{submission.id} of {submission.label}, so that the model has no {submission.split} scores."
                        f" To keep a copy, download it first."]
-            if await confirm_changes(f"Delete file #{submission.id}", changes, "Delete"):
+            if await confirm_changes(f"Delete prediction file #{submission.id}", changes,
+                                     "Delete"):
                 await self.run_change(lambda actor: self.archive.delete_submission(
                     submission.id, actor=actor), status_label)
 
@@ -356,13 +369,18 @@ class _ModelPage:
             self.worker, "model", split_query, attribute_query, attribute_sort_query,
             context.metadata.splits,
             lambda: group_submissions_by_split([self.snapshot.summary], context.split_names),
-            lambda split, attributes, attribute_sort: get_model_path(
+            lambda split, attributes, attribute_sort: get_model_page_path(
                 self.model_id, split, attributes, attribute_sort),
             lambda set_to_models, subset, _, attribute_sort: _make_set_score_tables_html(
                 self.worker, set_to_models, subset, shown_metrics, attribute_sort),
-            lambda shown: self._show_submission_scores(context, shown)))
+            lambda shown: self._show_submission_scores(context, shown,
+                                                       shown_metrics.aggregate_kinds)))
 
-    def _show_submission_scores(self, context: DatasetContext, shown: ShownSplitScores) -> None:
+    def _show_submission_scores(self, context: DatasetContext, shown: ShownSplitScores,
+                                aggregate_kinds: str) -> None:
+        """Args:
+            aggregate_kinds: `ShownMetrics.aggregate_kinds` of the tables.
+        """
         worker = self.worker
         scorings = shown.scorings
         [submission] = scorings.submissions
@@ -380,13 +398,22 @@ class _ModelPage:
         split_use = submission.model_info.get_split_use(submission.split)
         if (explanation := ie.explain_split_use(split_use, submission.split)) is not None:
             ui.label(explanation).classes("error" if split_use == "training" else "muted")
-        is_analysed = not context.config.is_protected_split(submission.split)
-        shows_class_scores = can_see_class_scores(self.account, context.config, submission.split)
+        is_analysed = submission.split in context.public_labeled_splits
+        shows_class_scores = can_see_class_scores(self.account,
+                                                  context.is_private_split(submission.split))
+        model_compatible_set = scorings.current[submission.id].model_compatible_set
         for name, [model] in shown.set_to_models.items():
-            ui.label(format_evaluation_set_title(
-                name, format_context_offsets(model.scores.context_offsets))).classes(
+            ui.label(format_evaluation_set_title(name, format_context_window(
+                model.scores.context_offsets, model.scores.in_split_offsets))).classes(
                 "subsection-title")
-            ui.label(f"Averages over {shown.subset.label}").classes("muted")
+            if name != ie.MODEL_COMPATIBLE_SET_NAME and name == model_compatible_set:
+                window = format_context_window(submission.context_offsets,
+                                               submission.in_split_offsets)
+                ui.label(f"Also the model-compatible set: the context offsets {window} select"
+                         f" its segments.").classes("muted")
+            if missing := model.scores.missing_segment_ids:
+                ui.html(_make_missing_segments_html(missing), sanitize=False)
+            ui.label(f"{aggregate_kinds.capitalize()} over {shown.subset.label}").classes("muted")
             ui.html(shown.set_to_tables_html[name], sanitize=False).classes("w-full")
             with ui.element("div").classes("form-row"):
                 ui.link("Download the scores over all attributes (JSON)",
@@ -419,7 +446,7 @@ class _ModelPage:
                 " the iRAP coding-table layout, ordered by road and position. Invalid"
                 " predictions and columns without a predicted attribute are blank. A `.xlsx`"
                 " file of probabilistic predictions has the probability of each predicted code"
-                " on a second sheet. Preparing a `.xlsx` file can take tens of seconds, a"
+                " on a second sheet. Preparing a `.xlsx` file can take tens of seconds; a"
                 " `.csv` file is much faster."), sanitize=False).classes("muted")
             if not splits:
                 ui.label("The model has no files.").classes("muted")
@@ -519,47 +546,48 @@ def register_model_page(archive: ModelArchive,
     def download_model_predictions(model_id: int) -> FileResponse:
         try:
             model = archive.get_model(model_id)
-        except LookupError as e:
+        except NotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
-        # Removed after it is sent, or by `remove_uploads` if the download is cut off.
-        path = archive.make_download_path(ARCHIVE_SUFFIX)
-        try:
+
+        def write_zip(path: Path) -> None:
             with path.open("wb") as file:
                 archive.write_model_predictions_zip(model_id, file)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return FileResponse(path, filename=make_label_file_name(model.label, ".predictions.zip"),
-                            media_type="application/zip", background=BackgroundTask(path.unlink))
+
+        return make_prepared_download_response(
+            archive.make_download_path(ARCHIVE_SUFFIX), write_zip,
+            file_name=make_label_file_name(model.label, ".predictions.zip"),
+            media_type="application/zip")
 
     @app.get(SCORES_DOWNLOAD_PATH)
     def download_scores(submission_id: int, evaluation_set: str) -> JSONResponse:
         try:
             submission = archive.get_submission(submission_id)
-        except LookupError as e:
+        except NotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
         report = worker.store.get_score_report(submission_id, evaluation_set)
         # Without the configuration of the dataset, it is not known whether the split is
-        # protected. The Model page does not show such scores either.
+        # private. The Model page does not show such scores either.
         context = dataset_contexts.get(submission.dataset)
         if report is None or context is None:
             raise HTTPException(status_code=404, detail=f"File #{submission_id} has no"
                                                         f" scores on the {evaluation_set} set.")
-        if not can_see_class_scores(sessions.get_account(), context.config, submission.split):
+        report = set_report_training_data(report, submission)
+        if not can_see_class_scores(sessions.get_account(),
+                                    context.is_private_split(submission.split)):
             report = remove_class_scores(report)
         file_name = make_label_file_name(
             submission.label, f".{submission.split}.{evaluation_set}.scores.json")
         return JSONResponse(report,
                             headers={"Content-Disposition": _make_attachment_header(file_name)})
 
-    @ui.page(MODEL_PATH, title="Model · iRAP evaluation")
+    @ui.page(MODEL_PAGE_PATH, title="Model · iRAP evaluation")
     def model_page(model_id: int, request: Request) -> None:
         account = sessions.get_account()
         shown_metrics = display_settings.get_shown_metrics()
-        with create_page_frame(MODELS_PATH, account):
+        with create_page_frame(MODELS_PAGE_PATH, account):
             try:
                 snapshot = _ModelSnapshot.load(archive, model_id)
-            except LookupError as e:
+            except NotFoundError as e:
                 ui.label(str(e)).classes("error")
                 return
             page = _ModelPage(archive, dataset_contexts, worker, coding_tables,

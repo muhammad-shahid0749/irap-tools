@@ -1,6 +1,6 @@
-# Code conventions
+# Conventions
 
-**Date:** 2026-09-30
+**Date:** 2026-12-04
 
 Conventions for keeping the irap-tools codebase consistent, adapted from the conventions of Vidlu (`vidlu/docs/conventions.md`).
 
@@ -158,6 +158,8 @@ Prefer composing callables with `functools.partial` over introducing a separate 
 ## 4. Physical quantities and units
 
 - Use SI internally. When the unit is ambiguous, encode it in the name with a snake_case suffix: `duration_s`, `interval_ms`, `angle_deg`.
+- Convert non-SI inputs to SI at the boundary.
+- For amounts of data, such as file and memory sizes, prefer binary prefixes: KiB, MiB, GiB, TiB (powers of 1024 bytes). Decimal prefixes (kB, MB, GB) are allowed where they fit better, for example for transfer rates or where a tool reports decimal units. Encode the unit in the name: `size_bytes`, `shard_size_gib`.
 - Use `YYYY-MM-DD` for dates in filenames, docstrings, and notes.
 
 ---
@@ -176,14 +178,19 @@ This section applies to all prose in the repository: docstrings, comments, markd
 
 **Content and phrasing.**
 
+- **Write for the reader of the text.** Plain language (ISO 24495-1:2023) means that the intended reader understands the text on the first reading. That reader decides which terms are plain.
+  - Developer documentation, docstrings, comments and commit messages: use the standard terms of the field, e.g. "reverse proxy", "LRU cache", "write lock", "lazily computed", "stale", "enqueue", "parse and validate". Do not paraphrase a precise term into a longer or vaguer description: "evaluation sets computed on first use" and "read and check the configuration" lose information that the standard term carries.
+  - User-facing text, e.g. page text, user guides and the Methodology page: use the terms of the users' domain, and define the others where they first appear.
+- Write one topic per sentence, prefer short sentences and the active voice, and use the same word for the same thing. Consider also the Diátaxis framework for structuring information.
 - Convey meaning as efficiently as possible: give the essential information, and avoid verbosity, conversational filler, restating what the code plainly says, and redundancy with respect to other documentation.
-- Avoid loose abbreviations in prose: "implementation", not "impl", and "configuration", not "config", as a noun.
-- Use ISO 24495-1:2023 Plain language or ASD-STE100 Simplified Technical English (STE) where it does not detract from meaning. Consider also the Diátaxis framework for structuring information.
+- Do not make text shorter at the cost of an unclear reference. Each pro-form needs an obvious antecedent: "(0 if already reached)", not "(0 if it already does)", and "its value for", not "that of".
+- Avoid loose abbreviations in prose: "implementation", not "impl", and "configuration", not "config", as a noun. Established abbreviations, e.g. "regex", "URL", "SQL" and "CSV", are not loose.
 - **Single source of truth applies to comments too.** Document a rule once, at the type or function that owns it, and reference it elsewhere. At a call site, keep only what is local to that site – why *this* caller does what it does.
-- Prefer plain, accurate language over metaphor and jargon. Use verbs that describe the actual operation (e.g. a tensor is sliced, a batch is collated, an event fires).
+- Prefer plain, accurate language over metaphor and informal jargon (e.g. "nuke", "happy path"). Standard technical terms are not jargon. Use verbs that describe the actual operation (e.g. a tensor is sliced, a batch is collated, an event fires).
 - **Name a thing with a noun.** For an operation referred to *as a thing*, use the noun or gerund English already provides, not the bare verb stem: "forward pass" (not "at forward"), "quantization" (not "the quantize"), "encoding" (not "the encode"). Established zero-derived nouns (a build, a call, a step) are exempt.
 - Prefer a simple negation to an absolute or temporal adverb: "does not crop", not "never crops". Use temporal adverbs ("always", "never") only for temporal invariants the code enforces.
 - **Describe current behaviour only.** After a rename or behaviour change, update affected comments in the same edit. Record historical context, such as what an earlier version did, in commit messages or development notes, not in code comments.
+- Draw diagrams in Markdown documents with Mermaid, not ASCII art.
 
 Where this section is silent, follow the [Google developer documentation style guide](https://developers.google.com/style).
 
@@ -192,7 +199,7 @@ Where this section is silent, follow the [Google developer documentation style g
 - Google-style docstrings (`"""..."""` with `Args:` / `Returns:` / `Raises:`) for every public class and for functions whose behaviour isn't obvious from the signature. Skip self-documenting methods.
 - Document non-obvious parameter contracts: array shape (e.g. `(N, A)`), value range (e.g. `[0, 1]`), or convention (e.g. `IGNORE_LABEL_INDEX` for no label).
 - Prefer a more descriptive identifier over an inline comment. Add a comment only for rationale a name cannot carry, and explain *why*, not *what*.
-- Function docstrings should be descriptive rather than imperative statements (e.g. "Computes the confusion matrix across all batches.", not "Compute the confusion matrix").
+- The first sentence of a function docstring says what the function does, as a command in the imperative mood, as [PEP 257](https://peps.python.org/pep-0257/#one-line-docstrings) asks: "Return the examples of `segment_ids`.", "Compute the confusion matrix across all batches.", not "Returns …" or a noun phrase for the output such as "The examples of `segment_ids`.". A property is documented like an attribute, with a noun phrase: "The Bigtable path.", not "Return the Bigtable path." ([Google Python Style Guide § 3.8.3](https://google.github.io/styleguide/pyguide.html#383-functions-and-methods)).
 - Use two spaces before an inline comment: `x = 1.0  # learning rate`.
 - Use section banner comments for navigating long files:
 
@@ -202,10 +209,9 @@ Where this section is silent, follow the [Google developer documentation style g
 
 ### 5.3 Commit messages
 
-Write the subject in the **imperative mood**, as [git-commit](https://git-scm.com/docs/git-commit#_discussion) asks, completing *"if applied, this commit will..."* (`Add`, `Move`, `Fix`, `Upgrade`, `Split`, `Remove`, `Refactor`), not *"if the commit is applied, the code will..."*.
+Write the subject in the **imperative mood**, as [Git's guidelines for submitting patches](https://git-scm.com/docs/SubmittingPatches#imperative-mood) ask, completing *"if applied, this commit will..."*. It reads as an order to the codebase: `Make the loader reject empty files` or `Reject empty files in the loader`, not `Rejects empty files` or `The loader rejects empty files`.
 
-**The verb names what the commit does to the codebase, not what the software does afterwards:** `Add CSV export of the dataset statistics`, not `Export the dataset statistics to CSV`.
-
-- One line, capitalised, no trailing period, and no type prefix such as `feat:` / `fix:`.
+- Use the most specific verb that fits, e.g. `Add`, `Remove`, `Move`, `Rename`, `Split`, `Fix`, `Require`, `Reject`, `Make … do …`. `Update` fits content brought to a new state (`Update the attribute counts to 43`), not a vague label (`Update metrics.py`).
+- One line, capitalised, no trailing period, and no type prefix such as `feat:` / `fix:`. A commit that changes only one package starts with its name, e.g. `irap_data: `.
 - A full descriptive clause rather than a terse label: `Split image folders that hold several recordings when building the Vietnam metadata`, not `Folder fixes`.
 - Add a body separated by a blank line for non-trivial changes, explaining what changed and why. Each paragraph is written on one line without hard-wrapping.

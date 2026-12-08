@@ -37,8 +37,6 @@ from synthetic_vietnam import (
 def test_evaluated_attributes_are_the_labeled_canonical_ones(reference_set, predictions):
     assert select_evaluated_attributes(reference_set) == ("Carriageway label", "Number of lanes",
                                                           "Lane width", "Curvature")
-    with pytest.raises(ValueError, match=r"not in the dataset: \['Lane widht'\]"):
-        select_evaluated_attributes(reference_set, ["Lane width", "Lane widht"])
     with pytest.raises(ValueError, match="not in the dataset"):
         evaluate_predictions(predictions, reference_set, attributes=["Lane width", "Speed limit"])
 
@@ -55,7 +53,7 @@ def test_evaluation_matches_direct_metric_computation(metadata, reference_set):
             selected.probs[a].shape[1], probs=selected.probs[a])
          for a in result.attributes}, result.metrics.names)
     for name in ["amF1", "aMCC", "aNLL", "amF1_supp5"]:
-        assert result.metrics.averages[name] == pytest.approx(float(expected.averages[name]),
+        assert result.metrics.aggregates[name] == pytest.approx(float(expected.aggregates[name]),
                                                               nan_ok=True)
     assert result.metrics.per_attribute["n"]["Curvature"] == int(
         (reference_set.class_indices["Curvature"] != IGNORE_LABEL_INDEX).sum())
@@ -147,13 +145,13 @@ def test_class_metrics(metadata, reference_set, predictions):
     result = evaluate_predictions(predictions, reference_set)
     lane_width = compute_class_metrics(result)["Lane width"]
     assert lane_width.irap_codes == metadata.vocabulary.get_irap_codes("Lane width")
-    assert list(lane_width.metrics) == ["P", "R", "F1", "IoU", "cNLL", "cBrier"]
+    assert list(lane_width.metrics) == ["supp", "P", "R", "F1", "IoU", "cNLL", "cBrier"]
     statistics = sum_statistics(result.statistics["Lane width"])
-    np.testing.assert_array_equal(lane_width.support, statistics.support)
+    np.testing.assert_array_equal(lane_width.metrics["supp"], statistics.support)
     np.testing.assert_allclose(lane_width.metrics["F1"],
                                compute_classification_metrics(statistics, ["F1"])["F1"])
     table = to_class_table(lane_width)
-    assert list(table.columns) == ["value", "support", "P", "R", "F1", "IoU", "cNLL", "cBrier"]
+    assert list(table.columns) == ["value", "supp", "P", "R", "F1", "IoU", "cNLL", "cBrier"]
     assert list(table.index) == list(lane_width.irap_codes)
     with pytest.raises(ValueError, match="Not per-class"):
         compute_class_metrics(result, ["mF1"])
@@ -200,6 +198,27 @@ def test_missing_attributes_score_as_invalid_attribute_predictions(metadata, ref
                          null_policy="exclude")
     with pytest.raises(ValueError, match="missing_attribute_policy"):
         evaluate_predictions(predictions, reference_set, missing_attribute_policy="skip")
+
+
+def test_missing_segments_score_as_invalid_attribute_predictions(reference_set, predictions):
+    missing = reference_set.segment_ids[2:5]
+    without = select_segments(predictions,
+                              [s for s in predictions.segment_ids if s not in missing])
+    is_valid = ~np.isin(predictions.segment_ids, missing)
+    all_invalid = predictions
+    for attr in predictions.attributes:
+        all_invalid = invalidate_attribute_predictions(all_invalid, attr, is_valid)
+    result = evaluate_predictions(without, reference_set, missing_segment_policy="invalid")
+    expected = evaluate_predictions(all_invalid, reference_set)
+    np.testing.assert_equal(dc.asdict(result.metrics), dc.asdict(expected.metrics))
+    assert result.num_invalid == expected.num_invalid
+    assert result.missing_segment_ids == missing
+    assert expected.missing_segment_ids == ()
+    assert to_json_dict(result)["missing_segment_ids"] == list(missing)
+    with pytest.raises(PredictionFormatError, match="no prediction"):
+        evaluate_predictions(without, reference_set)
+    with pytest.raises(ValueError, match="missing_segment_policy"):
+        evaluate_predictions(predictions, reference_set, missing_segment_policy="skip")
 
 
 def test_select_result_attributes_equals_scoring_the_subset(reference_set, predictions):

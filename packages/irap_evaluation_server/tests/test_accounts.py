@@ -12,6 +12,7 @@ from irap_evaluation_server.accounts import (
 )
 from irap_evaluation_server.components.request_checks import is_same_origin
 from irap_evaluation_server.components.routes import to_local_path
+from irap_evaluation_server.database import NotFoundError
 
 PASSWORD = "correct horse battery"
 
@@ -72,7 +73,7 @@ def test_admin_changes_accounts(tmp_path):
         store.remove_account("Al", actor="Bo")
     with pytest.raises(ValueError, match="one of"):
         store.set_permission("Bo", "owner", actor="Al")
-    with pytest.raises(LookupError, match="no account"):
+    with pytest.raises(NotFoundError, match="no account"):
         store.set_permission("Cid", "write", actor="Al")
 
     store.remove_account("Bo", actor="Al")
