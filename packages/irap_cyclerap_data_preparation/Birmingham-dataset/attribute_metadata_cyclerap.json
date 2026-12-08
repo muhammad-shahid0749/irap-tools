@@ -1,0 +1,397 @@
+{
+  "schema": "cyclerap",
+  "source": "CycleRAP_coding_tool.xlsm",
+  "missing_attr_code": -1,
+  "attribute_to_idx": {
+    "Area type": 0,
+    "Facility type": 1,
+    "Facility access": 2,
+    "Loose or slippery surface": 3,
+    "Tram or train rails": 4,
+    "Major surface deformation or drain opening": 5,
+    "Fixed obstacle on facility": 6,
+    "Non-fixed obstacle on facility": 7,
+    "Delineation": 8,
+    "Light segregation": 9,
+    "Facility width per direction": 10,
+    "Flow direction": 11,
+    "Width restriction": 12,
+    "Adjacent road lane 0-1m": 13,
+    "Adjacent vehicle parking 0-1m": 14,
+    "Adjacent severe hazard 0-1m": 15,
+    "Adjacent object or level change 0-1m": 16,
+    "Adjacent sidewalk 0-1m": 17,
+    "Adjacent road lane 1-3m": 18,
+    "Adjacent vehicle parking 1-3m": 19,
+    "Adjacent severe hazard 1-3m": 20,
+    "Adjacent object or level change 1-3m": 21,
+    "Adjacent sidewalk 1-3m": 22,
+    "Grade": 23,
+    "Curvature": 24,
+    "Street lighting": 25,
+    "Pedestrian crossing": 26,
+    "Intersecting bicycle facility": 27,
+    "Intersection approach": 28,
+    "Intersection or road crossing": 29,
+    "Crossing facility": 30,
+    "Number of lanes – adjacent road": 31,
+    "Number of lanes – intersecting road": 32,
+    "Property access": 33,
+    "Peak pedestrian flow along or across facility": 34,
+    "Peak bicycle/LV traffic flow": 35,
+    "Observed proportion of cargo bikes and mopeds": 36,
+    "Bicycle/LV speed – average": 37,
+    "Bicycle/LV speed differential": 38,
+    "Heavy vehicle flow": 39
+  },
+  "attribute_value_to_cyclerap_code": {
+    "Area type": {
+      "Inner urban": 1,
+      "Outer urban": 2,
+      "Rural": 3,
+      "Industrial": 4
+    },
+    "Facility type": {
+      "Sidewalk": 1,
+      "Multi-use path": 2,
+      "Off-road bicycle path": 3,
+      "On-road bicycle lane": 4,
+      "Road shoulder": 5,
+      "Mixed traffic road lane": 6
+    },
+    "Facility access": {
+      "Adequate": 1,
+      "Inadequate": 2
+    },
+    "Loose or slippery surface": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Tram or train rails": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Major surface deformation or drain opening": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Fixed obstacle on facility": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Non-fixed obstacle on facility": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Delineation": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Light segregation": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Facility width per direction": {
+      "< 2m": 1,
+      "=/> 2m": 2
+    },
+    "Flow direction": {
+      "One way": 1,
+      "Two way": 2
+    },
+    "Width restriction": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent road lane 0-1m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent vehicle parking 0-1m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent severe hazard 0-1m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent object or level change 0-1m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent sidewalk 0-1m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent road lane 1-3m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent vehicle parking 1-3m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent severe hazard 1-3m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent object or level change 1-3m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Adjacent sidewalk 1-3m": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Grade": {
+      "< 5 degrees": 1,
+      "=/> 5 degrees": 2
+    },
+    "Curvature": {
+      "Sharp turn Present": 1,
+      "No sharp turn present": 2
+    },
+    "Street lighting": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Pedestrian crossing": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Intersecting bicycle facility": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Intersection approach": {
+      "Shared": 1,
+      "Separate/ NA": 2
+    },
+    "Intersection or road crossing": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Crossing facility": {
+      "Present/NA": 1,
+      "Not present": 2
+    },
+    "Number of lanes – adjacent road": {
+      "1 per direction/NA": 1,
+      "> 1 per direction": 2
+    },
+    "Number of lanes – intersecting road": {
+      "1 per direction": 1,
+      "> 1 per direction": 2
+    },
+    "Property access": {
+      "Present": 1,
+      "Not present": 2
+    },
+    "Peak pedestrian flow along or across facility": {
+      "None": 1,
+      "Low": 2,
+      "Moderate to high": 3
+    },
+    "Peak bicycle/LV traffic flow": {
+      "Low": 1,
+      "Moderate to high": 2
+    },
+    "Observed proportion of cargo bikes and mopeds": {
+      "Low": 1,
+      "Moderate to high": 2
+    },
+    "Bicycle/LV speed – average": {
+      "< 20km/h": 1,
+      "=/> 20km/h": 2
+    },
+    "Bicycle/LV speed differential": {
+      "< 10km/h": 1,
+      "=/> 10km/h": 2
+    },
+    "Heavy vehicle flow": {
+      "Low/restricted access": 1,
+      "Moderate to high": 2
+    }
+  },
+  "attribute_to_group": {
+    "Area type": "Location attribute",
+    "Facility type": "Facility",
+    "Facility access": "Facility",
+    "Loose or slippery surface": "Facility",
+    "Tram or train rails": "Facility",
+    "Major surface deformation or drain opening": "Facility",
+    "Fixed obstacle on facility": "Facility",
+    "Non-fixed obstacle on facility": "Facility",
+    "Delineation": "Facility",
+    "Light segregation": "Facility",
+    "Facility width per direction": "Facility",
+    "Flow direction": "Facility",
+    "Width restriction": "Facility",
+    "Adjacent road lane 0-1m": "Facility",
+    "Adjacent vehicle parking 0-1m": "Facility",
+    "Adjacent severe hazard 0-1m": "Facility",
+    "Adjacent object or level change 0-1m": "Facility",
+    "Adjacent sidewalk 0-1m": "Facility",
+    "Adjacent road lane 1-3m": "Facility",
+    "Adjacent vehicle parking 1-3m": "Facility",
+    "Adjacent severe hazard 1-3m": "Facility",
+    "Adjacent object or level change 1-3m": "Facility",
+    "Adjacent sidewalk 1-3m": "Facility",
+    "Grade": "Facility",
+    "Curvature": "Facility",
+    "Street lighting": "Facility",
+    "Pedestrian crossing": "Facility",
+    "Intersecting bicycle facility": "Facility",
+    "Intersection approach": "Facility",
+    "Intersection or road crossing": "Facility",
+    "Crossing facility": "Facility",
+    "Number of lanes – adjacent road": "Facility",
+    "Number of lanes – intersecting road": "Facility",
+    "Property access": "Facility",
+    "Peak pedestrian flow along or across facility": "Speed/volume",
+    "Peak bicycle/LV traffic flow": "Speed/volume",
+    "Observed proportion of cargo bikes and mopeds": "Speed/volume",
+    "Bicycle/LV speed – average": "Speed/volume",
+    "Bicycle/LV speed differential": "Speed/volume",
+    "Heavy vehicle flow": "Speed/volume"
+  },
+  "attribute_to_column_letter": {
+    "Area type": "M",
+    "Facility type": "N",
+    "Facility access": "O",
+    "Loose or slippery surface": "P",
+    "Tram or train rails": "Q",
+    "Major surface deformation or drain opening": "R",
+    "Fixed obstacle on facility": "S",
+    "Non-fixed obstacle on facility": "T",
+    "Delineation": "U",
+    "Light segregation": "V",
+    "Facility width per direction": "W",
+    "Flow direction": "X",
+    "Width restriction": "Y",
+    "Adjacent road lane 0-1m": "Z",
+    "Adjacent vehicle parking 0-1m": "AA",
+    "Adjacent severe hazard 0-1m": "AB",
+    "Adjacent object or level change 0-1m": "AC",
+    "Adjacent sidewalk 0-1m": "AD",
+    "Adjacent road lane 1-3m": "AE",
+    "Adjacent vehicle parking 1-3m": "AF",
+    "Adjacent severe hazard 1-3m": "AG",
+    "Adjacent object or level change 1-3m": "AH",
+    "Adjacent sidewalk 1-3m": "AI",
+    "Grade": "AJ",
+    "Curvature": "AK",
+    "Street lighting": "AL",
+    "Pedestrian crossing": "AM",
+    "Intersecting bicycle facility": "AN",
+    "Intersection approach": "AO",
+    "Intersection or road crossing": "AP",
+    "Crossing facility": "AQ",
+    "Number of lanes – adjacent road": "AR",
+    "Number of lanes – intersecting road": "AS",
+    "Property access": "AT",
+    "Peak pedestrian flow along or across facility": "AU",
+    "Peak bicycle/LV traffic flow": "AV",
+    "Observed proportion of cargo bikes and mopeds": "AW",
+    "Bicycle/LV speed – average": "AX",
+    "Bicycle/LV speed differential": "AY",
+    "Heavy vehicle flow": "BA"
+  },
+  "attribute_tiers": {
+    "Area type": 1,
+    "Facility type": 1,
+    "Facility access": 2,
+    "Loose or slippery surface": 1,
+    "Tram or train rails": 1,
+    "Major surface deformation or drain opening": 1,
+    "Fixed obstacle on facility": 1,
+    "Non-fixed obstacle on facility": 2,
+    "Delineation": 1,
+    "Light segregation": 1,
+    "Facility width per direction": 2,
+    "Flow direction": 2,
+    "Width restriction": 2,
+    "Adjacent road lane 0-1m": 1,
+    "Adjacent vehicle parking 0-1m": 1,
+    "Adjacent severe hazard 0-1m": 2,
+    "Adjacent object or level change 0-1m": 2,
+    "Adjacent sidewalk 0-1m": 1,
+    "Adjacent road lane 1-3m": 2,
+    "Adjacent vehicle parking 1-3m": 2,
+    "Adjacent severe hazard 1-3m": 2,
+    "Adjacent object or level change 1-3m": 2,
+    "Adjacent sidewalk 1-3m": 2,
+    "Grade": 2,
+    "Curvature": 2,
+    "Street lighting": 1,
+    "Pedestrian crossing": 1,
+    "Intersecting bicycle facility": 1,
+    "Intersection approach": 2,
+    "Intersection or road crossing": 1,
+    "Crossing facility": 2,
+    "Number of lanes – adjacent road": 1,
+    "Number of lanes – intersecting road": 2,
+    "Property access": 2,
+    "Peak pedestrian flow along or across facility": 3,
+    "Peak bicycle/LV traffic flow": 3,
+    "Observed proportion of cargo bikes and mopeds": 3,
+    "Bicycle/LV speed – average": 3,
+    "Bicycle/LV speed differential": 3,
+    "Heavy vehicle flow": 3
+  },
+  "trained_attributes": [
+    "Area type",
+    "Facility type",
+    "Facility access",
+    "Loose or slippery surface",
+    "Tram or train rails",
+    "Major surface deformation or drain opening",
+    "Fixed obstacle on facility",
+    "Non-fixed obstacle on facility",
+    "Delineation",
+    "Light segregation",
+    "Facility width per direction",
+    "Flow direction",
+    "Width restriction",
+    "Adjacent road lane 0-1m",
+    "Adjacent vehicle parking 0-1m",
+    "Adjacent severe hazard 0-1m",
+    "Adjacent object or level change 0-1m",
+    "Adjacent sidewalk 0-1m",
+    "Adjacent road lane 1-3m",
+    "Adjacent vehicle parking 1-3m",
+    "Adjacent severe hazard 1-3m",
+    "Adjacent object or level change 1-3m",
+    "Adjacent sidewalk 1-3m",
+    "Grade",
+    "Curvature",
+    "Street lighting",
+    "Pedestrian crossing",
+    "Intersecting bicycle facility",
+    "Intersection approach",
+    "Intersection or road crossing",
+    "Crossing facility",
+    "Number of lanes – adjacent road",
+    "Number of lanes – intersecting road",
+    "Property access"
+  ],
+  "numeric_attributes": [
+    "Road AADT",
+    "Road speed limit",
+    "Road operating speed (mean)"
+  ],
+  "location_fields": [
+    "Coder name",
+    "Coding date",
+    "Image capture date",
+    "Image reference",
+    "Road/facility name or descriptor",
+    "Distance",
+    "Length",
+    "GPS coordinates – start",
+    "GPS coordinates – start",
+    "GPS coordinates – end",
+    "GPS coordinates – end",
+    "Comments"
+  ]
+}

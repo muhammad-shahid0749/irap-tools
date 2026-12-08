@@ -1,0 +1,62 @@
+{
+  "num_files": 1,
+  "skipped_files": [],
+  "num_rows": 733,
+  "num_locations": 733,
+  "id_collisions_disambiguated": 0,
+  "missing_cells_per_attribute": {
+    "Area type": 0,
+    "Facility type": 0,
+    "Facility access": 0,
+    "Loose or slippery surface": 0,
+    "Tram or train rails": 0,
+    "Major surface deformation or drain opening": 0,
+    "Fixed obstacle on facility": 0,
+    "Non-fixed obstacle on facility": 0,
+    "Delineation": 0,
+    "Light segregation": 0,
+    "Facility width per direction": 112,
+    "Flow direction": 0,
+    "Width restriction": 0,
+    "Adjacent road lane 0-1m": 0,
+    "Adjacent vehicle parking 0-1m": 0,
+    "Adjacent severe hazard 0-1m": 0,
+    "Adjacent object or level change 0-1m": 0,
+    "Adjacent sidewalk 0-1m": 0,
+    "Adjacent road lane 1-3m": 0,
+    "Adjacent vehicle parking 1-3m": 0,
+    "Adjacent severe hazard 1-3m": 0,
+    "Adjacent object or level change 1-3m": 0,
+    "Adjacent sidewalk 1-3m": 0,
+    "Grade": 0,
+    "Curvature": 0,
+    "Street lighting": 0,
+    "Pedestrian crossing": 0,
+    "Intersecting bicycle facility": 0,
+    "Intersection approach": 0,
+    "Intersection or road crossing": 0,
+    "Crossing facility": 0,
+    "Number of lanes – adjacent road": 0,
+    "Number of lanes – intersecting road": 0,
+    "Property access": 0,
+    "Peak pedestrian flow along or across facility": 0,
+    "Peak bicycle/LV traffic flow": 0,
+    "Observed proportion of cargo bikes and mopeds": 0,
+    "Bicycle/LV speed – average": 0,
+    "Bicycle/LV speed differential": 0,
+    "Heavy vehicle flow": 0
+  },
+  "files": [
+    {
+      "source": "Coding_1793956390042.xlsx",
+      "header_row": 0,
+      "image_key_column": "image_name",
+      "rows_kept": 733,
+      "rows_dropped": {},
+      "attributes_not_in_file": [],
+      "unrecognised_columns": [
+        "Line of sight"
+      ]
+    }
+  ]
+}

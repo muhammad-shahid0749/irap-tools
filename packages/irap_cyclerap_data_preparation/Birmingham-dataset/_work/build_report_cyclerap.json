@@ -1,0 +1,79 @@
+{
+  "num_locations": 105,
+  "num_dropped_no_image": 628,
+  "slots_filled": {
+    "a000": 105
+  },
+  "inexact_image_matches": 105,
+  "num_rows_parsed": 733,
+  "capture_geometry": {
+    "release": "Birmingham_Aimsun2",
+    "schema": "cyclerap",
+    "angles": [
+      0
+    ],
+    "slots": [
+      "a000"
+    ],
+    "num_slots": 1,
+    "has_sequence": true,
+    "num_locations": 105,
+    "sequence_detection": {
+      "mode": "auto",
+      "num_runs": 4,
+      "num_singletons": 0,
+      "num_sequenced_locations": 733,
+      "num_gap_breaks": 3,
+      "largest_gap_km": 1.7849999999999993,
+      "run_break_factor": 3.0
+    },
+    "unlabeled": false
+  },
+  "split_sizes": {
+    "train": 105,
+    "val": 0,
+    "test": 0
+  },
+  "coded_locations_per_attribute": {
+    "Area type": 105,
+    "Facility type": 105,
+    "Facility access": 105,
+    "Loose or slippery surface": 105,
+    "Tram or train rails": 105,
+    "Major surface deformation or drain opening": 105,
+    "Fixed obstacle on facility": 105,
+    "Non-fixed obstacle on facility": 105,
+    "Delineation": 105,
+    "Light segregation": 105,
+    "Facility width per direction": 87,
+    "Flow direction": 105,
+    "Width restriction": 105,
+    "Adjacent road lane 0-1m": 105,
+    "Adjacent vehicle parking 0-1m": 105,
+    "Adjacent severe hazard 0-1m": 105,
+    "Adjacent object or level change 0-1m": 105,
+    "Adjacent sidewalk 0-1m": 105,
+    "Adjacent road lane 1-3m": 105,
+    "Adjacent vehicle parking 1-3m": 105,
+    "Adjacent severe hazard 1-3m": 105,
+    "Adjacent object or level change 1-3m": 105,
+    "Adjacent sidewalk 1-3m": 105,
+    "Grade": 105,
+    "Curvature": 105,
+    "Street lighting": 105,
+    "Pedestrian crossing": 105,
+    "Intersecting bicycle facility": 105,
+    "Intersection approach": 105,
+    "Intersection or road crossing": 105,
+    "Crossing facility": 105,
+    "Number of lanes – adjacent road": 105,
+    "Number of lanes – intersecting road": 105,
+    "Property access": 105,
+    "Peak pedestrian flow along or across facility": 105,
+    "Peak bicycle/LV traffic flow": 105,
+    "Observed proportion of cargo bikes and mopeds": 105,
+    "Bicycle/LV speed – average": 105,
+    "Bicycle/LV speed differential": 105,
+    "Heavy vehicle flow": 105
+  }
+}

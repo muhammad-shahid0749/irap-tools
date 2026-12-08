@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "irap-lidar-data-preparation"
+version = "0.1.0"
+description = "iRAP metadata, views, LiDAR samples (BEV rasters, point sets) and weak labels from an MLS and ALS survey."
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "scipy",
+    "laspy[lazrs]>=2.4",
+    "pyshp>=2.3",
+    "pillow",
+    "pyproj>=3.4",
+]
+
+[project.optional-dependencies]
+teacher = ["pyarrow"]   # import-teacher reads the .parquet prediction files
+test = ["pytest"]
+
+[project.scripts]
+irap-lidar-data = "irap_lidar_data_preparation.tools.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

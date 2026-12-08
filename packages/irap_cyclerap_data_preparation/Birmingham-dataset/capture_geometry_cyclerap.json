@@ -1,0 +1,24 @@
+{
+  "release": "Birmingham_Aimsun2",
+  "schema": "cyclerap",
+  "angles": [
+    0
+  ],
+  "slots": [
+    "a000"
+  ],
+  "num_slots": 1,
+  "image_layout": "flat",
+  "has_sequence": true,
+  "num_locations": 105,
+  "sequence_detection": {
+    "mode": "auto",
+    "num_runs": 4,
+    "num_singletons": 0,
+    "num_sequenced_locations": 733,
+    "num_gap_breaks": 3,
+    "largest_gap_km": 1.7849999999999993,
+    "run_break_factor": 3.0
+  },
+  "unlabeled": false
+}

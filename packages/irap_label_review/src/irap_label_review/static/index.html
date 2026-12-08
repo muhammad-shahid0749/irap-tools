@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>iRAP label review</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <strong id="title">iRAP label review</strong>
+    <label>Session <select id="session-select"></select></label>
+    <span id="session-progress" class="muted"></span>
+    <span id="segment-position"></span>
+    <span id="segment-location" class="muted"></span>
+    <span class="spacer"></span>
+    <span class="muted" id="reviewer"></span>
+    <button id="help-button" title="Keyboard shortcuts">?</button>
+  </header>
+
+  <main>
+    <nav id="segment-strip" aria-label="Segments of the session"></nav>
+
+    <section id="centre">
+      <div id="view-wrap">
+        <img id="main-view" alt="Segment view">
+        <div id="no-view" class="muted hidden">No view rendered for this segment (run <code>irap-lidar-data views</code>).</div>
+      </div>
+      <div id="context-strip" aria-label="Neighbouring segments"></div>
+
+      <div id="lidar-panel">
+        <div class="panel-bar">
+          <strong>LiDAR</strong>
+          <button id="load-cloud">Load point cloud</button>
+          <label>Distance
+            <select id="distance-select"></select>
+          </label>
+          <button id="start-measure" title="Click two points in the cloud">Measure</button>
+          <button id="use-proposal" title="Show the automatic measurement to adjust">Use proposal</button>
+          <button id="save-measure">Save measurement</button>
+          <span id="lidar-status" class="muted"></span>
+        </div>
+        <div id="lidar-body">
+          <iframe id="potree-frame" title="Potree point cloud viewer"></iframe>
+          <div id="distance-table-wrap">
+            <table id="distance-table">
+              <thead><tr><th>Distance</th><th>Auto</th><th>Verified</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="labels">
+      <div class="panel-bar">
+        <input id="attribute-filter" placeholder="Filter attributes" aria-label="Filter attributes">
+        <button id="accept-all" title="Set every attribute to its proposal (A)">Accept all</button>
+        <button id="copy-previous" title="Copy the verified labels of the previous segment (C)">Copy previous</button>
+        <button id="clear-all" title="Clear every choice">Clear</button>
+      </div>
+      <div id="label-table-wrap">
+        <table id="label-table">
+          <thead><tr><th>Attribute</th><th>Proposal</th><th>Verified value</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="panel-bar bottom">
+        <span id="save-status" class="muted"></span>
+        <span class="spacer"></span>
+        <button id="save">Save</button>
+        <button id="save-next" class="primary">Save &amp; next (Enter)</button>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="help">
+    <h3>Keyboard</h3>
+    <ul>
+      <li><kbd>→</kbd> / <kbd>←</kbd> next / previous segment (unsaved choices are kept until you leave the page)</li>
+      <li><kbd>Enter</kbd> save and go to the next segment</li>
+      <li><kbd>A</kbd> accept all proposals, <kbd>C</kbd> copy the previous segment's verified labels</li>
+      <li><kbd>M</kbd> start a measurement of the selected distance (two clicks in the cloud)</li>
+    </ul>
+    <p>A label is verified when its "Verified value" is set and saved. An empty value means "not verified"
+      (use it when the image does not show the attribute). Saved labels go to
+      <code>label_sources/verified.json</code>, distances to <code>review/verified_distances.json</code>.</p>
+    <button onclick="this.closest('dialog').close()">Close</button>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

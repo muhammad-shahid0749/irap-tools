@@ -1,0 +1,23 @@
+{
+  "release": "LSE_50_collisions",
+  "stage": "discover_locations",
+  "images_dir": "/home/claude/cyclerap/work/lse/images",
+  "num_locations": 50,
+  "num_images": 200,
+  "angles_seen": {
+    "0": 50,
+    "90": 50,
+    "180": 50,
+    "270": 50
+  },
+  "views_per_location": {
+    "4": 50
+  },
+  "images_without_an_angle_in_the_name": [],
+  "manifest": "/home/claude/cyclerap/work/lse/image_manifest.csv",
+  "manifest_locations_not_on_disk": [],
+  "manifest_fields_varying_within_a_location_dropped": [
+    "file_size"
+  ],
+  "all_attributes_missing": true
+}

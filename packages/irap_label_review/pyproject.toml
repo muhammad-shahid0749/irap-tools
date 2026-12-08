@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "irap-label-review"
+version = "0.1.0"
+description = "Web app to verify iRAP labels of consecutive road segments and measure distances in their point clouds (Potree)."
+requires-python = ">=3.10"
+dependencies = [
+    "irap-lidar-data-preparation",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "numpy",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx"]
+
+[project.scripts]
+irap-label-review = "irap_label_review.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+irap_label_review = ["static/*"]

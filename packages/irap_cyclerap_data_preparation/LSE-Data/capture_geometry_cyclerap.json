@@ -1,0 +1,27 @@
+{
+  "release": "LSE_50_collisions",
+  "schema": "cyclerap",
+  "angles": [
+    0,
+    90,
+    180,
+    270
+  ],
+  "slots": [
+    "a000",
+    "a090",
+    "a180",
+    "a270"
+  ],
+  "num_slots": 4,
+  "image_layout": "per-location",
+  "has_sequence": false,
+  "num_locations": 50,
+  "sequence_detection": {
+    "mode": "none",
+    "num_runs": 0,
+    "num_singletons": 50,
+    "num_sequenced_locations": 50
+  },
+  "unlabeled": true
+}

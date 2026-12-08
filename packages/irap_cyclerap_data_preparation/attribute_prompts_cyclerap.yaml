@@ -1,0 +1,486 @@
+# CycleRAP VLM prompt configuration.
+#
+# The CycleRAP counterpart of attribute_prompts.yaml. Self-contained: every
+# attribute name and every value label below is a CycleRAP label taken verbatim
+# from the coding tool's "Data Specification" sheet, and no iRAP attribute,
+# vocabulary or code appears anywhere in this file.
+#
+# Loaded with PromptBuilder.from_yaml(path, attr_to_value_to_class_idx), where
+# the class vocabulary comes from the dataset
+# (CycleRAPDataset.info["attr_to_value_to_class_idx"]). The value keys here must
+# match those labels exactly, or the per-value guidance silently does not apply.
+#
+# Scope: the 34 tier 1 + tier 2 attributes. The nine tier 3 attributes are
+# listed under `excluded_attributes` with the reason -- they are flows, speeds
+# and traffic volumes, which no static capture can show, and prompting for them
+# invites a confident guess.
+#
+# `preamble` and `attributes` are what PromptBuilder reads. `cyclerap`,
+# `response_instructions` and `excluded_attributes` are carried for the response
+# scheme and for documentation; the stock PromptBuilder ignores them.
+
+cyclerap:
+  schema: cyclerap
+  source: CycleRAP_coding_tool.xlsm
+  tiers_included: [1, 2]
+  views:
+    a000: Forward along the facility
+    a090: Right of the direction of travel
+    a180: Backward along the facility
+    a270: Left of the direction of travel
+  notes: >-
+    A release may declare one view (forward-only survey) or four. Where only the
+    forward view exists, the lateral-band attributes are the least reliable and
+    should be treated as candidates for review rather than accepted on
+    confidence alone.
+
+preamble: |-
+  You are assessing a cycling and walking facility for a CycleRAP inspection from street-level imagery.
+
+  THE SUBJECT OF THE ASSESSMENT
+  The facility is the path, lane, sidewalk or shoulder that a cyclist or pedestrian travels on at this location. It is not the motor carriageway. Where the facility is a bicycle lane inside the carriageway, or a shared traffic lane, the facility is that lane and the rest of the carriageway is adjacent to it. Code what the facility is like at this location, not what the road as a whole is like.
+
+  THE IMAGES
+  You may be given up to four images of the same location: 0 degrees looking forward along the facility, 90 degrees to the right, 180 degrees looking back, and 270 degrees to the left. They are one observation of one place, not four places. Use every image you are given; an attribute visible in any of them is present.
+
+  LATERAL DISTANCE BANDS
+  Several attributes are coded in bands measured outward from the edge of the facility: 0-1m and 1-3m. The bands are separate questions, not a scale. A feature 0.5m away makes the 0-1m attribute Present and says nothing about 1-3m. A feature in both bands makes both Present. Judge the distance against objects of known size in the frame: a bicycle is about 1.8m long, a car about 1.8m wide and 4.5m long, a paving slab commonly 0.5m, a traffic lane 3 to 3.5m.
+
+  CRITICAL RULES
+  1. Rely only on visible evidence. Do not infer infrastructure from the type of street, the country, or what is usually there.
+  2. "Not present" means you can see the location and the feature is genuinely absent. It is not the answer for a view that is blocked, dark, blurred or missing. If you cannot see enough to decide, say so in the visibility field rather than choosing a value.
+  3. Transient road users -- a passing cyclist, a moving car -- are not infrastructure. Code the built environment, except where an attribute explicitly asks about movable obstructions.
+  4. Select exactly one value per attribute, spelled exactly as listed. If you cannot see enough to decide, choose the value you think is most likely and mark visibility "not_visible" and confidence "low".
+
+response_instructions: |-
+  Respond with a valid JSON object with one key per attribute. Each value is an object:
+
+    "<attribute name>": {
+      "value": "<one of the listed values, spelled exactly>",
+      "visibility": "visible" | "partially_visible" | "not_visible",
+      "evidence": "<the visual evidence, in one short phrase>",
+      "views": ["<the view(s) the evidence came from, e.g. a090>"],
+      "confidence": "high" | "medium" | "low"
+    }
+
+  Set visibility to "not_visible" when the relevant part of the scene is occluded, out of frame, or too dark or blurred to judge. Still give your best "value" in that case, but the low visibility is what the pipeline uses to route the location for review rather than accepting the label.
+
+attributes:
+  # ---------------------------------------------------------------- context
+  "Area type":
+    description: >-
+      The character of the surrounding development at this location, judged from
+      building type, density, setback and land use rather than from road width.
+    values:
+      "Inner urban": Dense continuous frontage, multi-storey buildings close to the street, shopfronts, on-street activity.
+      "Outer urban": Suburban development, detached or semi-detached buildings, setbacks, gardens, more open sky.
+      "Rural": Fields, forest, open land; no continuous built frontage; buildings isolated if present.
+      "Industrial": Warehouses, large sheds, loading bays, yards, heavy vehicles; little residential or retail frontage.
+    tips:
+    - Use the side views as well as the forward view; frontage character is clearest at 90 and 270 degrees.
+    - Industrial beats Inner urban or Outer urban when the dominant frontage is warehousing or yards, whatever the density.
+    - A park or green strip inside a built-up area is still Inner urban or Outer urban; judge by what surrounds it.
+
+  "Facility type":
+    description: >-
+      What the facility being assessed actually is. This anchors the whole
+      assessment, so decide it first and keep it consistent with the other
+      answers.
+    values:
+      "Sidewalk": A footway for pedestrians, separate from the carriageway, with no bicycle markings or signs.
+      "Multi-use path": A path away from the carriageway shared by pedestrians and cyclists, usually signed or marked as shared.
+      "Off-road bicycle path": A cycle-only path physically separate from the carriageway, by kerb, verge, level change or barrier.
+      "On-road bicycle lane": A lane for cyclists marked within the carriageway, at carriageway level, without physical separation.
+      "Road shoulder": A sealed strip outside the running lane, not marked or signed as a cycle facility.
+      "Mixed traffic road lane": No facility at all; cyclists share the general traffic lane with motor vehicles.
+    tips:
+    - 'Separation decides Off-road bicycle path against On-road bicycle lane: a kerb, verge or level change means off-road, paint alone does not.'
+    - Light segregation such as flexiposts or armadillos is still On-road bicycle lane; record the posts under Light segregation.
+    - A shoulder with cycle markings or a cycle sign is On-road bicycle lane, not Road shoulder.
+    - Pedestrian symbols only, or no symbols with a kerb and building frontage, point to Sidewalk.
+
+  # ------------------------------------------------- the facility's surface
+  "Facility access":
+    description: >-
+      Whether a cyclist or pedestrian can enter and use the facility at this
+      location without having to dismount, detour or squeeze past an obstruction
+      at its entry.
+    values:
+      "Adequate": The facility can be entered and travelled at normal speed; dropped kerbs or flush transitions where needed.
+      "Inadequate": Entry or passage is blocked or awkward -- an upstand kerb, steps, a gate, a staggered barrier, a chicane, or a permanently obstructed entry.
+    tips:
+    - This is about getting onto and along the facility, not about its width; width has its own attribute.
+    - A full-height kerb where the facility meets the carriageway with no dropped section is Inadequate.
+    - Judgement-heavy; mark confidence low unless the obstruction or the clear transition is plainly visible.
+
+  "Loose or slippery surface":
+    description: >-
+      Whether the facility's running surface has material or a finish that would
+      reduce tyre grip.
+    values:
+      "Present": Gravel, sand, loose chippings, mud, wet leaves, moss or algae, spilled material, or a polished or painted surface over a large part of the width.
+      "Not present": A clean, sound, textured surface across the travelled width.
+    tips:
+    - Look at the running surface in the forward and backward views, where the facility fills most of the frame.
+    - Scattered dry leaves or light dust at the edge is not Present; material across the line a cyclist rides is.
+    - Rain on an otherwise sound surface is not a loose or slippery surface by itself.
+
+  "Tram or train rails":
+    description: >-
+      Whether rails are embedded in, cross, or run alongside the facility close
+      enough for a wheel to enter the flangeway.
+    values:
+      "Present": Tram or railway rails in or crossing the facility, or immediately beside it.
+      "Not present": No rails visible in or beside the facility.
+    tips:
+    - Look for the flangeway groove and the polished running surface of the rail head.
+    - Rails on a separate alignment well away from the facility are not Present.
+    - Overhead wires or catenary poles are a cue to check the surface carefully.
+
+  "Major surface deformation or drain opening":
+    description: >-
+      Whether the facility has a defect large enough to throw a wheel: a pothole,
+      a broken or displaced slab, a deep rut, root heave, or a grate or opening a
+      wheel could drop into.
+    values:
+      "Present": A pothole, broken or tilted slab, rut, step, root heave, or a drain grate with bars running along the direction of travel.
+      "Not present": A sound surface with no defect of that scale; sealed or flush drainage.
+    tips:
+    - A longitudinal-bar grate in the travelled width counts even when the surface around it is sound.
+    - Hairline cracking and minor surface wear are not major deformation.
+    - Defects are easiest to see in the backward view, where low sun and shadow pick out relief.
+
+  "Fixed obstacle on facility":
+    description: >-
+      Whether a permanently installed object stands within the travelled width of
+      the facility.
+    values:
+      "Present": A bollard, pole, signpost, lighting column, tree, bench, planter, utility cabinet or similar fixed object standing in the facility.
+      "Not present": The travelled width is clear of fixed objects.
+    tips:
+    - The object must be within the facility, not beside it; an object beside it belongs to the adjacent-band attributes.
+    - A line of bollards across the facility is Present here and usually also a Width restriction.
+    - Poles set in a verge or in the kerb line outside the travelled width are not Present.
+
+  "Non-fixed obstacle on facility":
+    description: >-
+      Whether a movable object is obstructing the facility at the time of the
+      capture.
+    values:
+      "Present": A parked or stopped vehicle, bin, e-scooter, parked bicycle, A-board, market stall, pallet or construction material in the facility.
+      "Not present": The travelled width is free of movable obstructions.
+    tips:
+    - This one is deliberately about the moment of capture, so a parked van blocking a cycle lane counts.
+    - A person walking or cycling is a road user, not an obstacle.
+    - Works barriers and cones count; so does a skip standing in the facility.
+
+  "Delineation":
+    description: >-
+      Whether a line marking defines the facility's edge or separates it from the
+      adjacent traffic lane or footway.
+    values:
+      "Present": A painted edge line, lane line or continuous marking defining the facility.
+      "Not present": No defining line; the facility's extent is given only by a kerb, a surface change, or nothing at all.
+    tips:
+    - CycleRAP asks whether a marking exists, not whether it is in good condition; a worn but still visible line is Present.
+    - A kerb or a change of paving with no line is Not present.
+    - Transverse markings such as give-way bars or crossing stripes are not delineation of the facility.
+
+  "Light segregation":
+    description: >-
+      Whether the facility is separated from motor traffic by intermittent
+      physical devices rather than by paint alone or by a full kerb.
+    values:
+      "Present": Flexiposts, wands, armadillos, rubber or precast separator kerbs, planters or similar devices along the boundary with traffic.
+      "Not present": Paint only, a full continuous kerb or verge, or no boundary device at all.
+    tips:
+    - Light segregation sits between paint and full separation; a continuous kerb or a verge is not light segregation.
+    - Devices spaced along the line still count even where the gaps are wide.
+    - Best seen in the forward and backward views, where the line of devices recedes.
+
+  "Facility width per direction":
+    description: >-
+      The clear travelled width available per direction of travel, measured
+      across the usable surface.
+    values:
+      "< 2m": Narrower than 2m per direction of travel.
+      "=/> 2m": 2m or wider per direction of travel.
+    tips:
+    - 'Scale against something known in the frame: a bicycle is about 1.8m long, a car about 1.8m wide, a paving slab commonly 0.5m.'
+    - On a two-way facility, the width per direction is roughly half the total clear width.
+    - Measure the usable surface, excluding a gutter channel, a soft verge, or the part blocked by a fixed obstacle.
+    - 'A metric threshold judged from a photo: mark confidence medium at best unless the comparison object is plain.'
+
+  "Flow direction":
+    description: >-
+      Whether the facility carries travel in one direction only or in both.
+    values:
+      "One way": Travel in a single direction, usually matching the adjacent traffic lane.
+      "Two way": Travel in both directions on the same facility.
+    tips:
+    - Look for direction arrows on the surface, a centreline along the facility, or one-way and two-way cycle signs.
+    - A centreline along a path is strong evidence of Two way; a lane on each side of the road is a cue for One way.
+    - A sidewalk or a wide shared path with no markings is usually Two way, but say so in the evidence field rather than assuming.
+
+  "Width restriction":
+    description: >-
+      Whether the facility narrows at a point enough to constrain passage.
+    values:
+      "Present": A pinch point -- a bollard gap, a narrowed section, a staggered barrier, scaffolding, a build-out, or a structure intruding into the width.
+      "Not present": The width is consistent along the segment with no local narrowing.
+    tips:
+    - A restriction is a local pinch, not a facility that is simply narrow throughout; a uniformly narrow facility is handled by Facility width per direction.
+    - A permanently parked vehicle narrowing the facility counts here as well as under Non-fixed obstacle on facility.
+    - Look along the forward and backward views for the point where the edges converge.
+
+  # ------------------------------------------- lateral bands: 0-1m and 1-3m
+  "Adjacent road lane 0-1m":
+    description: >-
+      Whether a motor-traffic lane runs within 1m of the edge of the facility.
+    values:
+      "Present": A running lane for motor vehicles within 1m of the facility edge.
+      "Not present": No motor traffic lane within 1m; a verge, parking bay, kerb buffer or open ground instead.
+    tips:
+    - The side views at 90 and 270 degrees are the informative ones for every band attribute.
+    - A painted buffer strip under 1m wide still leaves the lane within 1m.
+    - A parking bay between the facility and the running lane usually pushes the lane beyond 1m; code the parking under its own attribute.
+
+  "Adjacent vehicle parking 0-1m":
+    description: >-
+      Whether vehicle parking is provided within 1m of the edge of the facility,
+      so that an opening door or a manoeuvring vehicle reaches it.
+    values:
+      "Present": Marked bays, a parking lane, or habitual parking immediately alongside the facility.
+      "Not present": No parking provision within 1m.
+    tips:
+    - 'Code the provision, not whether a car happens to be there: empty marked bays are Present.'
+    - Parking on the far side of a traffic lane is not within 1m.
+    - Bay markings, meters, parking signs and a kerbside row of vehicles are the cues.
+
+  "Adjacent severe hazard 0-1m":
+    description: >-
+      Whether an object or feature within 1m of the facility would cause serious
+      injury to a cyclist who left the facility and struck or fell into it.
+    values:
+      "Present": A rigid pole, post or tree of substantial girth, a wall, a rigid barrier, a steep drop, a ditch, deep water, or a cliff within 1m.
+      "Not present": Nothing of that severity within 1m; flat ground, grass, a low kerb or a soft verge.
+    tips:
+    - 'Severity is the test, not simple presence: a sapling or a low fence is not a severe hazard, a mature tree or a concrete wall is.'
+    - A drop, ditch or watercourse alongside the facility is a severe hazard even though it is not an object.
+    - Where a level change is modest rather than dangerous, use Adjacent object or level change instead.
+
+  "Adjacent object or level change 0-1m":
+    description: >-
+      Whether a less severe object or a change in level sits within 1m of the
+      facility -- enough to catch a pedal or a wheel, but not to cause serious
+      injury on impact.
+    values:
+      "Present": An upstand kerb, step, low wall, railing, narrow pole, sign post, or a level difference between the facility and the ground beside it.
+      "Not present": The ground beside the facility is flush and clear within 1m.
+    tips:
+    - This and Adjacent severe hazard are separate questions; a location can be Present on both for different features.
+    - A flush verge at the same level is Not present; a 100mm upstand is Present.
+    - Railings and guard fencing along the facility edge belong here rather than under severe hazard.
+
+  "Adjacent sidewalk 0-1m":
+    description: >-
+      Whether a pedestrian footway runs within 1m of the edge of the facility.
+    values:
+      "Present": A sidewalk or footway immediately alongside the facility.
+      "Not present": No footway within 1m.
+    tips:
+    - Where the facility being assessed is itself the sidewalk, this asks about a separate adjacent footway, not about the facility itself.
+    - A paving change, a kerb line or a different surface colour usually marks the boundary.
+    - Pedestrians walking on it are a supporting cue, not the evidence.
+
+  "Adjacent road lane 1-3m":
+    description: >-
+      Whether a motor-traffic lane runs between 1m and 3m from the edge of the
+      facility.
+    values:
+      "Present": A running lane for motor vehicles in the 1m to 3m band.
+      "Not present": No motor traffic lane in that band.
+    tips:
+    - 'Independent of the 0-1m answer: a wide carriageway can put a lane in both bands, and both are then Present.'
+    - A buffer, verge or parking row of 1m to 3m is what typically places the lane in this band.
+    - Judge the band from the side views; the forward view foreshortens lateral distance badly.
+
+  "Adjacent vehicle parking 1-3m":
+    description: >-
+      Whether vehicle parking is provided between 1m and 3m from the edge of the
+      facility.
+    values:
+      "Present": Marked bays, a parking lane, or habitual parking in the 1m to 3m band.
+      "Not present": No parking provision in that band.
+    tips:
+    - A buffer strip between the facility and the bays is what moves parking out of 0-1m into this band.
+    - Code the provision, not the occupancy.
+    - Angled or perpendicular bays reach further than parallel bays; judge from the nearest edge of the bay.
+
+  "Adjacent severe hazard 1-3m":
+    description: >-
+      Whether an object or feature in the 1m to 3m band would cause serious injury
+      to a cyclist who left the facility and struck or fell into it.
+    values:
+      "Present": A rigid pole, post or tree of substantial girth, a wall, a rigid barrier, a steep drop, a ditch, deep water, or a cliff in the 1m to 3m band.
+      "Not present": Nothing of that severity in that band.
+    tips:
+    - Same severity test as the 0-1m band, applied to the next band out.
+    - A line of mature street trees set back behind a verge is the common case for Present here.
+    - Where a hazard spans both bands, both attributes are Present.
+
+  "Adjacent object or level change 1-3m":
+    description: >-
+      Whether a less severe object or a change in level sits in the 1m to 3m band
+      beside the facility.
+    values:
+      "Present": An upstand kerb, step, low wall, railing, narrow pole, sign post, or a level difference in the 1m to 3m band.
+      "Not present": The ground in that band is flush and clear.
+    tips:
+    - Street furniture set back behind a buffer -- bins, cabinets, sign posts -- is the common case.
+    - A planted verge at the same level with no edging is Not present.
+    - Keep this separate from the severe-hazard answer for the same band.
+
+  "Adjacent sidewalk 1-3m":
+    description: >-
+      Whether a pedestrian footway runs between 1m and 3m from the edge of the
+      facility.
+    values:
+      "Present": A sidewalk or footway in the 1m to 3m band.
+      "Not present": No footway in that band.
+    tips:
+    - A planted verge or a tree strip between the facility and the footway is what places it in this band.
+    - If the footway is immediately alongside, the 0-1m attribute is the one that is Present, not this.
+    - Both can be Present where a footway runs on each side at different offsets.
+
+  # --------------------------------------------------------------- geometry
+  "Grade":
+    description: >-
+      The longitudinal slope of the facility at this location.
+    values:
+      "< 5 degrees": Level or a gentle slope, under about 5 degrees (roughly 9 percent, about 1 in 11).
+      "=/> 5 degrees": A noticeable climb or descent, 5 degrees or steeper.
+    tips:
+    - Compare the surface line against the verticals of buildings, poles and fences in the frame; the camera horizon alone is unreliable.
+    - A 5 degree slope is steep enough to be plainly visible, not a subtle tilt; when it looks marginal, choose "< 5 degrees" and mark confidence low.
+    - The forward and backward views together resolve the sign of the slope and help confirm it is real rather than camera tilt.
+
+  "Curvature":
+    description: >-
+      Whether the facility turns sharply enough at this location that a cyclist
+      must slow to negotiate it.
+    values:
+      "Sharp turn Present": A tight bend, roughly under 10m radius, or a turn where the forward sight line is lost.
+      "No sharp turn present": Straight, or a gentle curve that can be ridden at normal speed.
+    tips:
+    - Judge the facility's own alignment, not the carriageway's; a cycle path can turn where the road runs straight.
+    - A right-angle turn at the end of a path, or a staggered entry, is a sharp turn.
+    - The forward view carries this; the backward view confirms it where the bend is behind the camera.
+
+  # ---------------------------------------------------- lighting and crossings
+  "Street lighting":
+    description: >-
+      Whether lighting is installed that serves the facility.
+    values:
+      "Present": Lighting columns, wall-mounted luminaires or catenary lighting over or beside the facility.
+      "Not present": No lighting installation serving the facility.
+    tips:
+    - Code the installation, not whether it is lit; daytime imagery of an unlit column is still Present.
+    - 'The column must serve the facility: lighting for a car park behind a wall does not.'
+    - Look up in all views; columns are often cut off at the top of the frame.
+
+  "Pedestrian crossing":
+    description: >-
+      Whether a pedestrian crossing of the facility, or of the road at this
+      location, is provided.
+    values:
+      "Present": Zebra stripes, marked crossing lines, a signalised crossing, a raised crossing or a refuge island.
+      "Not present": No crossing provision at this location.
+    tips:
+    - Transverse stripes or paired marked lines across the carriageway or the facility are the clearest evidence.
+    - A refuge island in the carriageway counts even without markings.
+    - A worn crossing is still Present; a desire line worn into grass is not.
+
+  "Intersecting bicycle facility":
+    description: >-
+      Whether another cycle facility joins or crosses the facility at this
+      location.
+    values:
+      "Present": Another cycleway, cycle lane or shared path meeting or crossing the facility here.
+      "Not present": No other cycle facility at this location.
+    tips:
+    - Look for cycle symbols, coloured surfacing or lane markings leading away from the facility.
+    - The side views are where a joining facility is visible; the forward view often misses it.
+    - A driveway or service access is not a cycle facility; code that under Property access.
+
+  "Intersection approach":
+    description: >-
+      Where there is an intersection, whether the facility merges into the
+      general traffic lane on the approach or keeps its own alignment.
+    values:
+      "Shared": The facility ends or merges into the general traffic lane on the approach, so cyclists mix with motor traffic.
+      "Separate/ NA": The facility keeps its own alignment through the approach, or there is no intersection at this location.
+    tips:
+    - '"Separate/ NA" is also the answer when there is no intersection; it is not only the separated case.'
+    - A cycle lane that stops short of the stop line, leaving cyclists in the traffic lane, is Shared.
+    - A lane that continues to the stop line, or a path that crosses on its own alignment, is separate.
+
+  "Intersection or road crossing":
+    description: >-
+      Whether there is an intersection, junction or a point at which the facility
+      crosses a road at this location.
+    values:
+      "Present": A junction, intersection, roundabout, or a point where the facility crosses a carriageway.
+      "Not present": A mid-block location with no intersection or road crossing.
+    tips:
+    - This asks only whether the conflict point exists; whether it is provided for is Crossing facility.
+    - Stop lines, give-way markings, a side road opening and signal heads are the cues.
+    - 'Check the side views: a side road entering from the left or right is easy to miss looking forward.'
+
+  "Crossing facility":
+    description: >-
+      Where the facility crosses a road, whether a crossing provision is made for
+      the cyclist or pedestrian.
+    values:
+      "Present/NA": A marked, signalised, raised or refuge-protected crossing is provided -- or there is no road crossing at this location.
+      "Not present": The facility crosses a road with no crossing provision at all.
+    tips:
+    - '"Present/NA" covers both "provided" and "no crossing here", so it is the answer at a mid-block location with no crossing.'
+    - '"Not present" is reserved for the case where a crossing is required and nothing is provided.'
+    - 'Keep consistent with Intersection or road crossing: "Not present" here implies a crossing point exists.'
+
+  "Number of lanes – adjacent road":
+    description: >-
+      The number of motor-traffic lanes per direction on the road running
+      alongside the facility.
+    values:
+      "1 per direction/NA": One running lane per direction -- or there is no adjacent road at this location.
+      "> 1 per direction": More than one running lane per direction.
+    tips:
+    - Count running lanes only; parking lanes, turning pockets at a junction and cycle lanes do not count.
+    - On a divided road, count the lanes on the carriageway nearest the facility.
+    - A path well away from any road takes "1 per direction/NA".
+
+  "Number of lanes – intersecting road":
+    description: >-
+      The number of motor-traffic lanes per direction on the road the facility
+      intersects or crosses at this location.
+    values:
+      "1 per direction": One running lane per direction on the intersecting road.
+      "> 1 per direction": More than one running lane per direction on the intersecting road.
+    tips:
+    - Unlike the adjacent-road attribute, this value has no NA option; where no intersecting road is visible, leave visibility "not_visible" and mark confidence low.
+    - The side views are the ones that show the intersecting road's width.
+    - Count running lanes across the crossing, excluding turn pockets and parking.
+
+  "Property access":
+    description: >-
+      Whether a vehicle access to a property crosses the facility at this location.
+    values:
+      "Present": A driveway, vehicle crossover, service access or gated entrance crossing the facility.
+      "Not present": No vehicle access crossing the facility here.
+    tips:
+    - A dropped kerb, a break in the delineation, or a change of paving across the facility marks a crossover.
+    - A pedestrian-only gate or doorway is not a property access.
+    - Commercial accesses and parking entrances count the same as residential driveways.
+
