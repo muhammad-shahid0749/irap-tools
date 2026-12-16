@@ -22,6 +22,8 @@ from irap_data.metadata import (
     compute_class_occurrence_counts,
     compute_num_segments_per_class,
     compute_preset_split_labels,
+    compute_road_sequence_geometry,
+    compute_road_span_m,
     compute_segment_context_ids,
     compute_segment_labels,
     get_segment_ids_around,
@@ -329,6 +331,80 @@ def test_get_segment_location_reads_both_layouts():
     assert vietnam.distance_m == pytest.approx(40.0)
     with pytest.raises(ValueError, match="location layout"):
         get_segment_location({"required_attributes": {}})
+
+
+def _to_located_road_data(distance_km: float, length_km: float = 0.02) -> dict:
+    return {"section": "s", "distance_km": distance_km, "length_km": length_km, "lat": 0.0,
+            "lon": 0.0}
+
+
+def test_road_sequence_geometry_places_segments_by_chainage():
+    # The sequence starts 100 m into its section. u1 and u2 have no road data. The gap of 20 m
+    # between b and c counts as road, and the gap of 120 m between c and d separates two
+    # sequence pieces, while u2 in it belongs to the sequence piece of c.
+    road_data = {"a": _to_located_road_data(0.1), "b": _to_located_road_data(0.12),
+                 "c": _to_located_road_data(0.16), "d": _to_located_road_data(0.3, 0.01)}
+    geometry = compute_road_sequence_geometry(["a", "b", "u1", "c", "u2", "d"], road_data)
+    np.testing.assert_allclose(geometry.starts_m, [0, 20, 50, 60, 137.5, 200])
+    np.testing.assert_allclose(geometry.ends_m, [20, 40, 50, 80, 137.5, 210])
+    np.testing.assert_allclose(geometry.positions_m, [10, 30, 50, 70, 137.5, 205])
+    np.testing.assert_array_equal(geometry.sequence_piece_indices, [0, 0, 0, 0, 0, 1])
+    assert geometry.num_sequence_pieces == 2
+    piece_starts, piece_ends = geometry.get_sequence_piece_extents_m()
+    np.testing.assert_allclose(piece_starts, [0, 200])
+    np.testing.assert_allclose(piece_ends, [137.5, 210])
+    positions_in_piece, piece_lengths = geometry.get_sequence_piece_positions_m()
+    np.testing.assert_allclose(positions_in_piece, [10, 30, 50, 70, 137.5, 5])
+    np.testing.assert_allclose(piece_lengths, [137.5] * 5 + [10])
+    # Without the gap between the sequence pieces, and each segment once.
+    assert geometry.compute_span_m(range(6)) == pytest.approx(147.5)
+    # b, which has road data, ends the run of a, and the gap ends that of c.
+    assert geometry.compute_span_m([3, 0, 0, 5]) == pytest.approx(20 + 20 + 10)
+    assert geometry.compute_span_m([]) == 0
+
+
+def test_an_unselected_segment_with_road_data_ends_a_span():
+    # As where a road sequence of iRAP-BH alternates between splits: c is of another split.
+    # The frame u without road data stays in the run of a and b.
+    road_data = {s: _to_located_road_data(0.02 * i)
+                 for i, s in enumerate(["a", "u", "b", "c", "d"]) if s != "u"}
+    geometry = compute_road_sequence_geometry(["a", "u", "b", "c", "d"], road_data)
+    assert geometry.compute_span_m([0, 1, 2, 4]) == pytest.approx(60 + 20)
+    assert geometry.compute_span_m([0, 4]) == pytest.approx(20 + 20)
+
+
+def test_a_gap_of_the_maximum_length_stays_in_its_sequence_piece():
+    # The gap of 100 m from the end of a at 0.04 km to the start of b at 0.14 km is slightly over
+    # 100 m in floating point, which must not count as a longer gap.
+    road_data = {"a": _to_located_road_data(0.02), "b": _to_located_road_data(0.14)}
+    geometry = compute_road_sequence_geometry(["a", "b"], road_data)
+    assert geometry.num_sequence_pieces == 1
+    assert geometry.compute_span_m([0, 1]) == pytest.approx(140)
+
+
+def test_a_road_sequence_without_road_data_has_no_length():
+    geometry = compute_road_sequence_geometry(["u0", "u1"], {})
+    np.testing.assert_array_equal(geometry.positions_m, [0, 0])
+    np.testing.assert_array_equal(geometry.sequence_piece_indices, [0, 0])
+    assert geometry.compute_span_m([0, 1]) == 0
+
+
+def test_road_sequence_geometry_rejects_what_the_chainage_cannot_place():
+    road_data = {"a": _to_located_road_data(0.04), "b": _to_located_road_data(0.02)}
+    with pytest.raises(ValueError, match="chainage decreases .* 'a'"):
+        compute_road_sequence_geometry(["a", "b"], road_data)
+    for sequence in (["u", "a"], ["a", "u"]):
+        with pytest.raises(ValueError, match="starts or ends with segments without road data"):
+            compute_road_sequence_geometry(sequence, road_data)
+
+
+def test_road_span_counts_each_road_sequence_once(metadata):
+    # r0 has S0..S5 at 0..100 m, and r1 T0 and T1 at 120 and 140 m.
+    geometries = metadata.road_id_to_sequence_geometry
+    assert geometries["r0"].compute_span_m(range(6)) == pytest.approx(120)
+    road_segments = [metadata.sequence_index[s] for s in ("S1", "S2", "S3", "T0", "T1")]
+    assert compute_road_span_m(road_segments, geometries) == pytest.approx(60 + 40)
+    assert compute_road_span_m(road_segments * 2, geometries) == pytest.approx(100)
 
 
 def test_segment_coordinates_interpolate_between_located_segments(tmp_path: Path):

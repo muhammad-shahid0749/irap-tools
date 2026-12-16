@@ -27,11 +27,11 @@ def test_only_partially_undefined_intervals_are_reported():
 
 
 def test_json_report_has_no_nan(reference_set, predictions):
-    # Predicting one class everywhere makes MCC undefined (NaN).
-    probs = np.zeros_like(predictions.probs["Lane width"])
-    probs[:, 0] = 1
-    constant = dc.replace(predictions, probs={**predictions.probs, "Lane width": probs})
-    report = to_json_dict(evaluate_predictions(constant, reference_set))
+    # A single labeled class makes MCC undefined (NaN).
+    class_indices = {**reference_set.class_indices,
+                     "Lane width": np.zeros_like(reference_set.class_indices["Lane width"])}
+    one_class_set = dc.replace(reference_set, class_indices=class_indices)
+    report = to_json_dict(evaluate_predictions(predictions, one_class_set))
     assert report["metrics"]["per_attribute"]["MCC"]["Lane width"] is None
     json.dumps(report, allow_nan=False)
 

@@ -115,8 +115,8 @@ class ModelInfo:
 
     Raises:
         PredictionFormatError: If a split or dataset field has duplicates or is not a sequence of
-            non-blank strings, a split is both a training and an early stopping split, or the
-            method display name is blank.
+            non-blank strings, the early stopping splits are None, a split is both a training and
+            an early stopping split, or the method name or method display name is blank.
     """
 
     method_name: str
@@ -128,12 +128,16 @@ class ModelInfo:
     details: T.Mapping[str, T.Any] | None = dc.field(default=None, compare=False)
 
     def __post_init__(self):
+        if not self.method_name.strip():
+            raise PredictionFormatError("The method name must not be blank.")
         if self.method_display_name is not None:
             if not (display_name := self.method_display_name.strip()):
                 raise PredictionFormatError("The method display name must not be blank.")
             object.__setattr__(self, "method_display_name", display_name)
         training = (None if self.training_splits is None
                     else _to_sorted_names(self.training_splits, "The training splits"))
+        if self.early_stopping_splits is None:
+            raise PredictionFormatError("The early stopping splits cannot be unknown.")
         early_stopping = _to_sorted_names(self.early_stopping_splits, "The early stopping splits")
         if both := set(training or ()) & set(early_stopping):
             raise PredictionFormatError(f"The splits {sorted(both)} are both training and early"
@@ -214,9 +218,9 @@ class PredictionHeader:
             split. Empty for none, and if `context_offsets` is None.
 
     Raises:
-        PredictionFormatError: If `context_offsets` or `in_split_offsets` has duplicates, an
-            in-split offset is not a context offset, or the model's other training datasets
-            contain `dataset`.
+        PredictionFormatError: If `in_split_offsets` is None, `context_offsets` or
+            `in_split_offsets` has duplicates, an in-split offset is not a context offset, or the
+            model's other training datasets contain `dataset`.
     """
 
     dataset: str
@@ -226,6 +230,8 @@ class PredictionHeader:
     in_split_offsets: tuple[int, ...] = ()
 
     def __post_init__(self):
+        if self.in_split_offsets is None:
+            raise PredictionFormatError("The in-split offsets cannot be unknown.")
         if self.dataset in (self.model.other_training_datasets or ()):
             raise PredictionFormatError(
                 f"The other training datasets of {self.model.label!r} contain the predicted"
@@ -243,6 +249,27 @@ class PredictionHeader:
             raise PredictionFormatError(str(e)) from None
         object.__setattr__(self, "context_offsets", context_offsets)
         object.__setattr__(self, "in_split_offsets", in_split_offsets)
+
+
+#: The fields of `ModelInfo`, whose names differ from those of `PredictionHeader`.
+_MODEL_FIELD_NAMES = frozenset(f.name for f in dc.fields(ModelInfo))
+
+
+def get_header_field(header: PredictionHeader, name: str) -> T.Any:
+    """Return a field of a header or of its model, e.g. 'dataset' or 'seed'."""
+    return getattr(header.model if name in _MODEL_FIELD_NAMES else header, name)
+
+
+def replace_header_fields(header: PredictionHeader, **values: T.Any) -> PredictionHeader:
+    """Return `header` with fields of it or of its model replaced, e.g. `dataset` or `seed`.
+
+    Raises:
+        TypeError: For a name that is not a field of either.
+        PredictionFormatError: If the new header or model is invalid.
+    """
+    model_values = {n: v for n, v in values.items() if n in _MODEL_FIELD_NAMES}
+    header_values = {n: v for n, v in values.items() if n not in _MODEL_FIELD_NAMES}
+    return dc.replace(header, model=dc.replace(header.model, **model_values), **header_values)
 
 
 def get_common_dataset_and_split(headers: T.Iterable[PredictionHeader]) -> tuple[str, str]:

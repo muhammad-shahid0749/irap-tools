@@ -16,9 +16,19 @@ Typical use::
     print(result.metrics.aggregates["amF1"])
 """
 
+from .baselines import (
+    BASELINE_CONTEXT_OFFSETS,
+    PRIOR_METHOD_NAME,
+    PRIOR_RANDOM_METHOD_NAME,
+    ClassPrior,
+    compute_class_prior,
+    make_prior_predictions,
+    make_prior_random_predictions,
+)
 from .bootstrap import (
     BootstrapInterval,
     MetricDifference,
+    check_metrics_can_be_resampled,
     combine_model_resamples,
     compare_methods,
     compute_bootstrap_intervals,
@@ -79,13 +89,19 @@ from .methods import (
 )
 from .metric_names import (
     ATTRIBUTE_TOTAL_METRICS,
+    CLASS_AUROC_METRIC,
+    CLASS_SET_METRICS,
+    CLASS_SET_SUFFIXES,
+    GENERIC_MANUAL_REVIEW_PROPORTION,
     IRAP_ATTRIBUTE_METRIC_NAMES,
     IRAP_MAIN_METRIC,
     MANUAL_REVIEW_PROPORTION_METRIC,
     MANUAL_REVIEW_TARGET_MF1,
     NUM_CALIBRATION_BINS,
+    WHOLE_SET_METRICS,
     AttributeAggregation,
     ClassCondition,
+    ClassSet,
     ParsedMetricName,
     add_per_attribute_metric_names,
     can_compute_metric,
@@ -93,16 +109,19 @@ from .metric_names import (
     describe_metric,
     get_attribute_aggregate_name,
     get_attribute_average_name,
+    get_class_set_metric_name,
     get_irap_metric_names,
     is_count_metric,
     is_lower_better,
     parse_metric_name,
+    parse_review_target,
 )
 from .metrics import (
     NUM_CONFIDENCE_BINS,
     ClassificationStatistics,
     MetricValues,
     ReviewCurve,
+    compute_class_aurocs,
     compute_classification_metrics,
     compute_classification_statistics,
     compute_grouped_metrics,
@@ -115,7 +134,7 @@ from .metrics import (
     sum_statistics,
 )
 from .prediction_io import (
-    copy_predictions_with_dataset,
+    copy_predictions_with_fields,
     copy_predictions_with_header,
     make_model_file_name,
     make_prediction_file_name,
@@ -140,7 +159,15 @@ from .predictions import (
     format_examples,
     format_model_label,
     get_common_dataset_and_split,
+    get_header_field,
+    replace_header_fields,
     select_segments,
     to_class_indices,
     to_irap_codes,
+)
+from .sequence_blocks import (
+    DEFAULT_MAX_BLOCK_LENGTH_M,
+    SegmentPlacement,
+    assign_sequence_blocks,
+    compute_segment_placement,
 )

@@ -62,21 +62,20 @@ def _describe_plan(plan: EnsemblePlan, model: ie.ModelInfo) -> str:
     Args:
         model: `plan.make_model_info()`.
     """
-    text = f"Creates the ensemble on the splits {', '.join(plan.split_to_submissions)}."
+    text = f"Splits: {', '.join(plan.split_to_submissions)} (those that every member has)."
     for split, labels in plan.split_to_missing.items():
         text += f" Skips {split}, which has no file of {', '.join(labels)}."
     if model.training_splits is None:
-        text += " Its training splits are unknown, since a member's are."
+        text += " Training splits: unknown, since a member's are unknown."
     else:
-        text += (f" It is trained on {format_splits(model.training_splits)}, the union of those"
-                 f" of the members.")
+        text += f" Training splits: {format_splits(model.training_splits)} (from all members)."
     if model.early_stopping_splits:
-        text += f" Its early stopping splits are {format_splits(model.early_stopping_splits)}."
+        text += f" Early stopping splits: {format_splits(model.early_stopping_splits)}."
     if model.other_training_datasets is None:
-        text += " Its other training datasets are unknown, since a member's are."
+        text += " Other training datasets: unknown, since a member's are unknown."
     elif model.other_training_datasets:
-        text += (f" It is also trained on {format_splits(model.other_training_datasets)}, the"
-                 f" union of the other training datasets of the members.")
+        text += (f" Other training datasets: {format_splits(model.other_training_datasets)}"
+                 f" (from all members).")
     return text
 
 
@@ -268,12 +267,10 @@ class EnsembleForm:
         with create_collapsible_panel("Create an ensemble", "ensemble-section"):
             with ui.element("div").classes("flex flex-col gap-2"):
                 ui.label("The ensemble predicts the weighted mean of the members' distributions."
-                         " A hard prediction counts as one-hot, so an ensemble of hard predictions"
-                         " is a weighted vote. An attribute prediction is invalid only if it is"
-                         " invalid in every member. The ensemble gets a prediction file for each"
-                         " split that every member has. If its model exists, these files replace"
-                         " all of the model's files, which are deleted permanently. It counts as"
-                         " trained on the training splits of all members.").classes("muted")
+                         " A hard prediction counts as one-hot, so members with hard predictions"
+                         " vote. An attribute prediction is invalid only if every member's is. An"
+                         " existing model with the same method name and seed is replaced, and its"
+                         " files are deleted permanently.").classes("muted")
                 ui.label("Members and weights").classes("subsection-title")
                 self._show_members()
                 self._plan_label = ui.label(_NO_MEMBERS_TEXT).classes("muted")
@@ -296,11 +293,10 @@ class EnsembleForm:
                     create_native_select(
                         "Attributes if the members predict different ones", _COMBINATION_TEXTS,
                         "same", lambda v: setattr(self.inputs, "attribute_combination", v))
-                ui.label("Members with different context offsets or in-split offsets predict"
-                         " different segments."
-                         " With all segments or attributes, a member that does not predict one"
-                         " counts as invalid, so an attribute that only one member predicts is"
-                         " that member's prediction.").classes("muted")
+                ui.label(f"Members with different context offsets or in-split offsets predict"
+                         f" different segments. With '{_COMBINATION_TEXTS['union']}', a missing"
+                         f" prediction counts as invalid, so the other members decide.").classes(
+                    "muted")
                 with ui.element("div").classes("form-row items-center"):
                     self._create_button = create_native_button("Create",
                                                                self._on_create_clicked)

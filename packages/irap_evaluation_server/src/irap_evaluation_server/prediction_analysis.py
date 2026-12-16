@@ -18,12 +18,7 @@ import numpy as np
 from irap_data.metadata import IGNORE_LABEL_INDEX, IRAPMetadata, get_segment_ids_around
 
 from .archive import ModelArchive, Submission
-from .class_analysis import (
-    ClassDiscrimination,
-    ClassScores,
-    compute_class_discrimination,
-    list_class_scores,
-)
+from .class_analysis import ClassScores, list_class_scores
 from .method_scores import ScoredModel
 from .scoring import ScoreStore, ScoringSettings
 
@@ -119,8 +114,6 @@ class LoadedModel:
     Attributes:
         class_reports: Attribute -> its class scores, the `classes` of the stored
             `evaluation_report.to_json_dict` document.
-        attribute_to_discrimination: `class_analysis.compute_class_discrimination` of each scored
-            attribute.
         class_scores: The classes of the attributes that the model predicts
             (`class_analysis.list_class_scores`).
     """
@@ -128,7 +121,6 @@ class LoadedModel:
     scored: ScoredModel
     aligned: AlignedPredictions
     class_reports: T.Mapping[str, T.Mapping[str, T.Any]]
-    attribute_to_discrimination: T.Mapping[str, ClassDiscrimination]
     class_scores: T.Sequence[ClassScores]
 
     @property
@@ -138,20 +130,14 @@ class LoadedModel:
 
 def make_loaded_model(scored_model: ScoredModel, aligned: AlignedPredictions,
                       class_reports: T.Mapping[str, T.Mapping[str, T.Any]]) -> LoadedModel:
-    """Compute the class discrimination and the class scores of a model. They take 0.09 s on
-    12,000 segments, so they are computed with the read of the predictions (`load_model`), off
-    the event loop."""
-    evaluation_set = aligned.evaluation_set
-    attribute_to_discrimination = {
-        a: compute_class_discrimination(evaluation_set.class_indices[a], predicted_indices,
-                                        aligned.predictions.probs[a])
-        for a, predicted_indices in aligned.predicted_indices.items()}
+    """Make a model of the Analysis page with the scores of the classes of the attributes that it
+    predicts."""
     # The class reports of the attributes that the model does not predict are of invalid
     # predictions only, which say nothing about how hard their classes are.
     unpredicted = set(scored_model.scores.missing_attributes)
     predicted_class_reports = {a: r for a, r in class_reports.items() if a not in unpredicted}
-    return LoadedModel(scored_model, aligned, class_reports, attribute_to_discrimination,
-                       list_class_scores(predicted_class_reports, attribute_to_discrimination))
+    return LoadedModel(scored_model, aligned, class_reports,
+                       list_class_scores(predicted_class_reports))
 
 
 def load_model(predictions_cache: AlignedPredictionsCache, store: ScoreStore,

@@ -22,6 +22,8 @@ from .predictions import (
     PredictionHeader,
     Predictions,
     format_model_label,
+    get_header_field,
+    replace_header_fields,
     to_class_indices,
 )
 
@@ -34,16 +36,22 @@ _REQUIRED_HEADER_FIELDS = ("format_version", "dataset", "split", "model",
 
 # Header ###########################################################################################
 
-def _to_header_json_dict(predictions: Predictions) -> dict[str, T.Any]:
-    header = predictions.header
+def _to_header_fields_json_dict(header: PredictionHeader) -> dict[str, T.Any]:
+    """Return the fields of the JSON header that `PredictionHeader` has."""
     offsets = header.context_offsets
     return {
-        "format_version": FORMAT_VERSION,
         "dataset": header.dataset,
         "split": header.split,
         "context_offsets": None if offsets is None else list(offsets),
         "in_split_offsets": list(header.in_split_offsets),
         "model": header.model.to_json_dict(),
+    }
+
+
+def _to_header_json_dict(predictions: Predictions) -> dict[str, T.Any]:
+    return {
+        "format_version": FORMAT_VERSION,
+        **_to_header_fields_json_dict(predictions.header),
         "attribute_to_irap_codes": {attr: list(codes)
                                     for attr, codes in predictions.attribute_to_irap_codes.items()},
     }
@@ -373,24 +381,35 @@ def copy_predictions_with_header(
         raise
 
 
-def copy_predictions_with_dataset(source: str | Path, target: str | Path, dataset: str, *,
-                                  expected_dataset: str) -> None:
-    """Copy a prediction file with another `dataset` in its header, e.g. after a dataset was
-    renamed (see `copy_predictions_with_header`).
+def copy_predictions_with_fields(source: str | Path, target: str | Path,
+                                 values: T.Mapping[str, T.Any], *,
+                                 expected: T.Mapping[str, T.Any] | None = None) -> None:
+    """Copy a prediction file with fields of its header or of its model replaced
+    (`replace_header_fields`), e.g. `{"dataset": ...}` after a dataset was renamed, or
+    `{"method_name": ...}` to name a method in the grammar of a paper (see
+    `copy_predictions_with_header`). The other fields are kept as they are, also those that this
+    version does not know.
 
     Args:
-        expected_dataset: The dataset of the source, e.g. the old name, so that a file of another
-            dataset is not renamed by mistake.
+        values: Field name -> new value.
+        expected: Field name -> the value of the source (`get_header_field`), e.g. the old name of
+            a renamed dataset, so that another file is not changed by mistake.
 
     Raises:
-        PredictionFormatError: As `copy_predictions_with_header`, or if the dataset of the source
-            is not `expected_dataset`.
+        TypeError: For a name that is not a field of `PredictionHeader` or `ModelInfo`.
+        PredictionFormatError: As `copy_predictions_with_header`, if the new header is invalid,
+            or if a value of the source is not the `expected` one.
+        FileExistsError: If `target` exists.
     """
     def update_header(header_json: dict[str, T.Any]) -> dict[str, T.Any]:
-        if header_json["dataset"] != expected_dataset:
-            raise PredictionFormatError(f"{source}: the dataset is {header_json['dataset']!r},"
-                                        f" not {expected_dataset!r}.")
-        return {**header_json, "dataset": dataset}
+        header, _ = _from_header_json_dict(header_json)
+        for name, value in (expected or {}).items():
+            if (actual := get_header_field(header, name)) != value:
+                raise PredictionFormatError(f"{source}: the {name} is {actual!r}, not {value!r}.")
+        new_json = _to_header_fields_json_dict(replace_header_fields(header, **values))
+        return {**header_json, **{n: new_json[n] for n in values if n in new_json},
+                "model": {**header_json["model"],
+                          **{n: new_json["model"][n] for n in values if n not in new_json}}}
 
     copy_predictions_with_header(source, target, update_header)
 

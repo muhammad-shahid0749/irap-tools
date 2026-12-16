@@ -20,18 +20,20 @@ from .scoring import ADDED_AGGREGATE_METRIC_NAMES, AGGREGATE_METRIC_NAMES
 K = T.TypeVar("K", bound=T.Hashable)
 
 #: The columns of the method table, attribute aggregates with distinct per-attribute metrics, of
-#: which admins can hide some (`ShownMetrics`).
+#: which admins choose the main one and can hide the others (`ShownMetrics`).
 RANKING_METRIC_NAMES = AGGREGATE_METRIC_NAMES
-DEFAULT_SORT_METRIC = ie.get_attribute_average_name(ie.IRAP_MAIN_METRIC)
-#: The metrics that admins can hide: all but the main one, which is the default sort.
-HIDEABLE_METRIC_NAMES = tuple(n for n in RANKING_METRIC_NAMES if n != DEFAULT_SORT_METRIC)
+#: The main metric unless admins choose another (`ShownMetrics.main_name`).
+DEFAULT_MAIN_METRIC = ie.get_attribute_average_name(ie.IRAP_MAIN_METRIC)
 #: The metrics that are hidden unless admins show them: those that the server scores beyond the
 #: defaults of irap_evaluation, so that the pages show the same metrics as before they were added.
 DEFAULT_HIDDEN_METRIC_NAMES = ADDED_AGGREGATE_METRIC_NAMES
 #: The metrics of the tables of each attribute's scores (`ShownMetrics.attribute_table_names`).
 #: The accuracy is next to the manual review proportion, which is read against the error rate.
-ATTRIBUTE_TABLE_METRIC_NAMES = (*ie.IRAP_ATTRIBUTE_METRIC_NAMES, "A",
-                                ie.MANUAL_REVIEW_PROPORTION_METRIC)
+#: Each metric with a class set is followed by its `_lp` version, which is shown if its average
+#: is.
+ATTRIBUTE_TABLE_METRIC_NAMES = tuple(dict.fromkeys(
+    m for n in (*ie.IRAP_ATTRIBUTE_METRIC_NAMES, "A", ie.MANUAL_REVIEW_PROPORTION_METRIC)
+    for m in (n, ie.get_class_set_metric_name(n, "labeled_or_predicted"))))
 
 
 def is_shown_by_default(metric_name: str) -> bool:
@@ -47,22 +49,31 @@ class ShownMetrics:
     A hidden attribute aggregate hides its per-attribute metric too, e.g. aBrier hides Brier.
 
     Attributes:
-        aggregate_names: The shown attribute aggregates, in the order of
-            `RANKING_METRIC_NAMES`.
+        main_name: The main metric, which is always shown: the first column and the default sort
+            of the method table, the order of the models on the Analysis page, and the primary
+            metric of the Methodology page.
+        aggregate_names: The shown attribute aggregates, the main one first and the others in the
+            order of `RANKING_METRIC_NAMES`.
     """
 
+    main_name: str
     aggregate_names: tuple[str, ...]
 
     @classmethod
-    def from_choices(cls, metric_to_is_shown: T.Mapping[str, bool]) -> T.Self:
+    def from_choices(cls, metric_to_is_shown: T.Mapping[str, bool],
+                     main_name: str | None = None) -> T.Self:
         """Args:
             metric_to_is_shown: Metric -> whether admins chose to show it, which overrides its
-                default. The choices of metrics that are not in `HIDEABLE_METRIC_NAMES`, e.g.
-                stored before a library update, are ignored.
+                default. The choices of the main metric and of metrics that are not in
+                `RANKING_METRIC_NAMES`, e.g. stored before a library update, are ignored.
+            main_name: The main metric that admins chose, or None for `DEFAULT_MAIN_METRIC`,
+                which also replaces one that is not in `RANKING_METRIC_NAMES`.
         """
-        return cls(tuple(n for n in RANKING_METRIC_NAMES
-                         if n not in HIDEABLE_METRIC_NAMES
-                         or metric_to_is_shown.get(n, is_shown_by_default(n))))
+        if main_name not in RANKING_METRIC_NAMES:
+            main_name = DEFAULT_MAIN_METRIC
+        return cls(main_name, (main_name, *(
+            n for n in RANKING_METRIC_NAMES
+            if n != main_name and metric_to_is_shown.get(n, is_shown_by_default(n)))))
 
     @property
     def has_totals(self) -> bool:

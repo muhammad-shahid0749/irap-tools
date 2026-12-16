@@ -12,7 +12,12 @@ import pytest
 
 from irap_data.metadata import MetaFiles, get_dataset_preset
 from irap_evaluation.file_names import to_valid_file_name
-from irap_evaluation.prediction_io import make_model_file_name, read_predictions, write_predictions
+from irap_evaluation.prediction_io import (
+    make_model_file_name,
+    make_prediction_file_name,
+    read_predictions,
+    write_predictions,
+)
 from irap_evaluation.tools.cli import main
 
 from synthetic_vietnam import DATASET, SPLIT, make_predictions, to_hard_predictions
@@ -236,12 +241,12 @@ def test_methods_with_several_models(metadata_dir, metadata, tmp_path, capsys):
 def test_evaluate_computes_the_given_metric_names(metadata_dir, metadata, tmp_path, capsys):
     paths = _write_method_model_files(metadata, tmp_path, {"a": 2})
     out = tmp_path / "results"
-    names = ["amF1", "amF1_supp1", "totnc_{R>0}", "aminR", "aECE"]
+    names = ["amF1", "amF1_lp", "totnc_{R>0}", "aminR", "aECE"]
     assert main(["evaluate", str(metadata_dir), *paths, "--out", str(out), "--bootstrap", "20",
                  "--metric-names", *names, "--table-metrics", "nc_{R>0}", "minR"]) == 0
     long_table = pd.read_csv(out / "summary_long.csv")
     reference = long_table[long_table["evaluation_set"] == "reference"]
-    assert set(reference["metric"]) == {"mF1", "mF1_supp1", "nc_{R>0}", "minR", "ECE"}
+    assert set(reference["metric"]) == {"mF1", "mF1_lp", "nc_{R>0}", "minR", "ECE"}
     for _, rows in reference.groupby("model"):
         counts = rows[rows["metric"] == "nc_{R>0}"].set_index("attribute")["value"]
         assert counts["total"] == counts.drop("total").sum()
@@ -442,6 +447,76 @@ def test_a_model_with_the_reference_offsets_is_not_scored_on_its_model_compatibl
             in capsys.readouterr().out)
     assert (sorted(p.name for p in (out / "ref").iterdir())
             == [f"metrics_{DATASET}_val_full.json", f"metrics_{DATASET}_val_reference.json"])
+
+
+def test_set_method_copies_the_files_with_the_new_method(metadata, tmp_path, capsys):
+    segments = list(metadata.splits[SPLIT])
+    paths = []
+    for seed in (0, 1):
+        path = tmp_path / f"old_{seed}.predictions.parquet"
+        predictions = make_predictions(metadata.vocabulary, segments, name="old", seed=seed,
+                                       model_seed=seed)
+        write_predictions(path, dc.replace(predictions, header=dc.replace(
+            predictions.header, model=dc.replace(predictions.header.model,
+                                                 method_display_name="Old"))))
+        paths.append(str(path))
+    out = tmp_path / "renamed"
+    assert main(["set-method", *paths, "--method-name", "New/model", "-o", str(out)]) == 0
+    for seed, path in enumerate(paths):
+        copy = read_predictions(out / make_prediction_file_name("New/model", seed, SPLIT))
+        original = read_predictions(path)
+        assert (copy.header.model.method_name, copy.header.model.seed) == ("New/model", seed)
+        assert copy.header.model.method_display_name == "Old"
+        assert copy.header.model.training_splits == original.header.model.training_splits
+        np.testing.assert_array_equal(copy.probs["Lane width"], original.probs["Lane width"])
+    assert main(["set-method", paths[0], "--method-name", "New", "--method-display-name",
+                 "New display", "-o", str(tmp_path / "displayed")]) == 0
+    copy = read_predictions(tmp_path / "displayed" / make_prediction_file_name("New", 0, SPLIT))
+    assert copy.header.model.method_display_name == "New display"
+    capsys.readouterr()
+    # Existing copies are not overwritten, and two files of the same model would collide.
+    assert main(["set-method", paths[0], "--method-name", "New/model", "-o", str(out)]) == 1
+    assert "exists" in capsys.readouterr().err
+    assert main(["set-method", paths[0], paths[0], "--method-name", "X", "-o",
+                 str(tmp_path / "x")]) == 1
+    assert "same seed and split" in capsys.readouterr().err
+    assert main(["set-method", paths[0], "--method-name", " ", "-o", str(tmp_path / "y")]) == 1
+
+
+def test_evaluate_writes_the_review_curves(metadata_dir, metadata, tmp_path, capsys):
+    paths = _write_model_files(metadata, tmp_path)
+    hard_path = tmp_path / "hard.predictions.parquet"
+    write_predictions(hard_path, to_hard_predictions(make_predictions(
+        metadata.vocabulary, list(metadata.splits[SPLIT]), name="hard", seed=2)))
+    out = tmp_path / "results"
+    assert main(["evaluate", str(metadata_dir), *paths, str(hard_path), "--out", str(out),
+                 "--write-review-curves"]) == 0
+    assert "No review curves of the hard predictions of ['hard']" in capsys.readouterr().out
+    assert main(["evaluate", str(metadata_dir), *paths, "--out", str(out),
+                 "--write-review-curves", "--metric-names", "amF1", "aMRP80", "aMRP90"]) == 0
+    table = pd.read_csv(out / f"review_curves_{DATASET}_{SPLIT}_reference.csv")
+    assert set(table["model"]) == {"a", "b"}
+    curve = table[(table["model"] == "a") & (table["attribute"] == "Lane width")]
+    assert curve["point"].tolist() == list(range(51))
+    assert curve["review_proportion"].iloc[0] == 0 and curve["review_proportion"].iloc[-1] == 1
+    assert (np.diff(curve["macro_f1"]) >= -1e-12).all()
+    summary = pd.read_csv(out / "summary_long.csv")
+    assert {"MRP80", "MRP90"} <= set(summary["metric"])
+    # Without probs files, there are no curves to write, which is refused before scoring.
+    assert main(["evaluate", str(metadata_dir), str(hard_path), "--out", str(tmp_path / "r2"),
+                 "--write-review-curves"]) == 1
+    assert "which have no review curves" in capsys.readouterr().err
+    assert not (tmp_path / "r2").exists()
+
+
+def test_evaluate_refuses_bootstrap_intervals_of_aurocs(metadata_dir, metadata, tmp_path,
+                                                        capsys):
+    paths = _write_model_files(metadata, tmp_path)
+    assert main(["evaluate", str(metadata_dir), *paths, "--out", str(tmp_path / "r"),
+                 "--metric-names", "amF1", "amAUROC", "--bootstrap", "10"]) == 1
+    assert "no bootstrap intervals" in capsys.readouterr().err
+    assert main(["evaluate", str(metadata_dir), *paths, "--out", str(tmp_path / "r"),
+                 "--metric-names", "amF1", "amAUROC", "amJ"]) == 0
 
 
 def test_the_library_does_not_import_the_reports_or_the_tools():

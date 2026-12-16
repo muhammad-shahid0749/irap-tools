@@ -15,6 +15,7 @@ from ..components.account_sessions import AccountSessions
 from ..components.attribute_filter import AttributeFilter, AttributeSubset
 from ..components.formatting import (
     EVALUATION_SET_LABELS,
+    format_metric_name,
     make_evaluation_set_options,
     make_split_options,
     make_unscored_files_html,
@@ -54,7 +55,6 @@ from ..display_settings import DisplaySettingsStore
 from ..label_counts import AttributeLabelCounts, count_attribute_labels
 from ..method_comparison import compare_with_reference, list_comparable_methods
 from ..method_ranking import (
-    DEFAULT_SORT_METRIC,
     ShownMetrics,
     collect_scored_attributes,
     get_method_split_use,
@@ -71,9 +71,11 @@ _EVALUATION_SET_LABELS = {**EVALUATION_SET_LABELS,
 
 @dc.dataclass(frozen=True)
 class _ScoresView:
-    """What the page shows, as in its URL.
+    """What the page shows, as in its URL, and the main metric when it was opened.
 
     Attributes:
+        main_metric: The main metric (`ShownMetrics.main_name`), the sort metric of a URL
+            without one.
         metric_name: The per-attribute metric of the per-attribute table, or '' for the
             attribute aggregates.
         method_pattern: The regular expression of the shown methods (`select_matching_names`),
@@ -88,6 +90,7 @@ class _ScoresView:
     dataset: str
     split: str
     evaluation_set: str
+    main_metric: str
     sort_metric: str
     metric_name: str
     method_pattern: str = ""
@@ -103,7 +106,7 @@ class _ScoresView:
         return make_query_path(SCORES_PAGE_PATH, {
             "dataset": self.dataset, "split": self.split,
             "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
-            "sort": "" if self.sort_metric == DEFAULT_SORT_METRIC else self.sort_metric,
+            "sort": "" if self.sort_metric == self.main_metric else self.sort_metric,
             "metric": self.metric_name, "methods": self.method_pattern,
             "ref": self.reference_method, "trained": "1" if self.shows_trained_methods else "",
             ATTRIBUTE_SORT_PARAMETER: self.attribute_sort, ATTRIBUTE_PARAMETER: attributes})
@@ -121,7 +124,7 @@ def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, Dat
     """
     dataset, split = parse_dataset_and_split(query, dataset_contexts)
     evaluation_set = parse_evaluation_set(query)
-    sort_metric = query.get("sort") or DEFAULT_SORT_METRIC
+    sort_metric = query.get("sort") or shown_metrics.main_name
     if sort_metric not in shown_metrics.aggregate_names:
         raise ValueError(f"Unknown or hidden sort metric {sort_metric!r}. Metrics:"
                          f" {', '.join(shown_metrics.aggregate_names)}.")
@@ -130,7 +133,8 @@ def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, Dat
         raise ValueError("Methods are compared only on the reference set and the full set.")
     metric_name = parse_per_attribute_metric(query, shown_metrics.per_attribute_names)
     return _ScoresView(dataset=dataset, split=split, evaluation_set=evaluation_set,
-                       sort_metric=sort_metric, metric_name=metric_name,
+                       main_metric=shown_metrics.main_name, sort_metric=sort_metric,
+                       metric_name=metric_name,
                        method_pattern=query.get("methods", ""),
                        reference_method=reference_method,
                        shows_trained_methods=query.get("trained") == "1",
@@ -400,7 +404,8 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
         title = (f"{shown_view.dataset}/{shown_view.split},"
                  f" {_EVALUATION_SET_LABELS[shown_view.evaluation_set]}")
         if split_scorings.models:
-            title += (f": {shown_view.metric_name} of {subset.label}" if shown_view.metric_name
+            title += (f": {format_metric_name(shown_view.metric_name)} of {subset.label}"
+                      if shown_view.metric_name
                       else f": {shown_metrics.aggregate_kinds} over {subset.label}")
         ui.label(title).classes("section-title")
         if not split_scorings.models:

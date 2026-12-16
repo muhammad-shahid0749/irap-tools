@@ -1,7 +1,8 @@
 """Parse iRAP-Vietnam coding tables (per-segment iRAP attribute annotations) into a normalized per-segment table.
 
 Usage:
-    python parse_coding_tables.py <data_dir>
+    python parse_coding_tables.py <data_dir> [--roadside-fill-as-missing]
+        [--drop-rows-missing-attributes]
 
 Reads (under ``<data_dir>/_raw/``):
     coding-tables/                   # .xls/.xlsx files, searched recursively
@@ -43,6 +44,9 @@ Validation rules (see irap_vietnam_data_preparation/vietnam_data_preparation.md)
   --drop-rows-missing-attributes, the row is dropped instead. Speed limit (in
   km/h) and Intersecting road volume (a vehicle count) are converted to iRAP
   codes (see ATTR_VALUE_CLASSIFIERS).
+- With --roadside-fill-as-missing, the roadside severity cells become
+  MISSING_ATTR_CODE in every section in which all rows follow the roadside
+  fill-in rule (see find_roadside_fill_sections).
 - Duplicate segment ids across the entire dataset are resolved by keeping
   the row with the most non-empty attribute cells, and the first one in a tie.
 
@@ -90,8 +94,9 @@ INCOMPATIBLE_ATTRIBUTES_FILE = "incompatible_attributes.json"
 # FPZ point are dropped. The column is ignored when absent or blank.
 ANNOT_LOC_OFFSET_COLUMN = "offset_distance_m"
 MAX_ANNOT_LOC_OFFSET_M = 5
-# Stored in an attribute column for a cell that is blank, not an integer, or
-# without an iRAP code (see SET_TO_MISSING_KINDS).
+# Stored in an attribute column for a cell that is blank, not an integer,
+# without an iRAP code, or filled in by the roadside fill-in rule (see
+# SET_TO_MISSING_KINDS).
 MISSING_ATTR_CODE = -1
 
 SEG_ID_RE = re.compile(r"seg\.?\s*no\.?\s*(\d+)", re.IGNORECASE)
@@ -202,6 +207,7 @@ class IssueKind:
     NON_NUMERIC = "non_numeric"
     NON_INTEGER = "non_integer"
     UNKNOWN_VALUE = "unknown_value"  # a code or raw value without a valid iRAP code
+    ROADSIDE_FILL = "roadside_fill"  # value: the filled-in code (see find_roadside_fill_sections)
     # A value that is used with an interpretation.
     SPEED_LIMIT_BELOW_30_KMH = "speed_limit_below_30_kmh"  # coded as <30km/h
     BLANK_ANNOT_LOC_OFFSET = "blank_annot_loc_offset"  # row kept without the offset check
@@ -214,8 +220,8 @@ class IssueKind:
     NO_ANNOT_LOC_OFFSET_COLUMN = "no_annot_loc_offset_column"
 
 
-SET_TO_MISSING_KINDS = (
-    IssueKind.UNKNOWN_VALUE, IssueKind.NON_NUMERIC, IssueKind.NON_INTEGER, IssueKind.BLANK)
+INVALID_VALUE_KINDS = (IssueKind.UNKNOWN_VALUE, IssueKind.NON_NUMERIC, IssueKind.NON_INTEGER)
+SET_TO_MISSING_KINDS = (*INVALID_VALUE_KINDS, IssueKind.BLANK, IssueKind.ROADSIDE_FILL)
 ISSUE_KINDS_BY_EFFECT: dict[str, tuple[str, ...]] = {
     f"Attribute cells set to {MISSING_ATTR_CODE}": SET_TO_MISSING_KINDS,
     "Values interpreted": (
@@ -256,6 +262,11 @@ def parse_seg_id(cell: T.Any) -> int | None:
         return None
     m = SEG_ID_RE.search(str(cell))
     return int(m.group(1)) if m else None
+
+
+def parse_section(cell: T.Any) -> str | None:
+    """Return the stripped text of a Section cell, or None for a blank cell."""
+    return None if is_blank(cell) else str(cell).strip()
 
 
 def parse_float(cell: T.Any) -> float | None:
@@ -348,10 +359,41 @@ def classify_speed_limit_kmh(cell: T.Any) -> ClassifiedValue:
 # ``parse_int_code``, and its result is validated against
 # ``valid_codes_per_attr`` like any other code, so that a mismatch with
 # attribute_metadata.json is not silent.
+SPEED_LIMIT_ATTRIBUTE = "Speed limit"
 ATTR_VALUE_CLASSIFIERS: dict[str, T.Callable[[T.Any], ClassifiedValue]] = {
     "Intersecting road volume": classify_road_volume,
-    "Speed limit": classify_speed_limit_kmh,
+    SPEED_LIMIT_ATTRIBUTE: classify_speed_limit_kmh,
 }
+
+# The roadside fill-in rule: where the AITD table has no roadside severity codes
+# for a section, the QA table gives every row of the section the same codes,
+# derived from the speed limit (see docs/changes_after_2026-11-26_build.md).
+ROADSIDE_SEVERITY_DISTANCE_ATTRIBUTES = (
+    "Roadside severity - driver-side distance",
+    "Roadside severity - passenger-side distance",
+)
+ROADSIDE_SEVERITY_OBJECT_ATTRIBUTES = (
+    "Roadside severity - driver-side object",
+    "Roadside severity - passenger-side object",
+)
+ROADSIDE_SEVERITY_ATTRIBUTES = (
+    *ROADSIDE_SEVERITY_DISTANCE_ATTRIBUTES, *ROADSIDE_SEVERITY_OBJECT_ATTRIBUTES)
+ROADSIDE_FILL_DISTANCE_CODE = 2  # 1 to <5 m
+# Object codes: 12 is a sign, post or pole, 11 is a tree.
+ROADSIDE_FILL_OBJECT_CODE_BY_SPEED_LIMIT_KMH = {50: 12, 60: 12, 80: 11, 90: 11}
+ROADSIDE_FILL_OBJECT_CODE_BY_SPEED_LIMIT_CODE = {
+    classify_speed_limit_kmh(kmh)[0]: object_code
+    for kmh, object_code in ROADSIDE_FILL_OBJECT_CODE_BY_SPEED_LIMIT_KMH.items()
+}
+
+
+def follows_roadside_fill_rule(attrs: T.Mapping[str, int]) -> bool:
+    """Return whether a row's codes are those that the roadside fill-in rule gives its speed limit."""
+    object_code = ROADSIDE_FILL_OBJECT_CODE_BY_SPEED_LIMIT_CODE.get(attrs[SPEED_LIMIT_ATTRIBUTE])
+    return (object_code is not None
+            and all(attrs[a] == ROADSIDE_FILL_DISTANCE_CODE
+                    for a in ROADSIDE_SEVERITY_DISTANCE_ATTRIBUTES)
+            and all(attrs[a] == object_code for a in ROADSIDE_SEVERITY_OBJECT_ATTRIBUTES))
 
 
 def read_sheet(path: Path) -> tuple[pd.DataFrame, list[str]]:
@@ -566,6 +608,34 @@ def parse_row_attributes(
     return attrs, issues
 
 
+def find_roadside_fill_sections(
+    df: pd.DataFrame,
+    cols: T.Mapping[str, str],
+    valid_codes_per_attr: T.Mapping[str, set[int]],
+) -> set[str]:
+    """Return the sections of a sheet in which every row follows the roadside fill-in rule.
+
+    Every row with a Section cell counts, also a row that :func:`process_file`
+    drops, as the rule fills in whole sections of the table.
+
+    Raises ``ValueError`` if an attribute of the rule is not a parsed attribute.
+    """
+    rule_attributes = [*ROADSIDE_SEVERITY_ATTRIBUTES, SPEED_LIMIT_ATTRIBUTE]
+    missing = [a for a in rule_attributes if a not in cols]
+    if missing:
+        raise ValueError(f"The roadside fill-in rule needs the attributes {missing}, "
+                         f"which are not parsed.")
+    follows_per_section: dict[str, bool] = {}
+    for raw in df.to_dict("records"):
+        section = parse_section(raw[cols["Section"]])
+        if section is None:
+            continue
+        attrs, _ = parse_row_attributes(raw, rule_attributes, cols, valid_codes_per_attr, "", 0)
+        follows_per_section[section] = (follows_per_section.get(section, True)
+                                        and follows_roadside_fill_rule(attrs))
+    return {section for section, follows in follows_per_section.items() if follows}
+
+
 def process_file(
     df: pd.DataFrame,
     cols: T.Mapping[str, str],
@@ -574,6 +644,7 @@ def process_file(
     report: ParseReport,
     *,
     drop_missing_attrs: bool = False,
+    roadside_fill_as_missing: bool = False,
 ) -> list[dict]:
     """Parse one coding-table sheet (``df``, read from ``path``) into normalized row dicts.
 
@@ -584,12 +655,19 @@ def process_file(
         source_row (Excel row number), and one entry per attribute (iRAP code
         as int).
 
+    With ``roadside_fill_as_missing``, the roadside severity cells of the
+    sections of :func:`find_roadside_fill_sections` become MISSING_ATTR_CODE,
+    with ROADSIDE_FILL issues.
+
     Mutates the per-file tallies and issues in ``report`` for the parse report.
     Issues are recorded for the kept rows only. The dropped rows are counted
     by drop reason. Blank cells of an attribute that is blank in the whole
     file are reported once, as EMPTY_ATTRIBUTE.
     """
     attribute_names = inputs.attribute_names
+    roadside_fill_sections = (
+        find_roadside_fill_sections(df, cols, inputs.valid_codes) if roadside_fill_as_missing
+        else set())
 
     # Optional FPZ-to-annotation offset column (not a required column).
     norm_to_actual = {normalize_header(c).lower(): c for c in df.columns}
@@ -640,11 +718,10 @@ def process_file(
             file_drops[RowDropReason.LENGTH_MISMATCH] += 1
             continue
 
-        section = raw[cols["Section"]]
-        if is_blank(section) or distance is None or lat is None or lon is None:
+        section = parse_section(raw[cols["Section"]])
+        if section is None or distance is None or lat is None or lon is None:
             file_drops[RowDropReason.MISSING_SCALAR] += 1
             continue
-        section = str(section).strip()
 
         seg_id = parse_seg_id(raw[cols[SEG_ID_COLUMN]])
         if seg_id is None:
@@ -653,6 +730,10 @@ def process_file(
 
         attrs, attr_issues = parse_row_attributes(raw, attribute_names, cols, inputs.valid_codes,
                                                   path.name, row)
+        if section in roadside_fill_sections:
+            for attr in ROADSIDE_SEVERITY_ATTRIBUTES:
+                attr_issues.append(Issue(IssueKind.ROADSIDE_FILL, path.name, row, attr, attrs[attr]))
+                attrs[attr] = MISSING_ATTR_CODE
         # A row with no genuine attribute value (all blank / file-level-empty)
         # is a non-coding / padding row carrying no labeling signal; drop it
         # rather than keep an all-(-1) record.
@@ -662,8 +743,9 @@ def process_file(
         if drop_missing_attrs:
             missing_kinds = {i.kind for i in attr_issues if i.kind in SET_TO_MISSING_KINDS}
             if missing_kinds:
-                file_drops[RowDropReason.MISSING_ATTRIBUTE if missing_kinds == {IssueKind.BLANK}
-                           else RowDropReason.INVALID_ATTRIBUTE_VALUE] += 1
+                file_drops[RowDropReason.INVALID_ATTRIBUTE_VALUE
+                           if missing_kinds & set(INVALID_VALUE_KINDS)
+                           else RowDropReason.MISSING_ATTRIBUTE] += 1
                 continue
 
         report.issues.extend(i for i in attr_issues
@@ -859,6 +941,7 @@ def collect_all_rows(
     inputs: ParseInputs,
     *,
     drop_missing_attrs: bool = False,
+    roadside_fill_as_missing: bool = False,
     report: ParseReport | None = None,
 ) -> list[dict]:
     """Parse every coding-table file and return the pre-dedup rows.
@@ -867,11 +950,14 @@ def collect_all_rows(
     coded by several annotators appears once per source file. When ``report`` is
     given its bookkeeping fields are populated for parse_report.json; when
     ``None`` the tallies are gathered into a scratch instance and discarded.
+    ``drop_missing_attrs`` and ``roadside_fill_as_missing`` are passed to
+    :func:`process_file`.
     """
     rep = report if report is not None else ParseReport()
     all_rows: list[dict] = []
     for path, df, cols in read_coding_tables(inputs, rep):
-        rows = process_file(df, cols, path, inputs, rep, drop_missing_attrs=drop_missing_attrs)
+        rows = process_file(df, cols, path, inputs, rep, drop_missing_attrs=drop_missing_attrs,
+                            roadside_fill_as_missing=roadside_fill_as_missing)
         rep.processed_files.append(path.name)
         rep.rows_kept_per_file[path.name] = len(rows)
         all_rows.extend(rows)
@@ -1008,6 +1094,12 @@ def main(argv: list[str] | None = None) -> int:
              "By default such rows are kept with the cells set to "
              f"{MISSING_ATTR_CODE} (MISSING_ATTR_CODE).",
     )
+    parser.add_argument(
+        "--roadside-fill-as-missing", action="store_true",
+        help="Set the roadside severity cells to "
+             f"{MISSING_ATTR_CODE} (MISSING_ATTR_CODE) in every section in which all rows "
+             "follow the roadside fill-in rule (see docs/changes_after_2026-11-26_build.md).",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -1022,6 +1114,7 @@ def main(argv: list[str] | None = None) -> int:
     all_rows = collect_all_rows(
         inputs,
         drop_missing_attrs=args.drop_rows_missing_attributes,
+        roadside_fill_as_missing=args.roadside_fill_as_missing,
         report=rep,
     )
     if not all_rows:
@@ -1131,6 +1224,8 @@ def main(argv: list[str] | None = None) -> int:
                 layout.attr_meta_path(args.data_dir).relative_to(args.data_dir)
             ),
             "ignored_attributes": sorted(inputs.ignored_attributes),
+            "drop_rows_missing_attributes": args.drop_rows_missing_attributes,
+            "roadside_fill_as_missing": args.roadside_fill_as_missing,
         },
         "summary": {
             "files": {

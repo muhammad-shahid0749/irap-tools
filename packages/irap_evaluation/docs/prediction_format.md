@@ -67,7 +67,7 @@ Along with `dataset` and `split`, `context_offsets` and `in_split_offsets` defin
 
 | Field | Type | Content |
 |---|---|---|
-| `method_name` | `str` | A string that identifies the method. Files with the same method name are predictions of the same learning method. |
+| `method_name` | `str` | A string that identifies the method. Files with the same method name are predictions of the same learning method. `irap-eval set-method` copies files with another method name. |
 | `method_display_name` | `str \| None` | Human-readable short name of the method, shown instead of `method_name`, e.g. `"ViT-L-DINOv3-supervised"`. Optional. |
 | `training_splits` | `list[str] \| None` | Splits used to fit the model, `[]` for none (e.g. a zero-shot model), `null` if unknown. Required. |
 | `early_stopping_splits` | `list[str]` | Splits used only for checkpoint selection, `[]` for none. Required. |

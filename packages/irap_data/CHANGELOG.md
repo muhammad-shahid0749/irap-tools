@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.0 (2026-12-16)
+
+### Added
+- `make_irap_data(train_subset_unit=..., train_subset_seed=..., train_subset_fraction=...)` trains on a nested random subset of segments or roads.
+- `select_segment_subset`, `select_split_subset`, `SubsetUnit`, `SUBSET_UNITS` and the parameter `segment_id_subset` of `select_split_segments` and `IRAPDataset`.
+- `TRAINING_SPLIT`, the name of the training split.
+
+## 0.11.0 (2026-12-14)
+
+### Added
+- The iRAP-Vietnam build `"iRAP-Vietnam-2026-12-13"`, without the filled-in roadside severity codes.
+- `IRAPMetadata.road_id_to_sequence_geometry`: positions along road sequences by chainage (`compute_road_sequence_geometry`, `compute_road_span_m`, `MAX_GAP_WITHIN_SEQUENCE_PIECE_M`).
+- `reports.statistics.compute_road_length_m`, `AttributeDistribution.missing_share`, `reports.formatting.format_sequence_length_range` and `format_road_length_km`.
+
 ## 0.10.0 (2026-12-04)
 
 ### Breaking changes

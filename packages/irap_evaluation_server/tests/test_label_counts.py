@@ -7,7 +7,7 @@ from run_helpers import (
     make_model,
     score_and_get_models,
 )
-from synthetic_vietnam import DATASET, SPLIT
+from synthetic_vietnam import DATASET, SPLIT, make_whole_sequence_placement
 
 from irap_evaluation_server.components.attribute_filter import AttributeSubset
 from irap_evaluation_server.label_counts import AttributeLabelCounts, count_attribute_labels
@@ -30,7 +30,8 @@ def test_count_attribute_labels():
     evaluation_set = ie.EvaluationSet(
         dataset=DATASET, split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=tuple(map(str, range(7))),
-        class_indices=class_indices, segment_sequence_ids=("s",) * 7)
+        class_indices=class_indices,
+        segment_placement=make_whole_sequence_placement(("s",) * 7))
     assert count_attribute_labels(evaluation_set, ["b", "a", "c"]) == {
         "b": AttributeLabelCounts(num_labeled_segments=6, num_labeled_classes=1,
                                   num_minority_class_segments=0, num_smallest_class_segments=6),
@@ -67,7 +68,7 @@ def test_label_counts_equal_those_of_the_score_reports(archive, dataset_contexts
 def _make_per_attribute_table_html(worker, dataset_contexts, evaluation_set, shows_class_counts):
     """Make the per-attribute table of mF1 as the Scores page does."""
     view = _ScoresView(dataset=DATASET, split=SPLIT, evaluation_set=evaluation_set,
-                       sort_metric="amF1", metric_name="mF1")
+                       main_metric="amF1", sort_metric="amF1", metric_name="mF1")
     split_scorings = _load_split_scorings(worker, view)
     subset = AttributeSubset.from_query([], collect_scored_attributes(split_scorings.models))
     content = _compute_scores_content(
@@ -77,7 +78,7 @@ def _make_per_attribute_table_html(worker, dataset_contexts, evaluation_set, sho
 
 
 def _get_attribute_row_html(table_html, attribute):
-    start = table_html.index(f"<tr><td>{attribute}</td>")
+    start = table_html.index(f">{attribute}</a></td>")
     return table_html[start:table_html.index("</tr>", start)]
 
 

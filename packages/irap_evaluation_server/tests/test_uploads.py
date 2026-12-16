@@ -1,11 +1,18 @@
 import dataclasses as dc
 import hashlib
+import json
 import os
 import time
 import zipfile
 
 import irap_evaluation as ie
+import pyarrow.parquet as pq
 import pytest
+from irap_evaluation.prediction_io import HEADER_METADATA_KEY, to_arrow_table
+from irap_evaluation_server import uploads
+from irap_evaluation_server.components.formatting import _make_action_details_html
+from irap_evaluation_server.header_fields import format_header_texts, parse_header_edits
+from irap_evaluation_server.uploads import is_archive_upload, plan_upload, read_upload_headers
 from run_helpers import (
     OTHER_SPLIT,
     add_model,
@@ -16,13 +23,6 @@ from run_helpers import (
     write_upload,
 )
 from synthetic_vietnam import DATASET, SPLIT
-
-from irap_evaluation_server import uploads
-from irap_evaluation_server.uploads import (
-    is_archive_upload,
-    plan_upload,
-    read_upload_headers,
-)
 
 
 def make_model_files(dataset_contexts, splits=(SPLIT, OTHER_SPLIT), **kwargs):
@@ -181,7 +181,7 @@ def test_files_with_unknown_training_data_adopt_the_methods(archive, two_split_c
     unknown = dict(training_splits=None, other_training_datasets=None)
     add_model(archive, two_split_contexts,
               with_model(make_model(two_split_contexts, model_seed=0), **unknown))
-    archive.set_method_training_data(DATASET, "m", training_splits=("train",),
+    archive.set_method_training_data(DATASET, "m", training_splits=(OTHER_SPLIT,),
                                      early_stopping_splits=(),
                                      other_training_datasets=("iRAP-BH",), actor="Bo")
     files = {name: with_model(predictions, **unknown) for name, predictions
@@ -190,18 +190,37 @@ def test_files_with_unknown_training_data_adopt_the_methods(archive, two_split_c
     assert [note for note in planned.notes if "unknown" in note] == [
         f"{split}: The file's {name} are unknown, so they are the method's: {value}."
         for split in (SPLIT, OTHER_SPLIT)
-        for name, value in [("training splits", "train"), ("other training datasets", "iRAP-BH")]]
+        for name, value in [("training splits", OTHER_SPLIT),
+                            ("other training datasets", "iRAP-BH")]]
+    # Not confirmed or recorded as changes, since the method requires them.
+    assert planned.update.confirmations == []
+    assert not any(key.startswith("original_")
+                   for new in planned.update.new_submissions for key in new.details)
     for submission in planned.apply(archive, submitter="Al"):
         stored = ie.read_predictions(archive.get_predictions_path(submission.id))
         assert stored.header.model == submission.model_info
         assert (submission.training_splits, submission.other_training_datasets) == (
-            ("train",), ("iRAP-BH",))
+            (OTHER_SPLIT,), ("iRAP-BH",))
     # A file that states other training data is refused.
     stated = with_model(make_model(two_split_contexts, model_seed=2), training_splits=None,
                         other_training_datasets=("ImageNet-1k",))
     with pytest.raises(ValueError, match="differ in their other training datasets"):
         plan_upload(archive, two_split_contexts, write_upload(archive, stated),
                     file_name="m.parquet", missing_segment_policy="invalid")
+
+
+def test_training_data_edited_to_unknown_is_the_methods_and_confirmed(archive,
+                                                                       dataset_contexts):
+    add_model(archive, dataset_contexts,
+              make_model(dataset_contexts, model_seed=0, training_splits=()))
+    path = write_upload(archive, make_model(dataset_contexts, model_seed=1,
+                                            training_splits=(SPLIT,)))
+    planned = plan_upload(archive, dataset_contexts, path, file_name="m",
+                          missing_segment_policy="invalid",
+                          header_edits={"training_splits": None})
+    assert planned.update.confirmations == [
+        f"Changes the training splits of the uploaded file from '{SPLIT}' to 'none'."]
+    assert planned.update.new_submissions[0].details["original_training_splits"] == (SPLIT,)
 
 
 def _make_files_of_two_models(dataset_contexts):
@@ -272,6 +291,174 @@ def test_encrypted_archive_member_is_refused(archive, dataset_contexts):
         plan_upload(archive, dataset_contexts, path, file_name="m.zip",
                     missing_segment_policy="invalid")
     assert list(archive.uploads_dir.iterdir()) == [path]
+
+
+def test_header_edits_rewrite_the_file(archive, dataset_contexts):
+    predictions = make_model(dataset_contexts, model_seed=1)
+    uploaded_path = write_upload(archive, predictions)
+    uploaded_sha256 = hashlib.sha256(uploaded_path.read_bytes()).hexdigest()
+    edits = dict(
+        context_offsets=(0,), in_split_offsets=(), method_name="edited",
+        training_splits=(SPLIT,), early_stopping_splits=(), other_training_datasets=("iRAP-BH",),
+        details={"commit": "abc"})
+    planned = plan_upload(archive, dataset_contexts, uploaded_path, file_name="m",
+                          missing_segment_policy="invalid", header_edits=edits)
+    assert "Changes the method name of the uploaded file from 'm' to 'edited'." in (
+        planned.update.confirmations)
+    [submission] = planned.apply(archive, submitter="Al")
+    stored = ie.read_predictions(archive.get_predictions_path(submission.id))
+    assert stored.header.model == submission.model_info
+    assert (stored.header.model.method_name, stored.header.context_offsets,
+            stored.header.model.training_splits, stored.header.model.other_training_datasets,
+            stored.header.model.details) == (
+        "edited", (0,), (SPLIT,), ("iRAP-BH",), {"commit": "abc"})
+    details = archive.list_actions()[0].details
+    assert details["uploaded_file_sha256"] == uploaded_sha256
+    assert details["original_method_name"] == "m"
+    assert details["original_context_offsets"] == [0, -1]
+    assert details["original_training_splits"] == []
+    assert details["original_details"] is None
+
+
+def test_header_edits_parse_only_changed_texts():
+    initial = {"dataset": "iRAP-BH", "context_offsets": "0, -1", "in_split_offsets": "",
+               "method_name": "m", "training_splits": "unknown", "early_stopping_splits": "",
+               "other_training_datasets": "", "details": ""}
+    edited = {**initial, "context_offsets": "0", "training_splits": "none",
+              "other_training_datasets": "iRAP-BH, ImageNet-1k", "details": '{"commit": "abc"}'}
+    assert parse_header_edits(initial, initial) == {}
+    assert parse_header_edits(edited, initial) == {
+        "context_offsets": (0,), "training_splits": (),
+        "other_training_datasets": ("iRAP-BH", "ImageNet-1k"), "details": {"commit": "abc"}}
+    assert parse_header_edits({}, {}) == {}
+
+    def parse(**texts):
+        return parse_header_edits({**initial, **texts}, initial)
+
+    with pytest.raises(ValueError, match="offsets must be integers"):
+        parse(context_offsets="0, x")
+    with pytest.raises(ValueError, match="details must be a JSON object"):
+        parse(details="[1, 2]")
+    with pytest.raises(ValueError, match="Invalid JSON constant"):
+        parse(details='{"x": NaN}')
+
+
+@pytest.mark.parametrize("name, text, message", [
+    ("dataset", " ", "dataset '', which is not configured"),
+    ("method_name", "", "method name must not be blank"),
+    ("in_split_offsets", "unknown", "in-split offsets cannot be unknown"),
+    ("early_stopping_splits", "unknown", "early stopping splits cannot be unknown"),
+])
+def test_header_edits_without_a_required_value_are_refused(archive, dataset_contexts, name,
+                                                           text, message):
+    path = write_upload(archive, make_model(dataset_contexts, model_seed=1))
+    with pytest.raises(ValueError, match=message):
+        plan_upload(archive, dataset_contexts, path, file_name="m",
+                    missing_segment_policy="invalid",
+                    header_edits=parse_header_edits({name: text}, {name: "x"}))
+
+
+def test_upload_refuses_edits_of_other_header_fields(archive, dataset_contexts):
+    path = write_upload(archive, make_model(dataset_contexts, model_seed=1))
+    with pytest.raises(TypeError, match=r"cannot change the header fields \['split'\]"):
+        plan_upload(archive, dataset_contexts, path, file_name="m",
+                    missing_segment_policy="invalid", header_edits={"split": "x"})
+
+
+def test_header_edit_keeps_header_fields_unknown_to_this_version(archive, dataset_contexts):
+    table = to_arrow_table(make_model(dataset_contexts, model_seed=1))
+    header = json.loads(table.schema.metadata[HEADER_METADATA_KEY])
+    header["future_field"] = 1
+    path = archive.make_upload_path("m.parquet")
+    pq.write_table(table.replace_schema_metadata(
+        {HEADER_METADATA_KEY: json.dumps(header).encode()}), path)
+    planned = plan_upload(archive, dataset_contexts, path, file_name="m",
+                          missing_segment_policy="invalid", seed=2)
+    [submission] = planned.apply(archive, submitter="Al")
+    stored_metadata = pq.read_metadata(archive.get_predictions_path(submission.id)).metadata
+    stored_header = json.loads(stored_metadata[HEADER_METADATA_KEY])
+    assert (stored_header["future_field"], stored_header["model"]["seed"]) == (1, 2)
+
+
+def test_header_edit_of_only_the_details_rewrites_the_file(archive, dataset_contexts):
+    uploaded_path = write_upload(archive, make_model(dataset_contexts, model_seed=1))
+    planned = plan_upload(archive, dataset_contexts, uploaded_path, file_name="m",
+                          missing_segment_policy="invalid", header_edits={"details": {"a": 1}})
+    [submission] = planned.apply(archive, submitter="Al")
+    stored = ie.read_predictions(archive.get_predictions_path(submission.id))
+    assert stored.header.model.details == {"a": 1}
+
+
+def test_header_edits_parse_texts_without_initial_texts():
+    assert parse_header_edits({"method_name": "x", "details": ""}, {}) == {"method_name": "x"}
+
+
+def test_action_details_html_describes_original_header_values():
+    html = _make_action_details_html({
+        "original_training_splits": [], "original_early_stopping_splits": ["a", "b"],
+        "original_context_offsets": [0, -1], "original_details": {"commit": "abc"},
+        "original_seed": None, "split": "val"})
+    for expected in ("Training splits in the file:</span> none",
+                     "Early stopping splits in the file:</span> a, b",
+                     "Context offsets in the file:</span> 0, -1",
+                     '{&quot;commit&quot;: &quot;abc&quot;}', "Seed in the file:</span> none",
+                     "Split:</span> val"):
+        assert expected in html
+
+
+def test_header_texts_of_an_archive_leave_differing_fields_blank(two_split_contexts):
+    files = make_model_files(two_split_contexts, model_seed=1)
+    headers = [p.header for p in files.values()]
+    headers[1] = dc.replace(headers[1], context_offsets=(0,))
+    texts, differing = format_header_texts(headers)
+    assert differing == {"context_offsets"}
+    assert (texts["context_offsets"], texts["method_name"]) == ("", "m")
+
+
+def test_header_edits_refuse_invalid_headers(archive, dataset_contexts):
+    predictions = make_model(dataset_contexts, model_seed=1)
+
+    def plan(edits):
+        return plan_upload(archive, dataset_contexts, write_upload(archive, predictions),
+                           file_name="m", missing_segment_policy="invalid", header_edits=edits)
+
+    with pytest.raises(ValueError, match="dataset 'other'"):
+        plan({"dataset": "other"})
+    with pytest.raises(ie.PredictionFormatError, match="in-split offsets"):
+        plan({"context_offsets": (0,), "in_split_offsets": (-1,)})
+    with pytest.raises(ie.PredictionFormatError, match="unknown splits"):
+        plan({"training_splits": ("nope",)})
+    with pytest.raises(ie.PredictionFormatError, match="contain the predicted dataset"):
+        plan({"other_training_datasets": (DATASET,)})
+
+
+def test_archive_header_edits_apply_to_all_members(archive, two_split_contexts, tmp_path):
+    files = make_model_files(two_split_contexts, model_seed=1)
+    path = write_archive(archive.make_upload_path("m.zip"), files, tmp_path)
+    planned = plan_upload(archive, two_split_contexts, path, file_name="m.zip",
+                          missing_segment_policy="invalid",
+                          header_edits={"method_name": "edited", "details": {"commit": "abc"}})
+    submissions = planned.apply(archive, submitter="Al")
+    assert [s.label for s in submissions] == ["edited/seed1", "edited/seed1"]
+    for submission in submissions:
+        stored = ie.read_predictions(archive.get_predictions_path(submission.id))
+        assert stored.header.model.method_name == "edited"
+        assert stored.header.model.details == {"commit": "abc"}
+    assert all(a.details["original_method_name"] == "m" for a in archive.list_actions())
+
+
+def test_confirmation_lists_changes_of_files_other_than_the_first(archive, two_split_contexts,
+                                                                   tmp_path):
+    first, second = make_model_files(two_split_contexts, model_seed=1).items()
+    files = {first[0]: with_model(first[1], details={"commit": "a"}),
+             second[0]: with_model(second[1], details={"commit": "b"})}
+    path = write_archive(archive.make_upload_path("m.zip"), files, tmp_path)
+    planned = plan_upload(archive, two_split_contexts, path, file_name="m.zip",
+                          missing_segment_policy="invalid",
+                          header_edits={"details": {"commit": "a"}})
+    assert [c for c in planned.update.confirmations if "uploaded file" in c] == [(
+        "Changes the details of the uploaded files from '{\"commit\": \"b\"}' to"
+        " '{\"commit\": \"a\"}'.")]
 
 
 def test_archive_extraction_is_limited(archive, dataset_contexts, monkeypatch):

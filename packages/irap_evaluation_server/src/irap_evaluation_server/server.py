@@ -135,7 +135,8 @@ def main(argv: list[str] | None = None) -> None:
     for dataset in () if catalog is None else catalog.offered_datasets:
         if (problem := catalog.describe_problem(dataset)) is not None:
             print(f"The download of {dataset} is not served: {problem}")
-    register_datasets_page(catalog, download_access, sessions, config.is_served_over_https)
+    register_datasets_page(dataset_contexts, catalog, download_access, sessions,
+                           config.is_served_over_https)
     register_sign_in_pages(sessions)
     register_accounts_page(sessions, download_access,
                            {n: c.config.download_levels for n, c in dataset_contexts.items()
@@ -144,7 +145,8 @@ def main(argv: list[str] | None = None) -> None:
     register_scores_page(dataset_contexts, scoring_worker, sessions, display_settings)
     register_analysis_page(dataset_contexts, scoring_worker,
                            AlignedPredictionsCache(archive, scoring_worker.settings),
-                           LabelReviewStore(config.data_dir), map_error, sessions)
+                           LabelReviewStore(config.data_dir), map_error, sessions,
+                           display_settings)
     register_models_pages(archive, dataset_contexts, scoring_worker, sessions)
     register_model_page(archive, dataset_contexts, scoring_worker, sessions, display_settings)
     register_method_page(archive, dataset_contexts, scoring_worker, sessions, display_settings)

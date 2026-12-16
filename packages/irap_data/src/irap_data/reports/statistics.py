@@ -19,6 +19,7 @@ from ..metadata import (
     compute_label_matrix,
     compute_num_segments_per_class,
     compute_preset_split_labels,
+    compute_road_span_m,
     get_dataset_preset,
     get_preset_vocabulary,
     get_segment_location,
@@ -126,9 +127,11 @@ def compute_num_sequences_per_class(
         of class `c`.
     """
     is_labeled = class_indices != IGNORE_LABEL_INDEX
-    class_sequence_pairs = np.unique(
-        np.stack([class_indices[is_labeled], sequence_indices[is_labeled]]), axis=1)
-    return np.bincount(class_sequence_pairs[0], minlength=num_classes)
+    sequences = sequence_indices[is_labeled].astype(np.int64)
+    num_sequences = int(sequences.max(initial=-1)) + 1
+    # One key per (class, sequence) pair, since `np.unique` with `axis` is much slower.
+    pair_keys = np.unique(class_indices[is_labeled].astype(np.int64) * num_sequences + sequences)
+    return np.bincount(pair_keys // num_sequences, minlength=num_classes)
 
 
 @dc.dataclass(frozen=True, eq=False)
@@ -167,6 +170,11 @@ class AttributeDistribution:
     def num_total(self) -> int:
         """The number of segments, labeled or not."""
         return self.num_labeled + self.num_missing
+
+    @property
+    def missing_share(self) -> float:
+        """The share of the segments without a label, NaN without segments."""
+        return self.num_missing / self.num_total if self.num_total else np.nan
 
     @property
     def is_labeled(self) -> bool:
@@ -319,7 +327,7 @@ class SelectionStatistics:
         num_without_sequence: The number of segments that are in no road sequence of
             `road_id_to_segment_id_sequence.json`. Each is counted as a sequence of its own.
         sequence_lengths: (S,) int64, the number of segments of each road sequence.
-        road_length_m: The summed length of the segments that have road data.
+        road_length_m: The length of road that the segments span (`compute_road_length_m`).
         distributions: One per attribute, in vocabulary order.
     """
 
@@ -350,15 +358,28 @@ def compute_selection_statistics(
     labels = compute_label_matrix(segment_id_to_labels, segment_ids,
                                   len(vocabulary.attribute_names))
     sequence_indices = compute_sequence_indices(metadata.sequence_index, segment_ids)
-    road_data = metadata.segment_id_to_road_data
     return SelectionStatistics(
         num_segments=len(segment_ids),
         num_unlabeled=int((labels == IGNORE_LABEL_INDEX).all(axis=1).sum()),
         num_without_sequence=sum(sid not in metadata.sequence_index for sid in segment_ids),
         sequence_lengths=np.bincount(sequence_indices),
-        road_length_m=float(sum(get_segment_location(road_data[sid]).length_m
-                                for sid in segment_ids if sid in road_data)),
+        road_length_m=compute_road_length_m(segment_ids, metadata),
         distributions=compute_attribute_distributions(vocabulary, labels, sequence_indices))
+
+
+def compute_road_length_m(segment_ids: T.Collection[str], metadata: IRAPMetadata) -> float:
+    """Return the length of road that segments span (`irap_data.metadata.compute_road_span_m`).
+    A segment that is in no road sequence adds its own length, 0 without road data.
+
+    Raises:
+        ValueError: See `irap_data.metadata.compute_road_sequence_geometry`.
+    """
+    sequence_index = metadata.sequence_index
+    road_data = metadata.segment_id_to_road_data
+    return (compute_road_span_m((sequence_index[s] for s in segment_ids if s in sequence_index),
+                                metadata.road_id_to_sequence_geometry)
+            + sum(get_segment_location(road_data[s]).length_m for s in set(segment_ids)
+                  if s not in sequence_index and s in road_data))
 
 
 @dc.dataclass(frozen=True)

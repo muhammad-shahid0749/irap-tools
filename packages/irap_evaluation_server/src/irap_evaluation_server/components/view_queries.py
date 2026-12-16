@@ -7,6 +7,7 @@ import irap_evaluation as ie
 import regex  # Unlike `re`, it has timeouts, so that a user's pattern cannot block the server.
 
 from ..datasets import EVALUATION_SET_NAMES, DatasetContext
+from .formatting import format_metric_name
 
 #: The evaluation set of a page whose link has no `set` parameter. A model that does not predict
 #: every segment of the full set, e.g. since it requires context frames, has no scores on it,
@@ -80,7 +81,7 @@ def make_view_options(per_attribute_names: T.Iterable[str], aggregate_kinds: str
         aggregate_kinds: `method_ranking.ShownMetrics.aggregate_kinds`.
     """
     return {"": f"Attribute {aggregate_kinds}",
-            **{m: f"Per attribute: {m}" for m in per_attribute_names}}
+            **{m: f"Per attribute: {format_metric_name(m)}" for m in per_attribute_names}}
 
 
 def parse_per_attribute_metric(query: T.Mapping[str, str],

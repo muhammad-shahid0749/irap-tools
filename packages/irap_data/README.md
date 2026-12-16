@@ -84,6 +84,11 @@ ds = InferenceImageDataset.from_folder(
 - **Unlabeled splits.** `splits.json` can contain `unlabeled_train`, `unlabeled_val` and `unlabeled_test` (unlabeled segments from the same sequences or areas as the labeled split) and `unlabeled_unlocated` (segments with an unknown relationship to the other splits). The datasets return them with all targets `-1`. The context-window check applies to them, the N-context filter does not.
 - **Segments in no road sequence.** A segment that is in no road sequence has no context window. `select_split_segments` warns about such segments, as they point to incomplete metadata.
 - **Subsets.** Indexing, `permute` and `split` keep the `info` of the whole split, so its `segment_ids` and `attr_to_num_labeled` no longer describe the examples. `IRAPDataset.restrict_to_segments(segment_ids)` gives a subset whose `info` does, e.g. for the labeled part of a semi-supervised split.
+- **Training subsets.** `make_irap_data` (and so `make_vietnam_data` and `make_bh_data`) restricts the examples of the training split to a random subset of its labeled segments with `train_subset_unit`, `train_subset_seed` and `train_subset_fraction`, e.g. `make_vietnam_data(dataset_name=..., train_subset_unit="segment", train_subset_seed=0, train_subset_fraction=0.25)`. They have no defaults, so that experiment names contain them.
+  - The units are permuted by the seed, and the shortest prefix with the given number of labeled segments is kept (`select_split_subset`, `select_segment_subset`). So the subsets of one seed and unit are nested.
+  - Unit `"segment"`: single segments, so that a subset spans all roads, and its size is separate from the diversity of the roads. Unit `"road"`: whole road sequences, which exceed the number by less than the last road.
+  - The labeled segments are those of the split with road data, an image and a road sequence, so the subset depends neither on the attributes nor on the context window.
+  - The other splits are whole. The context frames are not restricted, so a kept segment has the context window of the whole split. `info` describes the subset, e.g. its `segment_ids`, `attr_to_num_labeled` and the class counts of `compute_class_occurrence_counts(info)`.
 
 ### Conventions
 

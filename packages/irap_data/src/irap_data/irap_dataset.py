@@ -22,9 +22,11 @@ from .metadata import (
     BH_DATASET_NAME,
     DATASET_PRESETS,
     NO_DATA_PATH,
+    TRAINING_SPLIT,
     VIETNAM_DATASET_NAMES,
     VIETNAM_PRESET,
     IRAPMetadata,
+    SubsetUnit,
     compute_num_labeled_per_attribute,
     get_default_dataset_dir,
     is_unlabeled_split,
@@ -32,6 +34,7 @@ from .metadata import (
     load_ncontext_segment_ids,
     resolve_irap_paths,
     select_split_segments,
+    select_split_subset,
 )
 from .missing_frames import check_has_required_offset, stack_frames
 
@@ -62,6 +65,9 @@ class IRAPDataset(Dataset):
         std: Channel standard deviations for RGB normalization.
         transforms: Optional transform mapping per modality.
         ncontext_segment_id_subset: Optional segment ID filter set.
+        segment_id_subset: The segments that can be examples, e.g. a training subset, or None
+            for all. Their context frames are not restricted (see
+            `metadata.select_split_segments`), and `info` describes the kept examples.
         allow_missing_attributes: If True, missing or unmappable attribute labels are
             assigned `IGNORE_LABEL_INDEX` (-1) instead of discarding the segment.
         attributes: The attributes of the dataset (see `make_irap_data`).
@@ -92,6 +98,7 @@ class IRAPDataset(Dataset):
         std: T.Sequence[float] = RGB_STD,
         transforms: T.Mapping[str, T.Callable] | None = None,
         ncontext_segment_id_subset: set[str] | None = None,
+        segment_id_subset: T.Container[str] | None = None,
         allow_missing_attributes: bool = False,
         attributes: T.Sequence[str] | None = None,
         dataset_name: str | None = None,
@@ -114,6 +121,7 @@ class IRAPDataset(Dataset):
             allow_missing_attributes=allow_missing_attributes,
             attributes=attributes,
             ncontext_segment_id_subset=ncontext_segment_id_subset,
+            segment_id_subset=segment_id_subset,
         )
 
         self.seg_to_paths = {
@@ -233,6 +241,9 @@ def make_irap_data(
     allow_missing_attributes: bool = False,
     dataset_name: str | None = None,
     attributes: T.Sequence[str] | None = None,
+    train_subset_unit: SubsetUnit | None = None,
+    train_subset_seed: int | None = None,
+    train_subset_fraction: float | None = None,
 ):
     """Build iRAP datasets for all splits in a dataset metadata directory.
 
@@ -267,15 +278,33 @@ def make_irap_data(
         attributes: The attributes of the datasets, in order: the columns of the targets. The
             labels of other attributes are not read, so a segment that lacks only those is
             complete. None for all attributes of `attribute_metadata.json`.
+        train_subset_unit: Restricts the examples of the training split (`TRAINING_SPLIT`) to a
+            random subset of its labeled segments, in units of single segments ('segment') or of
+            whole road sequences ('road'), or None for all (see `select_split_subset`). The
+            other splits are whole, and the context frames are not restricted.
+        train_subset_seed: The seed of the order of the units of the subset. The subsets of one
+            seed and unit are nested.
+        train_subset_fraction: The fraction of the labeled training segments in the subset.
+
+    The arguments of the subset have no defaults, so that they are part of every call that
+    makes one, e.g. of experiment names: a subset needs all three.
 
     Returns:
         LazyDict mapping split names to `IRAPDataset` instances.
 
     Raises:
         KeyError: If an attribute of `attributes` is not in `attribute_metadata.json`.
+        ValueError: If only some of the arguments of a subset are given, or see
+            `select_split_subset`.
     """
+    subset_arguments = (train_subset_unit, train_subset_seed, train_subset_fraction)
+    if len({v is None for v in subset_arguments}) > 1:
+        raise ValueError(f"A training subset needs train_subset_unit, train_subset_seed and"
+                         f" train_subset_fraction, got {subset_arguments}.")
     dataset_dir = Path(dataset_dir)
     metadata = load_irap_metadata(metadata_dir)
+    train_segment_id_subset = None if train_subset_unit is None else select_split_subset(
+        metadata, TRAINING_SPLIT, train_subset_unit, train_subset_seed, train_subset_fraction)
 
     # Unlabeled subsets (`unlabeled_train`, `unlabeled_val`, ...) appear only when the prep
     # pipeline wrote them. Iterating the file rather than a hardcoded tuple makes those splits
@@ -320,6 +349,7 @@ def make_irap_data(
             ncontext_segment_id_subset=(
                 None if is_unlabeled_split(split) else ncontext_segment_id_subset
             ),
+            segment_id_subset=train_segment_id_subset if split == TRAINING_SPLIT else None,
             allow_missing_attributes=allow_missing_attributes,
             attributes=attributes,
             dataset_name=dataset_name,

@@ -17,6 +17,7 @@ from irap_data.metadata import (
 )
 
 from .config import DEFAULT_PRIVATE_SPLITS, DatasetConfig
+from .dataset_statistics import EvaluationSetStatistics, compute_evaluation_set_statistics
 
 #: The names of the evaluation sets that a submission can be scored on.
 EVALUATION_SET_NAMES = (*ie.SHARED_EVALUATION_SET_NAMES, ie.MODEL_COMPATIBLE_SET_NAME)
@@ -71,10 +72,14 @@ class DatasetContext:
     _model_compatible_set_cache: dict[tuple[str, tuple[int, ...], tuple[int, ...]],
                                       ie.EvaluationSet] = dc.field(
         default_factory=dict, init=False, repr=False)
-    #: Held while a set is computed, so that concurrent first uses compute it once. Cached sets
-    #: are read without it, so that a page does not wait for the computation of another set.
-    _cache_lock: threading.Lock = dc.field(default_factory=threading.Lock, init=False,
-                                           repr=False)
+    #: (splits, shared set name) -> the statistics of the sets of the splits.
+    _statistics_cache: dict[tuple[tuple[str, ...], str], EvaluationSetStatistics] = dc.field(
+        default_factory=dict, init=False, repr=False)
+    #: Held while a cached value is computed, so that concurrent first uses compute it once.
+    #: Cached values are read without it, so that a page does not wait for the computation of
+    #: another value. Reentrant, so that a computation can use another cached value.
+    _cache_lock: threading.RLock = dc.field(default_factory=threading.RLock, init=False,
+                                            repr=False)
 
     @property
     def split_names(self) -> tuple[str, ...]:
@@ -87,10 +92,14 @@ class DatasetContext:
         return split in self.private_splits
 
     @property
+    def labeled_splits(self) -> tuple[str, ...]:
+        """The splits that have labels, all but the unlabeled splits."""
+        return tuple(s for s in self.metadata.splits if not is_unlabeled_split(s))
+
+    @property
     def public_labeled_splits(self) -> tuple[str, ...]:
         """The splits of the Analysis page: those that are public and have labels."""
-        return tuple(s for s in self.metadata.splits
-                     if not self.is_private_split(s) and not is_unlabeled_split(s))
+        return tuple(s for s in self.labeled_splits if not self.is_private_split(s))
 
     @functools.cached_property
     def _segment_id_to_split(self) -> dict[str, str]:
@@ -103,20 +112,19 @@ class DatasetContext:
         split = self._segment_id_to_split.get(segment_id)
         return split is not None and not self.is_private_split(split)
 
-    def _get_cached(self, cache: dict[T.Any, _CachedValue], key: T.Any, split: str,
-                    compute: T.Callable[[], _CachedValue]) -> _CachedValue:
-        """Return `cache[key]`, computed with `compute` on first use.
+    def _check_split(self, split: str) -> None:
+        """Raise a ValueError if the dataset has no such split."""
+        if split not in self.metadata.splits:
+            raise ValueError(f"The dataset {self.name!r} has no split {split!r}. Its splits:"
+                             f" {', '.join(self.split_names)}.")
 
-        Raises:
-            ValueError: If the dataset has no such split.
-        """
+    def _get_cached(self, cache: dict[T.Any, _CachedValue], key: T.Any,
+                    compute: T.Callable[[], _CachedValue]) -> _CachedValue:
+        """Return `cache[key]`, computed with `compute` on first use."""
         if (value := cache.get(key)) is not None:
             return value
         with self._cache_lock:
             if key not in cache:
-                if split not in self.metadata.splits:
-                    raise ValueError(f"The dataset {self.name!r} has no split {split!r}. Its"
-                                     f" splits: {', '.join(self.split_names)}.")
                 cache[key] = compute()
             return cache[key]
 
@@ -126,8 +134,9 @@ class DatasetContext:
         Raises:
             ValueError: If the dataset has no such split.
         """
+        self._check_split(split)
         return self._get_cached(
-            self._shared_set_cache, split, split,
+            self._shared_set_cache, split,
             lambda: ie.get_shared_evaluation_sets(self.metadata, self.name, split))
 
     def get_reference_set(self, split: str) -> ie.EvaluationSet:
@@ -137,6 +146,22 @@ class DatasetContext:
         """Return the number of segments of each shared evaluation set of a split, by name."""
         return {n: s.num_segments for n, s in self.get_shared_evaluation_sets(split).items()}
 
+    def get_evaluation_set_statistics(self, splits: T.Sequence[str],
+                                      set_name: str) -> EvaluationSetStatistics:
+        """Return the statistics of a shared evaluation set of splits together, e.g. of one split
+        (`dataset_statistics.compute_evaluation_set_statistics`), computed on first use.
+
+        Raises:
+            ValueError: Without a split, or if the dataset has no such split.
+            KeyError: If `set_name` is not in `irap_evaluation.SHARED_EVALUATION_SET_NAMES`.
+        """
+        splits = tuple(splits)
+        # `get_shared_evaluation_sets` checks the splits.
+        return self._get_cached(
+            self._statistics_cache, (splits, set_name),
+            lambda: compute_evaluation_set_statistics(
+                [self.get_shared_evaluation_sets(s)[set_name] for s in splits], self.metadata))
+
     def get_model_compatible_set(self, split: str, context_offsets: T.Sequence[int],
                                  in_split_offsets: T.Sequence[int]) -> ie.EvaluationSet:
         """Return `irap_evaluation.get_model_compatible_set` of a split, computed on first use.
@@ -145,9 +170,10 @@ class DatasetContext:
             ValueError: If the dataset has no such split, or an in-split offset is not a context
                 offset.
         """
+        self._check_split(split)
         context_offsets, in_split_offsets = tuple(context_offsets), tuple(in_split_offsets)
         return self._get_cached(
-            self._model_compatible_set_cache, (split, context_offsets, in_split_offsets), split,
+            self._model_compatible_set_cache, (split, context_offsets, in_split_offsets),
             lambda: ie.get_model_compatible_set(self.metadata, self.name, split,
                                                 context_offsets, in_split_offsets))
 

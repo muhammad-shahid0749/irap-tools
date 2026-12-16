@@ -14,11 +14,11 @@ import math
 import typing as T
 
 import irap_evaluation as ie
-from irap_data import DatasetPreset, get_dataset_preset
+from irap_data import MAX_GAP_WITHIN_SEQUENCE_PIECE_M, DatasetPreset, get_dataset_preset
 from irap_data.attrs import get_attrs_to_include
 
 from .datasets import format_offsets
-from .method_ranking import DEFAULT_SORT_METRIC, NOT_WORSE_SIGNIFICANCE_LEVEL, ShownMetrics
+from .method_ranking import NOT_WORSE_SIGNIFICANCE_LEVEL, ShownMetrics
 from .scoring import ScoringSettings
 
 #: The ids of the sections that the notes of other pages link to
@@ -191,11 +191,11 @@ def _make_metrics_markdown(shown_metrics: ShownMetrics) -> str:
     manual_review_proportion = (_make_manual_review_proportion_markdown()
                     if ie.MANUAL_REVIEW_PROPORTION_METRIC in per_attribute_names else "")
     class_condition = (
-        " The suffix `_{…}` restricts $K$ to classes meeting a condition, e.g. `_{R>0}` for"
-        " classes with recall above 0." if any(p.class_condition for p in parsed) else "")
+        " Other subscripts are conditions on classes, e.g. R>0 (`_{R>0}`) for the classes"
+        " with recall above 0." if any(p.class_condition for p in parsed) else "")
     total = ("\n\nAn **attribute total**, with the prefix `tot`, sums a count over the selected"
-             " attributes, e.g. `totnc_{R>0}`, the number of (attribute, class) pairs with recall"
-             " above 0."
+             " attributes, e.g. totnc<sub>R>0</sub>, the number of (attribute, class) pairs with"
+             " recall above 0."
              if shown_metrics.has_totals else "")
     distribution_names = _join_words([p.name for p in parsed if p.needs_distributions])
     needs_distributions = (f" {distribution_names} need probabilistic predictions."
@@ -207,16 +207,18 @@ label for that attribute (e.g. from its confusion matrix over those segments).
 A **macro** metric (`m…`) is a mean over classes, e.g.
 $\mathrm{{mF1}} = \frac{{1}}{{|K|}} \sum_{{k \in K}} \mathrm{{F1}}_k$, where
 $\mathrm{{F1}}_k = \frac{{2 P_k R_k}}{{P_k + R_k}}$ is the harmonic mean of precision and recall
-for class $k$, and $K$ is the set of classes that appear as a label or prediction in the evaluation
-set (for `mNLL`, only classes with labels, because class NLL is undefined without labels). Macro
-metrics therefore depend on which classes are present and are noisy when classes are rare. The
-suffix `_suppN` (e.g. `_supp10`) restricts $K$ to classes with at least $N$ labeled segments in the
-evaluation set.{class_condition}
+for class $k$, and $K$ is the set of classes that appear as a label in the evaluation set, the same
+for all models. A prediction of a class that is not labeled lowers the score only through the
+recall of the true class. Macro metrics therefore depend on which classes are present and are noisy
+when classes are rare. A prime (e.g. amF1', `amF1_lp` in downloads and links) marks the mean
+over $K$ and the classes that are only predicted, as in the code of Kačan et al. A subscript
+restricts $K$, e.g. mF1<sub>supp≥10</sub> (`mF1_supp10`) is over the classes with at least 10
+labeled segments in the evaluation set.{class_condition}
 
 An **attribute average** (prefix `a`) is the unweighted mean over the selected attributes for which
 the metric is defined, e.g.
 $\mathrm{{amF1}} = \frac{{1}}{{|A|}} \sum_{{a \in A}} \mathrm{{mF1}}_a$. The main metric is
-`{DEFAULT_SORT_METRIC}`.{needs_distributions}{total}
+`{shown_metrics.main_name}`.{needs_distributions}{total}
 
 {descriptions}
 {manual_review_proportion}
@@ -243,12 +245,19 @@ configuration with different seeds. Its **target** is:
 - for a **method**, the expected metric value over all seeds on the population of roads;
 - for a **single model**, the model's metric value on the population of roads.
 
+For a mean over classes, the target is the mean over the classes of the evaluation set.
+
 Intervals use $B = {settings.num_resamples}$ bootstrap resamples covering two sources of variation:
 
-1. **Roads.** Because segments on the same road are correlated, roads are resampled rather than
-   segments. Each resample $b = 1, \dots, B$ draws $G$ roads with replacement from the $G$ roads of
-   the evaluation set (shared across all models on that set) and recomputes each model's metric
-   $m^{{(b)}}_i$ over the drawn segments.
+1. **Roads.** Because neighbouring segments of a road are correlated, pieces of roads are
+   resampled rather than segments: each road, or each part of it between stretches of over
+   {MAX_GAP_WITHIN_SEQUENCE_PIECE_M:g} m without coded segments, is split into the fewest
+   consecutive blocks of equal length of at most {settings.max_block_length_m / 1000:g} km, so
+   that also evaluation sets with few roads have many blocks. Each resample $b = 1, \dots, B$
+   draws $G$ blocks with replacement from the $G$ blocks of the evaluation set (shared across
+   all models on that set) and recomputes each model's metric $m^{{(b)}}_i$ over the drawn
+   segments. A mean over classes is over the classes labeled in the resample (or predicted, for
+   `_lp`), so a perfect classifier scores 1 in every resample.
 2. **Seeds.** For a method with $M > 1$ models, the resampled method score is
    $$v^{{(b)}} = \overline{{m}}^{{(b)}} + \frac{{s^{{(b)}}}}{{\sqrt{{M}}}}\, t^{{(b)}},$$
    where $\overline{{m}}^{{(b)}}$ and $s^{{(b)}}$ are the mean and sample standard deviation of
@@ -267,24 +276,25 @@ models' metric values. This half-width is ${two_seed_width:.1f}\, s$ at $M = 2$,
 very heavy tails, and ${three_seed_width:.1f}\, s$ at $M = 3$. Its expected value decreases with
 each further model.
 
-**Reliability.** These intervals are approximate. In simulations on Vietnam labels (72-road samples
-from the full training split), 95% intervals contained their target in:
+**Reliability.** These intervals are approximate. In simulations with iRAP-Vietnam predictions
+(samples of 80 or 40 blocks drawn from the 165 blocks of the validation and test sets, single
+models), 95% intervals contained their target in:
 
 | Interval of | Empirical coverage |
 |---|---|
-| difference between two methods with 3–5 models each (`amF1`) | 97–100% |
-| difference between two single models | 85–96% |
-| one method's `amF1` | 69–90% |
-| one method's `amF1_supp10` | 0–68% |
+| one model's `amF1` | 92–93% |
+| one model's `amF1_lp` | 97–98% |
+| difference between two models' `amF1` | 92–94% |
+| difference between two models' `amF1_lp` | 96–97% |
 
-Single-method intervals are often too narrow because macro metrics depend on which classes appear
-in the sample; for `amF1_supp10`, whether rare classes meet the 10-segment threshold can change
-between a sample and the population. **Base conclusions on paired differences between methods
-(bolding and Δ), not on whether single-method intervals overlap.**
+Rare classes, which often score low, are missing from many resamples, so the interval of a single
+method's `amF1` is wide and tends to lie above its score. In a difference, both methods have the
+same classes in each resample, so this largely cancels. **Base conclusions on paired differences
+between methods (bolding and Δ), not on whether single-method intervals overlap.**
 """
 
 
-def _make_comparisons_markdown(settings: ScoringSettings) -> str:
+def _make_comparisons_markdown(settings: ScoringSettings, main_name: str) -> str:
     level = _format_percent(NOT_WORSE_SIGNIFICANCE_LEVEL)
     lower, upper = (f"{p:g}" for p in _get_interval_probabilities(settings.confidence))
     return rf"""
@@ -310,7 +320,7 @@ $\sigma = -1$ if lower is better.
   $\sigma \Delta < 0$).
 
 With many metrics, attributes or methods, some differences are significant by chance. Treat
-`{DEFAULT_SORT_METRIC}` as the primary metric and the others as exploratory.
+`{main_name}` as the primary metric and the others as exploratory.
 """
 
 
@@ -382,7 +392,7 @@ def make_methodology_sections(settings: ScoringSettings, dataset_names: T.Sequen
 
     Args:
         dataset_names: The configured datasets, whose reference windows the text gives.
-        shown_metrics: The metrics whose descriptions the text lists.
+        shown_metrics: The metrics whose descriptions the text lists, and the main metric.
 
     Raises:
         ValueError: See `check_described_settings`.
@@ -399,7 +409,7 @@ def make_methodology_sections(settings: ScoringSettings, dataset_names: T.Sequen
         MethodologySection(INTERVALS_SECTION, "Confidence intervals",
                            _make_intervals_markdown(settings)),
         MethodologySection(COMPARISONS_SECTION, "Comparing methods",
-                           _make_comparisons_markdown(settings)),
+                           _make_comparisons_markdown(settings, shown_metrics.main_name)),
         MethodologySection(CLASS_DISCRIMINATION_SECTION, "How well a class is told apart",
                            _CLASS_DISCRIMINATION_MARKDOWN),
         MethodologySection("split-use", "Splits that a model used", _SPLIT_USE_MARKDOWN),

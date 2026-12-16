@@ -15,7 +15,19 @@ import pandas as pd
 
 from irap_data.metadata import load_irap_metadata
 
-from ..bootstrap import BootstrapInterval, compare_methods, compute_bootstrap_intervals
+from ..baselines import (
+    PRIOR_METHOD_NAME,
+    PRIOR_RANDOM_METHOD_NAME,
+    compute_class_prior,
+    make_prior_predictions,
+    make_prior_random_predictions,
+)
+from ..bootstrap import (
+    BootstrapInterval,
+    check_metrics_can_be_resampled,
+    compare_methods,
+    compute_bootstrap_intervals,
+)
 from ..ensembling import MEMBER_COMBINATIONS, ensemble_predictions
 from ..evaluation import (
     MISSING_ATTRIBUTE_POLICIES,
@@ -33,6 +45,7 @@ from ..evaluation_sets import (
     SHARED_EVALUATION_SET_NAMES,
     EvaluationSet,
     MissingSegmentPolicy,
+    get_full_set,
     get_model_compatible_set,
     get_shared_evaluation_sets,
     select_evaluation_sets,
@@ -44,7 +57,13 @@ from ..metric_names import (
     parse_metric_name,
 )
 from ..metrics import MetricValues, map_metric_values
-from ..prediction_io import copy_predictions_with_dataset, read_predictions, write_predictions
+from ..prediction_io import (
+    copy_predictions_with_fields,
+    make_prediction_file_name,
+    read_prediction_header,
+    read_predictions,
+    write_predictions,
+)
 from ..predictions import (
     ModelInfo,
     Predictions,
@@ -53,6 +72,7 @@ from ..predictions import (
     get_common_dataset_and_split,
 )
 from ..reports import coding_tables, evaluation_report
+from ..sequence_blocks import DEFAULT_MAX_BLOCK_LENGTH_M
 
 
 # Helpers ##########################################################################################
@@ -161,13 +181,14 @@ def run_validate(args: argparse.Namespace) -> None:
 def _score(predictions: Predictions, evaluation_set: EvaluationSet, *, null_policy: NullPolicy,
            missing_attribute_policy: MissingAttributePolicy,
            missing_segment_policy: MissingSegmentPolicy, metric_names: T.Sequence[str],
-           num_resamples: int, confidence: float, seed: int) -> EvaluationResult:
+           max_block_length_m: float, num_resamples: int, confidence: float,
+           seed: int) -> EvaluationResult:
     """Score predictions, with bootstrap intervals of the model if `num_resamples` > 0."""
     result = evaluate_predictions(
         predictions, evaluation_set, null_policy=null_policy,
         missing_attribute_policy=missing_attribute_policy,
         missing_segment_policy=missing_segment_policy,
-        metric_names=metric_names)
+        metric_names=metric_names, max_block_length_m=max_block_length_m)
     if result.missing_attributes:
         print(f"Model {result.model.label!r}, {evaluation_set.name} set: scored as invalid, since"
               f" not predicted: {', '.join(result.missing_attributes)}.")
@@ -254,6 +275,14 @@ def run_evaluate(args: argparse.Namespace) -> None:
     file_metric_names = [_get_file_metric_names(args.metric_names, path, p)
                          for path, p in zip(args.files, predictions_seq, strict=True)]
     _check_table_metrics(args.table_metrics, file_metric_names)
+    if args.bootstrap:
+        try:
+            check_metrics_can_be_resampled(n for names in file_metric_names for n in names)
+        except ValueError as e:
+            raise ValueError(f"--bootstrap: {e}") from e
+    if args.write_review_curves and all(p.output_kind == "hard" for p in predictions_seq):
+        raise ValueError("--write-review-curves: every file has hard predictions, which have no"
+                         " review curves.")
     metadata = load_irap_metadata(args.metadata_dir)
     for predictions in predictions_seq:
         check_split_names(predictions.header.model, metadata.splits)
@@ -262,7 +291,8 @@ def run_evaluate(args: argparse.Namespace) -> None:
     model_compatible_set_f = functools.cache(functools.partial(get_model_compatible_set, metadata))
     score = functools.partial(
         _score, null_policy=args.null_policy, missing_attribute_policy=args.missing_attribute_policy,
-        missing_segment_policy=args.missing_segment_policy, num_resamples=args.bootstrap,
+        missing_segment_policy=args.missing_segment_policy,
+        max_block_length_m=args.max_block_length_m, num_resamples=args.bootstrap,
         confidence=args.confidence, seed=args.seed)
     results = [
         score(predictions, evaluation_set, metric_names=metric_names)
@@ -294,7 +324,11 @@ def run_evaluate(args: argparse.Namespace) -> None:
                   f" them.")
 
     evaluation_report.write_evaluation_reports(results, args.out, table_metrics=args.table_metrics,
-                                               method_average_tables=method_average_tables)
+                                               method_average_tables=method_average_tables,
+                                               write_review_curves=args.write_review_curves)
+    if args.write_review_curves and (hard := [r.model.label for r in results
+                                              if r.output_kind == "hard"]):
+        print(f"No review curves of the hard predictions of {sorted(set(hard))}.")
     metric = args.table_metrics[0]
     evaluation_set_tables = evaluation_report.to_evaluation_set_tables(
         evaluation_report.to_long_table(results), [metric])
@@ -333,7 +367,8 @@ def run_compare(args: argparse.Namespace) -> None:
                              f" the {args.set} set{hint}.")
 
     def evaluate_models(method_name: str) -> list[EvaluationResult]:
-        return [evaluate_predictions(p, evaluation_set, null_policy="first_class")
+        return [evaluate_predictions(p, evaluation_set, null_policy="first_class",
+                                     max_block_length_m=args.max_block_length_m)
                 for p in predictions_seq if p.header.model.method_name == method_name]
 
     models_a, models_b = evaluate_models(args.a), evaluate_models(args.b)
@@ -341,7 +376,8 @@ def run_compare(args: argparse.Namespace) -> None:
                                   seed=args.seed, confidence=args.confidence)
     _print_table(f"a = {args.a} ({len(models_a)} models), b = {args.b} ({len(models_b)} models),"
                  f" {dataset}/{split}, {args.set} set, {evaluation_set.num_segments} segments,"
-                 f" {len(evaluation_set.sequence_ids)} road sequences, {args.bootstrap} resamples,"
+                 f" {evaluation_set.segment_placement.num_sequences} road sequences in"
+                 f" {models_a[0].num_blocks} blocks, {args.bootstrap} resamples,"
                  f" {args.confidence:.0%} intervals",
                  evaluation_report.to_comparison_table(models_a, models_b, differences))
     for result in (models_a[0], models_b[0]):  # The models of a method use the same splits.
@@ -365,13 +401,63 @@ def run_ensemble(args: argparse.Namespace) -> None:
           f" {_format_names(ensemble.header.model.other_training_datasets)}) to {args.output}.")
 
 
-def run_set_dataset(args: argparse.Namespace) -> None:
-    if len({path.name for path in args.files}) < len(args.files):
-        raise ValueError("Two files have the same name, so their copies would collide.")
-    for path in args.files:
-        target = args.output_dir / path.name
-        copy_predictions_with_dataset(path, target, args.to, expected_dataset=args.from_)
+def _copy_prediction_files(sources: T.Sequence[Path], targets: T.Sequence[Path],
+                           copy: T.Callable[[Path, Path], None], shared_property: str) -> None:
+    """Copy each prediction file to its target with `copy`, after checking that no two targets
+    are the same, which two sources with the same `shared_property`, e.g. 'name', would give."""
+    if len(set(targets)) < len(targets):
+        raise ValueError(f"Two files have the same {shared_property}, so their copies would have"
+                         f" the same name.")
+    for source, target in zip(sources, targets, strict=True):
+        copy(source, target)
         print(f"Wrote {target}.")
+
+
+def run_set_dataset(args: argparse.Namespace) -> None:
+    _copy_prediction_files(
+        args.files, [args.output_dir / path.name for path in args.files],
+        lambda source, target: copy_predictions_with_fields(
+            source, target, {"dataset": args.to}, expected={"dataset": args.from_}),
+        "name")
+
+
+def run_set_method(args: argparse.Namespace) -> None:
+    _copy_prediction_files(
+        args.files,
+        [args.output_dir / make_prediction_file_name(args.method_name, header.model.seed,
+                                                     header.split)
+         for header in map(read_prediction_header, args.files)],
+        lambda source, target: copy_predictions_with_fields(source, target, {
+            "method_name": args.method_name,
+            **({} if args.method_display_name is None
+               else {"method_display_name": args.method_display_name})}),
+        "seed and split")
+
+
+def run_baselines(args: argparse.Namespace) -> None:
+    if args.num_prior_random_models < 1:
+        raise ValueError(f"--num-prior-random-models must be at least 1, got"
+                         f" {args.num_prior_random_models}.")
+    metadata = load_irap_metadata(args.metadata_dir)
+    prior = compute_class_prior(metadata, args.dataset, args.class_pseudo_count)
+    segment_ids = get_full_set(metadata, args.dataset, args.split).segment_ids
+    for note in prior.describe_gaps():
+        print(note)
+    if prior.get_classes_without_training_segments() and prior.class_pseudo_count == 0:
+        print("--class-pseudo-count gives them a positive probability.")
+
+    def write(predictions: Predictions) -> None:
+        model = predictions.header.model
+        write_predictions(args.output_dir / make_prediction_file_name(
+            model.method_name, model.seed, args.split), predictions)
+
+    write(make_prior_predictions(prior, args.split, segment_ids))
+    for seed in range(args.num_prior_random_models):
+        write(make_prior_random_predictions(prior, args.split, segment_ids, seed))
+    print(f"Wrote the prior {PRIOR_METHOD_NAME!r} and {args.num_prior_random_models} models"
+          f" of {PRIOR_RANDOM_METHOD_NAME!r} (seeds 0 to {args.num_prior_random_models - 1})"
+          f" for the {len(segment_ids)} segments of the full set of {args.dataset}/{args.split}"
+          f" to {args.output_dir}.")
 
 
 def run_export_coding_table(args: argparse.Namespace) -> None:
@@ -401,6 +487,13 @@ def _add_scoring_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, default=0, help="Bootstrap seed. Default: 0.")
     parser.add_argument("--confidence", type=float, default=0.95,
                         help="Confidence level of the intervals. Default: 0.95.")
+    parser.add_argument("--max-block-length-m", type=float, default=DEFAULT_MAX_BLOCK_LENGTH_M,
+                        metavar="METRES",
+                        help=f"The maximum length of the sequence blocks that the bootstrap"
+                             f" resamples: each sequence piece, a part of a road sequence between"
+                             f" long gaps, is split into the fewest blocks of equal length up to"
+                             f" this length, and inf keeps whole sequence pieces."
+                             f" Default: {DEFAULT_MAX_BLOCK_LENGTH_M:g}.")
 
 
 def make_argument_parser() -> argparse.ArgumentParser:
@@ -429,15 +522,17 @@ def make_argument_parser() -> argparse.ArgumentParser:
                                " the in-split offsets in the file headers.")
     evaluate.add_argument("--bootstrap", type=int, default=0, metavar="NUM_RESAMPLES",
                           help="Number of bootstrap resamples for confidence intervals. The"
-                               " intervals of a model cover the road sequences, those of a method"
+                               " intervals of a model cover the sequence blocks, those of a method"
                                " with several models also the spread of its models."
                                " Default: 0 (no intervals).")
     evaluate.add_argument("--metric-names", nargs="+", default=None, metavar="METRIC",
-                          help="Metrics to compute, e.g. amF1 aminR totnc_{R>0}, with the"
+                          help="Metrics to compute, e.g. amF1 aminR totnc_{R>0} aMRP80 amJ,"
+                               " with the"
                                " per-attribute values of their averages (prefix a) and totals"
                                " (prefix tot) over attributes (see irap_evaluation.metric_names)."
                                " Quote names with {}, < or >. The metrics of distributions need"
-                               " probs files. Default: for each file, the metrics of the iRAP"
+                               " probs files. AUROC metrics, e.g. amAUROC, have no bootstrap"
+                               " intervals. Default: for each file, the metrics of the iRAP"
                                " protocol for its output kind and, for probs files, aMRP90"
                                " (irap_evaluation.get_default_metric_names).")
     evaluate.add_argument("--table-metrics", nargs="+", default=[IRAP_MAIN_METRIC],
@@ -467,12 +562,16 @@ def make_argument_parser() -> argparse.ArgumentParser:
                                " each model is scored on its own segments and no means over the"
                                " models of a method are written (see"
                                " irap_evaluation.evaluation.NullPolicy). Default: first_class.")
+    evaluate.add_argument("--write-review-curves", action="store_true",
+                          help="Also write the review curve of each attribute of each probs file,"
+                               " with mF1 over the labeled classes, as"
+                               " review_curves_<dataset>_<split>_<set>.csv.")
     _add_scoring_arguments(evaluate)
     evaluate.set_defaults(run=run_evaluate)
 
     compare = commands.add_parser(
         "compare", help="Compare two methods, each with one or more models, on the full set or"
-                        " the reference set, with a bootstrap over road sequences and the spread"
+                        " the reference set, with a bootstrap over sequence blocks and the spread"
                         " of the models. Invalid attribute predictions are scored with the null"
                         " policy first_class.")
     compare.add_argument("metadata_dir", type=Path)
@@ -551,6 +650,43 @@ def make_argument_parser() -> argparse.ArgumentParser:
                              help="The directory of the copies, which keep the file names."
                                   " Existing files are not overwritten.")
     set_dataset.set_defaults(run=run_set_dataset)
+
+    set_method = commands.add_parser(
+        "set-method", help="Copy prediction files with another method name, and optionally"
+                           " another method display name, in their headers. The copies are named"
+                           " <method>[_seed<seed>].<split>.predictions.parquet.")
+    set_method.add_argument("files", nargs="+", type=Path)
+    set_method.add_argument("--method-name", required=True, help="The new method name.")
+    set_method.add_argument("--method-display-name", default=None,
+                            help="The new method display name. Default: that of each file.")
+    set_method.add_argument("-o", "--output-dir", type=Path, required=True,
+                            help="The directory of the copies. Existing files are not"
+                                 " overwritten.")
+    set_method.set_defaults(run=run_set_method)
+
+    baselines = commands.add_parser(
+        "baselines", help=f"Write the prediction files of the uninformed baselines of a split, from"
+                          f" the class frequencies of the training split, without images: the"
+                          f" method {PRIOR_METHOD_NAME}, a probs file with the frequencies as the"
+                          f" distribution of every segment, and the method"
+                          f" {PRIOR_RANDOM_METHOD_NAME}, hard files with classes drawn from the"
+                          f" frequencies, one per seed. They predict the segments of the full set"
+                          f" of the split. set-method renames them.")
+    baselines.add_argument("metadata_dir", type=Path, help="Metadata directory of the release.")
+    baselines.add_argument("--dataset", required=True,
+                           help="The dataset, a key of irap_data.DATASET_PRESETS, e.g."
+                                " iRAP-Vietnam-2026-12-13.")
+    baselines.add_argument("--split", required=True, help="The predicted split, e.g. test.")
+    baselines.add_argument("-o", "--output-dir", type=Path, required=True,
+                           help="The directory of the files, which overwrite existing ones.")
+    baselines.add_argument("--num-prior-random-models", type=int, default=100,
+                           help="The number of prior-random models, with the seeds 0, 1, …."
+                                " Default: 100.")
+    baselines.add_argument("--class-pseudo-count", type=float, default=0.0,
+                           help="A number added to the training support of every class before"
+                                " normalizing, e.g. 1, so that a class without training segments"
+                                " gets a positive probability. Default: 0.")
+    baselines.set_defaults(run=run_baselines)
     return parser
 
 

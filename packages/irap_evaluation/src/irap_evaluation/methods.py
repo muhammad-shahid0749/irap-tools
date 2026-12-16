@@ -101,7 +101,8 @@ def group_models_by_method(
 
 def check_results_are_comparable(result_a: EvaluationResult, result_b: EvaluationResult) -> None:
     """Check that two results can be averaged or compared: they are scored on the same segments,
-    road sequences and attributes, with the same null policy.
+    with the same placement along the road sequences (`EvaluationSet.segment_placement`), on the
+    same attributes, and with the same null policy and maximum block length.
 
     Raises:
         ValueError: If they differ, or use `null_policy='exclude'` with invalid attribute
@@ -109,10 +110,14 @@ def check_results_are_comparable(result_a: EvaluationResult, result_b: Evaluatio
     """
     set_a, set_b = result_a.evaluation_set, result_b.evaluation_set
     label_a, label_b = result_a.model.label, result_b.model.label
-    if (set_a.segment_ids, set_a.segment_sequence_ids) != \
-            (set_b.segment_ids, set_b.segment_sequence_ids):
+    if (set_a.segment_ids != set_b.segment_ids
+            or set_a.segment_placement != set_b.segment_placement):
         raise ValueError(f"{label_a!r} and {label_b!r} are on different segments. Compare them on"
                          f" the reference set, which is the same for every method.")
+    if result_a.max_block_length_m != result_b.max_block_length_m:
+        raise ValueError(f"{label_a!r} and {label_b!r} have sequence blocks of different maximum"
+                         f" lengths: {result_a.max_block_length_m:g} m and"
+                         f" {result_b.max_block_length_m:g} m.")
     if result_a.attributes != result_b.attributes:
         raise ValueError(f"{label_a!r} and {label_b!r} score different attributes:"
                          f" {sorted(set(result_a.attributes) ^ set(result_b.attributes))}.")

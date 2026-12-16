@@ -1,24 +1,33 @@
-"""The Models page (the list of models with the upload form and the form that creates an ensemble
-of selected models), and the endpoints for uploading and downloading prediction files."""
+"""The Models page (the list of models with the upload form, the form that creates an ensemble of
+selected models, and the panel that adds the baselines of a dataset), and the endpoints for
+uploading and downloading prediction files."""
 
 import dataclasses as dc
 import functools
 import typing as T
 from pathlib import Path
 
+import irap_evaluation as ie
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
+from irap_data.metadata import TRAINING_SPLIT
 from nicegui import app, run, ui
 
 from ..accounts import can_write
 from ..archive import ModelArchive, get_download_file_name
+from ..baseline_models import (
+    CLASS_PSEUDO_COUNT,
+    NUM_PRIOR_RANDOM_MODELS,
+    prepare_baselines,
+)
 from ..components.account_sessions import AccountSessions
-from ..components.changes import store_model_update
+from ..components.changes import store_model_update, store_model_updates
 from ..components.downloads import PARQUET_MEDIA_TYPE
 from ..components.ensemble_form import EnsembleForm
 from ..components.formatting import make_code_spans_html
 from ..components.models_table import (
     MODEL_CHECKBOX_CHANGE_HANDLER,
+    MODELS_TABLE_LEGEND,
     make_check_models_js,
     make_models_table_html,
 )
@@ -27,11 +36,17 @@ from ..components.native_controls import (
     create_native_button,
     create_native_input,
     create_native_select,
+    create_native_textarea,
     set_native_button_enabled,
     set_native_input_placeholder,
     set_status,
 )
-from ..components.page_frame import create_page_frame, create_write_permission_panel
+from ..components.page_frame import (
+    PREDICTION_FORMAT_URL,
+    create_collapsible_panel,
+    create_page_frame,
+    create_write_permission_panel,
+)
 from ..components.routes import (
     MODELS_PAGE_PATH,
     PREDICTIONS_DOWNLOAD_PATH,
@@ -43,6 +58,7 @@ from ..components.routes import (
 from ..components.view_queries import select_matching_names
 from ..database import NotFoundError
 from ..datasets import DatasetContext
+from ..header_fields import HEADER_FIELDS, format_header_texts, parse_header_edits
 from ..model_listing import MethodGroup, ModelSummary, summarize_models_by_method
 from ..scoring_worker import ScoringWorker
 from ..uploads import (
@@ -90,6 +106,7 @@ class _UploadFormState:
             when it is uploaded until a check takes it.
         is_uploading: Whether the latest upload is in progress.
         is_checking: Whether an upload is being checked and stored after a click on Add.
+        headers: The headers of the latest upload, read for the header inputs, or none.
     """
 
     upload_id: int | None = None
@@ -100,13 +117,22 @@ class _UploadFormState:
     description: str = ""
     method_display_name: str = ""
     seed_text: str = ""
+    headers: list[ie.PredictionHeader] = dc.field(default_factory=list)
+    header_texts: dict[str, str] = dc.field(default_factory=dict)
+    initial_header_texts: dict[str, str] = dc.field(default_factory=dict)
+    differing_header_fields: frozenset[str] = frozenset()
 
 
-def _make_method_display_name_placeholder(archive: ModelArchive, upload_path: Path,
-                                          file_name: str) -> str:
-    """Make the placeholder of the method display name input for an upload, with the display
-    name that a blank input keeps (`ModelArchive.get_inherited_method_display_name`)."""
-    headers = read_upload_headers(upload_path, file_name=file_name)
+def _make_prediction_format_link_html(text: str) -> str:
+    """Make a link to the specification of prediction files, opened in a new tab."""
+    return f'<a href="{PREDICTION_FORMAT_URL}" target="_blank" rel="noopener">{text}</a>'
+
+
+def _make_method_display_name_placeholder(archive: ModelArchive,
+                                          headers: T.Sequence[ie.PredictionHeader]) -> str:
+    """Make the placeholder of the method display name input for an upload with these headers,
+    with the display name that a blank input keeps
+    (`ModelArchive.get_inherited_method_display_name`)."""
     return f"blank: {archive.get_inherited_method_display_name(headers) or 'none'}"
 
 
@@ -130,20 +156,48 @@ def _create_upload_form(archive: ModelArchive,
             form.upload_path.unlink(missing_ok=True)
             form.upload_path = None
 
-    async def show_inherited_method_display_name(upload_path: Path, upload_id: int,
-                                                 file_name: str) -> None:
-        """Show the method display name that a blank input keeps as the input's placeholder.
-        It shows none if the headers cannot be read, e.g. of an invalid file, since Add then
-        reports why."""
+    def set_upload_headers(headers: list[ie.PredictionHeader]) -> None:
+        """Fill the header inputs from the headers of an upload, or clear them for none, and
+        show the fields that differ among the files of an archive."""
+        texts, differing_fields = (format_header_texts(headers) if headers
+                                   else ({}, frozenset()))
+        form.headers, form.differing_header_fields = headers, differing_fields
+        form.initial_header_texts, form.header_texts = texts, dict(texts)
+        header_inputs.refresh()
+
+    async def show_upload_headers(upload_path: Path, upload_id: int, file_name: str) -> None:
+        """Fill the header inputs from the uploaded file, and show the method display name that
+        a blank input keeps. It shows nothing if the headers cannot be read, e.g. of an invalid
+        file, since Add then reports why."""
         client = ui.context.client
         try:
-            placeholder = await run.io_bound(_make_method_display_name_placeholder, archive,
-                                             upload_path, file_name)
+            headers = await run.io_bound(read_upload_headers, upload_path, file_name=file_name)
         except (OSError, ValueError):  # Also irap_evaluation.PredictionFormatError.
             return
         # None if the server is stopping.
+        if headers is not None and form.upload_id == upload_id and not client.is_deleted:
+            set_upload_headers(headers)
+            await update_method_display_name_placeholder()
+
+    async def update_method_display_name_placeholder() -> None:
+        """Show the method display name that a blank input keeps as the input's placeholder, for
+        the edited headers, none if an edit is invalid, since Add then reports why."""
+        upload_id, client = form.upload_id, ui.context.client
+        try:
+            edits = parse_header_edits(form.header_texts, form.initial_header_texts)
+            headers = [ie.replace_header_fields(h, **edits) for h in form.headers]
+            placeholder = await run.io_bound(_make_method_display_name_placeholder, archive,
+                                             headers)
+        except ValueError:  # Also irap_evaluation.PredictionFormatError.
+            placeholder = ""
+        # None if the server is stopping.
         if placeholder is not None and form.upload_id == upload_id and not client.is_deleted:
             set_native_input_placeholder(display_name_input, placeholder)
+
+    async def on_header_text_changed(name: str, text: str) -> None:
+        form.header_texts[name] = text
+        if form.headers:
+            await update_method_display_name_placeholder()
 
     def update_add_button() -> None:
         set_native_button_enabled(add_button, not (form.is_uploading or form.is_checking))
@@ -152,6 +206,7 @@ def _create_upload_form(archive: ModelArchive,
         if status["status"] == "uploading":
             remove_pending_upload()
             form.upload_id, form.is_uploading = status["upload_id"], True
+            set_upload_headers([])
             update_add_button()
             set_native_input_placeholder(display_name_input, "")
             set_status(status_label, f"Uploading {status['file_name']}…")
@@ -168,8 +223,7 @@ def _create_upload_form(archive: ModelArchive,
             form.upload_path, form.file_name = upload_path, status["file_name"]
             set_status(status_label, f"{form.file_name} is uploaded. Click Add to check and"
                                      f" store it.")
-            await show_inherited_method_display_name(upload_path, form.upload_id,
-                                                     form.file_name)
+            await show_upload_headers(upload_path, form.upload_id, form.file_name)
         else:
             set_status(status_label, f"The upload failed: {status.get('message', status)}",
                        is_error=True)
@@ -192,6 +246,7 @@ def _create_upload_form(archive: ModelArchive,
         try:
             actor = get_actor()
             seed = parse_seed(form.seed_text)
+            header_edits = parse_header_edits(form.header_texts, form.initial_header_texts)
         except ValueError as e:
             set_status(status_label, str(e), is_error=True)
             return
@@ -219,7 +274,8 @@ def _create_upload_form(archive: ModelArchive,
                                   missing_segment_policy=worker.settings.missing_segment_policy,
                                   seed=seed, description=parse_optional_text(form.description),
                                   method_display_name=parse_optional_text(
-                                      form.method_display_name)),
+                                      form.method_display_name),
+                                  header_edits=header_edits),
                 "Upload of", archive=archive, worker=worker, submitter=actor,
                 status_label=status_label)
         finally:
@@ -238,13 +294,12 @@ def _create_upload_form(archive: ModelArchive,
 
     with ui.element("section").classes("panel"):
         ui.label(_UPLOAD_FORM_TITLE).classes("section-title")
-        ui.html(make_code_spans_html(
-            "A `.predictions.parquet` file in the `irap_evaluation` format, whose header gives"
-            " the dataset, split, method, seed and training splits, or a `.zip` archive with"
-            " one such file per split of one model, stored only if all are accepted. A file"
-            " without a seed needs one in the Seed field, also for a method's only model. A file"
-            " of a split that the model already has replaces its file, which is deleted"
-            " permanently."),
+        ui.html(f"A {_make_prediction_format_link_html('prediction file')}" + make_code_spans_html(
+            " (`.predictions.parquet`), or a `.zip` archive with one file per split of one model."
+            " The file header names the dataset, split, method and seed. A file without a seed"
+            " needs one in the Seed field. A file of a split that the model already has replaces"
+            " its file, which is deleted permanently. An archive is stored only if all its files"
+            " are accepted."),
             sanitize=False).classes("muted")
         with ui.element("div").classes("form-row"):
             create_file_upload_input("File", UPLOAD_PATH, ".parquet,.zip",
@@ -258,6 +313,105 @@ def _create_upload_form(archive: ModelArchive,
                                 placeholder="blank: keep the model's", size=40)
             add_button = create_native_button("Add", on_add_clicked)
         status_label = ui.label().classes("muted")
+
+        @ui.refreshable
+        def header_inputs() -> None:
+            with create_collapsible_panel("Header fields"):
+                ui.html(f"The file's {_make_prediction_format_link_html('JSON header')}."
+                        f" Unchanged fields keep the file's values. Lists are comma-separated,"
+                        f" 'unknown' if unknown, empty for none.",
+                        sanitize=False).classes("muted")
+                if form.differing_header_fields:
+                    differing = ", ".join(f.label.lower() for f in HEADER_FIELDS.values()
+                                          if f.name in form.differing_header_fields)
+                    ui.label(f"The files differ in {differing}. Left empty, such a field keeps"
+                             f" each file's value, and 'none' empties it in all.").classes("error")
+                def get_placeholder(name: str) -> str:
+                    # An empty input keeps the files' values only if it starts empty
+                    # (`parse_header_edits`).
+                    return "none" if form.initial_header_texts.get(name) else "from the files"
+
+                with ui.element("div").classes("form-row"):
+                    for field in HEADER_FIELDS.values():
+                        if not field.is_json:
+                            create_native_input(
+                                field.label, form.header_texts.get(field.name, ""),
+                                functools.partial(on_header_text_changed, field.name),
+                                placeholder=get_placeholder(field.name), size=30)
+                # Below the others, since they are wider.
+                for field in HEADER_FIELDS.values():
+                    if field.is_json:
+                        create_native_textarea(
+                            f"{field.label} (JSON)", form.header_texts.get(field.name, ""),
+                            functools.partial(on_header_text_changed, field.name),
+                            placeholder=get_placeholder(field.name), num_rows=4,
+                            num_columns=60)
+        header_inputs()
+
+
+def _create_baselines_panel(archive: ModelArchive,
+                            dataset_contexts: T.Mapping[str, DatasetContext],
+                            worker: ScoringWorker, get_actor: T.Callable[[], str],
+                            on_added: T.Callable[[], T.Awaitable[None]]) -> None:
+    """Create the collapsed panel that adds the baselines of a dataset
+    (`baseline_models.prepare_baselines`), or replaces them, after the user confirms the
+    replaced files.
+
+    Args:
+        get_actor: Returns the name of the signed-in account that can write, or raises
+            `ValueError`.
+        on_added: Awaited after the baselines are stored, e.g. to show them in the table.
+    """
+    selected_dataset = next(iter(dataset_contexts), "")
+
+    def set_dataset(name: str) -> None:
+        nonlocal selected_dataset
+        selected_dataset = name
+
+    async def on_add_clicked() -> None:
+        try:
+            actor = get_actor()
+        except ValueError as e:
+            set_status(status_label, str(e), is_error=True)
+            return
+        context = dataset_contexts[selected_dataset]
+        client = ui.context.client
+        set_status(status_label, f"Making the baselines of {context.name}…")
+        set_native_button_enabled(add_button, False)
+        try:
+            added = await store_model_updates(
+                functools.partial(prepare_baselines, archive, context,
+                                  missing_segment_policy=worker.settings.missing_segment_policy),
+                lambda _: f"Baselines on {context.name}", archive=archive, worker=worker,
+                submitter=actor, status_label=status_label)
+        finally:
+            if not client.is_deleted:
+                set_native_button_enabled(add_button, True)
+        if added is None or client.is_deleted:  # Refused, or the server is stopping.
+            return
+        if not added:  # Cancelled.
+            set_status(status_label, "The baselines are not stored.")
+            return
+        num_models = len({s.model.id for s in added})
+        splits = ", ".join(dict.fromkeys(s.split for s in added))
+        set_status(status_label, f"Added {num_models} models on the splits {splits}. They are"
+                                 f" scored in the background.")
+        await on_added()
+
+    with create_collapsible_panel("Add baselines"):
+        ui.label(f"Uninformed baselines, made from the class frequencies of the"
+                 f" {TRAINING_SPLIT} split without images: {ie.PRIOR_METHOD_NAME} predicts the"
+                 f" frequencies as the distribution of every segment, and each of the"
+                 f" {NUM_PRIOR_RANDOM_MODELS} {ie.PRIOR_RANDOM_METHOD_NAME} models a class drawn"
+                 f" from them. The class pseudo count is {CLASS_PSEUDO_COUNT:g}. They predict"
+                 f" the full sets of the labeled splits but {TRAINING_SPLIT}. Adding them again,"
+                 f" e.g. after the labels have changed, replaces their files, which are deleted"
+                 f" permanently.").classes("muted")
+        with ui.element("div").classes("form-row items-center"):
+            create_native_select("Dataset", {n: n for n in dataset_contexts}, selected_dataset,
+                                 set_dataset)
+            add_button = create_native_button("Add", on_add_clicked)
+            status_label = ui.label().classes("muted")
 
 
 @dc.dataclass(frozen=True)
@@ -431,6 +585,8 @@ def register_models_pages(archive: ModelArchive,
                     if can_write(account) else None)
             if form is not None:
                 form.set_models(_list_group_models(dataset_to_all_groups))
+                _create_baselines_panel(archive, dataset_contexts, worker,
+                                        sessions.require_writer_name, reload)
             with models_panel:
                 ui.label("Models").classes("section-title")
                 with ui.element("div").classes("form-row"):
@@ -445,8 +601,5 @@ def register_models_pages(archive: ModelArchive,
                                              ).classes("model-selection")
                         create_native_button("Unselect shown", lambda: select_shown(False)
                                              ).classes("model-selection")
-                ui.label("A method name opens the Method page with the scores of all its models."
-                         " A ✓ opens the Model page with the scores of the split's prediction file."
-                         " Hover over it for the file details. Below it: whether the model used"
-                         " the split for training or early stopping.").classes("muted")
+                ui.label(MODELS_TABLE_LEGEND).classes("muted")
                 show_tables()

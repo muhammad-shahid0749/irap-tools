@@ -1,11 +1,23 @@
 """Tests of `irap_data.reports.statistics`."""
 
+import dataclasses as dc
 import json
 
 import pytest
 
 from irap_data.metadata import MetaFiles, load_irap_metadata
-from irap_data.reports.statistics import compute_dataset_statistics
+from irap_data.reports.statistics import compute_dataset_statistics, compute_road_length_m
+
+
+def test_road_length_is_the_span_of_the_segments(metadata):
+    # S1..S3 span 20..80 m of r0. "X" is in no road sequence and has no road data, and a
+    # repeated segment counts once.
+    assert compute_road_length_m(["S1", "S3", "S2", "S3", "X"], metadata) == pytest.approx(60)
+    # S1..S4 between S0 and S5 are not selected, so S0 and S5 count 20 m each. T0, in no road
+    # sequence here, is a sequence of its own of 20 m.
+    road_id_to_segment_id_sequence = {"r0": metadata.road_id_to_segment_id_sequence["r0"]}
+    alone = dc.replace(metadata, road_id_to_segment_id_sequence=road_id_to_segment_id_sequence)
+    assert compute_road_length_m(["S0", "S5", "T0"], alone) == pytest.approx(60)
 
 
 @pytest.mark.usefixtures("presets_with_fixture_attributes")

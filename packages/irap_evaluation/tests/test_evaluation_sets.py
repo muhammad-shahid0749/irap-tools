@@ -31,10 +31,8 @@ def test_evaluation_sets_are_nested(metadata, reference_set, full_set):
     assert full_set.num_segments == NUM_ROADS * ROAD_LENGTH
     assert (set(reference_set.segment_ids) <= set(model_compatible_set.segment_ids)
             <= set(full_set.segment_ids))
-    assert reference_set.sequence_ids == tuple(f"road{r}" for r in range(NUM_ROADS))
-    np.testing.assert_array_equal(
-        np.array(reference_set.sequence_ids)[reference_set.segment_sequence_indices],
-        reference_set.segment_sequence_ids)
+    assert (sorted(set(reference_set.segment_placement.sequence_ids))
+            == [f"road{r}" for r in range(NUM_ROADS)])
 
 
 def test_model_compatible_set_keeps_in_split_offsets_in_the_split(metadata):
@@ -192,12 +190,39 @@ def test_sets_without_labels_are_left_out(metadata, reference_set, full_set):
                                without_labels(model_compatible_set))
 
 
-def test_subsets_keep_their_road_sequences(reference_set, predictions):
-    is_selected = np.isin(reference_set.segment_sequence_ids, ["road1", "road3"])
+def test_evaluation_sets_place_their_segments(reference_set, predictions):
+    # Roads of 15 segments of 20 m, 300 m, of which the reference set (offsets -4 to 0) leaves
+    # out the first 4 segments.
+    placement = reference_set.segment_placement
+    np.testing.assert_array_equal(placement.sequence_piece_positions_m[:11],
+                                  20 * np.arange(4, 15) + 10)
+    assert (placement.sequence_piece_lengths_m == 300).all()
+    assert (placement.sequence_piece_indices == 0).all()
+    # 3 blocks of 100 m per road.
+    result = evaluate_predictions(predictions, reference_set, max_block_length_m=100)
+    assert (result.max_block_length_m, result.num_blocks) == (100, 3 * NUM_ROADS)
+    # One block per road of 300 m by default.
+    assert evaluate_predictions(predictions, reference_set).num_blocks == NUM_ROADS
+    with pytest.raises(ValueError, match="must be positive"):
+        evaluate_predictions(predictions, reference_set, max_block_length_m=0)
+    with pytest.raises(ValueError, match="its placement 10"):
+        dc.replace(reference_set, segment_placement=placement.select_segments(np.arange(10)))
+    # The fingerprint covers the placement.
+    moved = dc.replace(placement, sequence_piece_positions_m=placement.sequence_piece_positions_m
+                       + 1)
+    assert (dc.replace(reference_set, segment_placement=moved).fingerprint
+            != reference_set.fingerprint)
+
+
+def test_subsets_keep_their_placement(reference_set, predictions):
+    is_selected = np.isin(reference_set.segment_placement.sequence_ids, ["road1", "road3"])
     subset = select_evaluation_subset(reference_set, is_selected, "roads 1 and 3")
     assert subset.name == "roads 1 and 3"
     assert subset.context_offsets == reference_set.context_offsets
-    assert subset.sequence_ids == ("road1", "road3")
+    assert subset.segment_placement == reference_set.segment_placement.select_segments(
+        np.flatnonzero(is_selected))
+    assert subset.segment_placement.get_sequence_blocks(100)[0] == tuple(
+        (r, 0, b) for r in ("road1", "road3") for b in range(3))
     np.testing.assert_array_equal(subset.class_indices["Curvature"],
                                   reference_set.class_indices["Curvature"][is_selected])
     result = evaluate_predictions(predictions, subset)

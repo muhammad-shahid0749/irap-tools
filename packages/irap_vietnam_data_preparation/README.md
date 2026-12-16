@@ -67,7 +67,7 @@ python extract_images.py $DATA_DIR --ignore-duplicates
 ### 3. Parse the coding tables
 
 ```bash
-python parse_coding_tables.py $DATA_DIR
+python parse_coding_tables.py $DATA_DIR --roadside-fill-as-missing
 ```
 
 A coding table is an Excel sheet with one row per 20 m segment, for example:
@@ -86,6 +86,7 @@ Writes one row per segment to `_work/rows.parquet` and a summary to `_work/parse
 
 - The docstring of `parse_coding_tables.py` lists the rules for dropped rows. Of the rows with the same `seg_id`, the one with the most coded attributes is kept, and the first one in a tie.
 - An attribute cell that is blank, not an integer, or not an iRAP code becomes `-1`, an _ignore_ label. `--drop-rows-missing-attributes` drops such rows instead.
+- `--roadside-fill-as-missing` sets the four roadside severity attributes to `-1` in every section in which all rows follow the roadside fill-in rule of the QA table, as these codes do not describe the images. [`docs/changes_after_2026-11-26_build.md`](docs/changes_after_2026-11-26_build.md) describes the rule.
 - An _issue_ is a cell set to `-1`, an interpreted value (e.g. a speed limit below 30 km/h, or a dropped duplicate that ties or has different codes), or a file-level irregularity (e.g. an ignored column with values). The parser prints a warning per group of equal issues with their Excel row numbers to stderr, where a dropped duplicate also names the kept row, e.g. `6820 (kept: 6780)`, and a summary to stdout. `parse_report.json` lists the issues of each file, with their rows.
 
 Optional: `python cross_annotator_eval.py $DATA_DIR` measures the agreement between the annotations of the same segments, treating different coding tables and the copies of a `seg_id` within a table as separate annotators. It writes `_work/cross_annotator_report.json`.

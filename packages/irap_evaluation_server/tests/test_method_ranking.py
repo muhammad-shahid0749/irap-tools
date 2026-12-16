@@ -23,7 +23,7 @@ from irap_evaluation_server.components.view_queries import select_matching_names
 from irap_evaluation_server.label_counts import AttributeLabelCounts
 from irap_evaluation_server.method_ranking import (
     DEFAULT_HIDDEN_METRIC_NAMES,
-    DEFAULT_SORT_METRIC,
+    DEFAULT_MAIN_METRIC,
     RANKING_METRIC_NAMES,
     CellHighlight,
     ShownMetrics,
@@ -295,7 +295,7 @@ def test_per_attribute_table_sorts_the_attributes_by_a_column():
             [row], {}, 0.95, ie.get_attribute_average_name(metric_name),
             ScoresScope(DATASET, "val", ()),
             attribute_to_label_counts, shows_class_counts, attribute_sort=attribute_sort)
-        return re.findall(r"<tr><td>(\w)</td>", table)  # Without the Average row.
+        return re.findall(r"<tr><td><a [^>]*>(\w)</a></td>", table)  # Without the Average row.
 
     assert get_attribute_order("") == attributes
     # A method: worst first, then best first.
@@ -368,7 +368,7 @@ def test_shown_metrics_leave_out_the_hidden_ones():
         DEFAULT_HIDDEN_METRIC_NAMES)
     assert default.aggregate_kinds == "averages"
     # The main metric and unknown names cannot be hidden.
-    shown = ShownMetrics.from_choices({"amP": False, "aBrier": False, DEFAULT_SORT_METRIC: False,
+    shown = ShownMetrics.from_choices({"amP": False, "aBrier": False, DEFAULT_MAIN_METRIC: False,
                                        "aUnknown": False, "totnc_{R>0}": True, "aECE": False})
     assert shown.aggregate_names == (*(n for n in default.aggregate_names
                                        if n not in ("amP", "aBrier")), "totnc_{R>0}")
@@ -381,8 +381,16 @@ def test_shown_metrics_leave_out_the_hidden_ones():
     assert shown.attribute_table_names == ("mF1", "mR", "MCC", "A", "MRP90")
     assert ShownMetrics.from_choices({"aMRP90": False}).attribute_table_names == (
         "mF1", "mP", "mR", "MCC", "A")
+    assert ShownMetrics.from_choices({"amP_lp": True}).attribute_table_names == (
+        "mF1", "mP", "mP_lp", "mR", "MCC", "A", "MRP90")
     every = ShownMetrics.from_choices({n: True for n in DEFAULT_HIDDEN_METRIC_NAMES})
     assert every.aggregate_names == RANKING_METRIC_NAMES
+    # Another main metric is shown first, also if its choice hides it, and an unknown one is
+    # replaced by the default.
+    main_lp = ShownMetrics.from_choices({"amF1_lp": False}, "amF1_lp")
+    assert main_lp.main_name == "amF1_lp"
+    assert main_lp.aggregate_names == ("amF1_lp", *default.aggregate_names)
+    assert ShownMetrics.from_choices({}, "aUnknown") == default
 
 
 def test_ranking_metrics_have_distinct_per_attribute_metrics_and_one_count():
@@ -421,7 +429,7 @@ def test_tables_of_attribute_totals():
     assert ">Total</td>" in table and ">Average</td>" not in table
     method_table = make_method_table_html(rows, {}, 0.95, ["amF1", "totnc_{R>0}"], "totnc_{R>0}",
                                           scope, "reference")
-    assert "totnc_{R&gt;0} ▾" in method_table
+    assert "totnc<sub>R&gt;0</sub> ▾" in method_table
 
 
 def test_only_models_with_distributions_have_the_manual_review_proportion(

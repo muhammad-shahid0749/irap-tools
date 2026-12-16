@@ -1,4 +1,5 @@
-"""The metrics equal those of vidlu's training-time evaluation.
+"""The metrics over the classes that are labeled or predicted (`_lp`) equal those of vidlu's
+training-time evaluation, which vidlu names like the iRAP protocol, e.g. `amF1`.
 
 Skipped unless `vidlu` and `vidlu_irap_gaim` are importable, e.g. with the vidlu checkout on
 `PYTHONPATH`.
@@ -10,8 +11,9 @@ import numpy as np
 import pytest
 
 from irap_data.metadata import IGNORE_LABEL_INDEX
-from irap_evaluation.metric_names import get_irap_metric_names
+from irap_evaluation.metric_names import get_class_set_metric_name, get_irap_metric_names
 from irap_evaluation.metrics import (
+    MetricValues,
     compute_classification_statistics,
     compute_multi_attribute_metrics,
 )
@@ -50,6 +52,19 @@ def _compute_vidlu_metrics(targets, outputs, output_kind):
     return metrics.compute()
 
 
+def _compute_vidlu_named_metrics(statistics, output_kind) -> MetricValues:
+    """Compute the metrics of `get_irap_metric_names` over the classes that are labeled or
+    predicted, with the names of the iRAP protocol, as vidlu names them."""
+    names = get_irap_metric_names(output_kind=output_kind)
+    name_to_lp_name = {n: get_class_set_metric_name(n, "labeled_or_predicted") for n in names}
+    metrics = compute_multi_attribute_metrics(statistics, list(name_to_lp_name.values()))
+    return MetricValues(
+        aggregates={n: metrics.aggregates[lp] for n, lp in name_to_lp_name.items()
+                    if lp in metrics.aggregates},
+        per_attribute={n: metrics.per_attribute[lp] for n, lp in name_to_lp_name.items()
+                       if lp in metrics.per_attribute})
+
+
 def _assert_metrics_equal(ours, vidlu):
     ours = {**ours.aggregates, **ours.per_attribute}
     assert list(ours) == list(vidlu)
@@ -73,21 +88,19 @@ def test_metric_names_match(output_kind):
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_probabilistic_metrics_match(seed):
     targets, probs = _make_data(seed)
-    names = get_irap_metric_names(output_kind="probs")
-    ours = compute_multi_attribute_metrics(
+    ours = _compute_vidlu_named_metrics(
         {a: compute_classification_statistics(targets[a], probs[a].argmax(1), num_classes,
                                               probs=probs[a])
          for a, num_classes in CLASS_COUNTS.items()},
-        names)
+        "probs")
     _assert_metrics_equal(ours, _compute_vidlu_metrics(targets, probs, "probs"))
 
 
 def test_hard_metrics_match():
     targets, probs = _make_data(3)
     one_hot = {a: np.eye(p.shape[1], dtype=np.float32)[p.argmax(1)] for a, p in probs.items()}
-    names = get_irap_metric_names(output_kind="hard")
-    ours = compute_multi_attribute_metrics(
+    ours = _compute_vidlu_named_metrics(
         {a: compute_classification_statistics(targets[a], probs[a].argmax(1), num_classes)
          for a, num_classes in CLASS_COUNTS.items()},
-        names)
+        "hard")
     _assert_metrics_equal(ours, _compute_vidlu_metrics(targets, one_hot, "hard"))

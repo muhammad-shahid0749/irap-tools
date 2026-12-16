@@ -51,6 +51,7 @@ from ..components.deck_map import DeckMap, make_map_legend_html
 from ..components.downloads import PARQUET_MEDIA_TYPE, make_prepared_download_response
 from ..components.formatting import (
     EVALUATION_SET_LABELS,
+    format_metric_name,
     make_data_click_js_handler,
     make_evaluation_set_options,
     make_link_html,
@@ -72,14 +73,17 @@ from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     LABEL_REVIEWS_DOWNLOAD_PATH,
     SEGMENT_IMAGE_PATH,
+    get_datasets_page_path,
     get_label_reviews_download_path,
     get_methodology_section_path,
     get_segment_image_path,
 )
 from ..components.row_sorting import SORT_CLICK_JS_HANDLER
 from ..components.score_tables import format_optional_metric_value
+from ..components.selectable_rows import create_selectable_rows
 from ..database import NotFoundError, get_utc_now
 from ..datasets import DatasetContext
+from ..display_settings import DisplaySettingsStore
 from ..image_previews import make_image_preview
 from ..label_errors import (
     LabelErrorRanking,
@@ -97,7 +101,6 @@ from ..label_reviews import (
     review_label,
 )
 from ..method_ranking import (
-    DEFAULT_SORT_METRIC,
     collect_scored_attributes,
     compute_model_aggregates,
     describe_split_use,
@@ -120,8 +123,6 @@ from ..prediction_analysis import (
 )
 from ..scoring_worker import ScoringWorker, SubmissionScorings
 
-#: The metric that orders the models, and that their options show.
-_RANKING_METRIC = DEFAULT_SORT_METRIC
 _MAX_LISTED_SEGMENTS = 500
 #: Null policy -> how the class table counts invalid predictions.
 _CLASS_TABLE_NOTES = {
@@ -152,11 +153,13 @@ def _create_discrimination_note() -> None:
 def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
                            worker: ScoringWorker, predictions_cache: AlignedPredictionsCache,
                            label_reviews: LabelReviewStore, map_error: str | None,
-                           sessions: AccountSessions) -> None:
+                           sessions: AccountSessions, display_settings: DisplaySettingsStore
+                           ) -> None:
     """
     Args:
         map_error: Why the map libraries are missing (`vendor_libraries.ensure_library_files`), or
             None if they are served.
+        display_settings: Whose main metric orders the models.
     """
     @app.get(SEGMENT_IMAGE_PATH)
     def get_segment_image(dataset: str, segment_id: str) -> Response:
@@ -198,7 +201,8 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
                 return
             await _create_analysis(dataset_contexts, worker, predictions_cache, label_reviews,
                                    sessions, map_error, view,
-                                   request.query_params.getlist(ATTRIBUTE_PARAMETER))
+                                   request.query_params.getlist(ATTRIBUTE_PARAMETER),
+                                   display_settings.get_shown_metrics().main_name)
 
 
 def _open_changed_view(context: DatasetContext, view: AnalysisView,
@@ -247,18 +251,19 @@ def _create_view_controls(context: DatasetContext, analysis_datasets: T.Sequence
                              view.evaluation_set, lambda v: open_view(evaluation_set=v))
 
 
-def _make_model_label(scored_model: ScoredModel, average: float | None) -> str:
-    """Make the option text of a model: its shown label, its average of `_RANKING_METRIC` and a
-    mark if it used the split (`method_ranking.describe_split_use`)."""
+def _make_model_label(scored_model: ScoredModel, ranking_metric: str,
+                      average: float | None) -> str:
+    """Make the option text of a model: its shown label, its average of the metric that orders
+    the models, and a mark if it used the split (`method_ranking.describe_split_use`)."""
     submission = scored_model.submission
-    score = ("" if average is None
-             else f" · {_RANKING_METRIC}={format_optional_metric_value(average, 3)}")
+    score = ("" if average is None else f" · {format_metric_name(ranking_metric)}"
+                                        f"={format_optional_metric_value(average, 3)}")
     mark = describe_split_use(submission.model_info.get_split_use(submission.split),
                               submission.split)
     return f"{submission.shown_label}{score}{f' · {mark}' if mark else ''}"
 
 
-def _group_model_options(models: T.Sequence[ScoredModel],
+def _group_model_options(models: T.Sequence[ScoredModel], ranking_metric: str,
                          submission_id_to_average: T.Mapping[int, float | None]
                          ) -> dict[str, dict[str, str]]:
     """Group the options of a grouped select by method: shown method name -> model id -> option
@@ -266,14 +271,15 @@ def _group_model_options(models: T.Sequence[ScoredModel],
     method of the best model is first.
 
     Args:
-        submission_id_to_average: The averages of `_RANKING_METRIC` of the models
+        ranking_metric: The metric that orders the models.
+        submission_id_to_average: The averages of `ranking_metric` of the models
             (`method_ranking.compute_model_aggregates`).
     """
     groups: dict[str, dict[str, str]] = {}
     for model in models:
         groups.setdefault(model.submission.model.shown_method_name, {})[
             str(model.submission.model.id)] = _make_model_label(
-            model, submission_id_to_average[model.submission.id])
+            model, ranking_metric, submission_id_to_average[model.submission.id])
     return groups
 
 
@@ -343,8 +349,13 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
                            worker: ScoringWorker, predictions_cache: AlignedPredictionsCache,
                            label_reviews: LabelReviewStore, sessions: AccountSessions,
                            map_error: str | None, view: AnalysisView,
-                           attribute_query: T.Sequence[str]) -> None:
-    """Load the models of the view, resolve the view (`resolve_view`), and create the page."""
+                           attribute_query: T.Sequence[str], ranking_metric: str) -> None:
+    """Load the models of the view, resolve the view (`resolve_view`), and create the page.
+
+    Args:
+        ranking_metric: The metric that orders the models, the main metric
+            (`method_ranking.ShownMetrics.main_name`).
+    """
     context = dataset_contexts[view.dataset]
     client = ui.context.client
     loading_label = ui.label("Loading predictions…").classes("muted p-3")
@@ -381,7 +392,7 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
         return
     subset = AttributeSubset.from_query(attribute_query, collect_scored_attributes(models))
     models = sort_scored_models(
-        models, _RANKING_METRIC, compute_model_aggregates(models, _RANKING_METRIC, subset.selected))
+        models, ranking_metric, compute_model_aggregates(models, ranking_metric, subset.selected))
     try:
         resolved = resolve_view(view, models, subset,
                                 functools.partial(get_model_evaluation_set, context))
@@ -407,7 +418,7 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
         return
     loading_label.delete()
     _AnalysisPage(context, worker, predictions_cache, label_reviews, sessions, resolved.view,
-                  models, points, model_a, model_b).create(
+                  models, ranking_metric, points, model_a, model_b).create(
         list_analysis_datasets(dataset_contexts), set_to_num_segments, map_error, attribute_query)
 
 
@@ -432,12 +443,14 @@ class _AnalysisPage:
     def __init__(self, context: DatasetContext, worker: ScoringWorker,
                  predictions_cache: AlignedPredictionsCache, label_reviews: LabelReviewStore,
                  sessions: AccountSessions, view: AnalysisView, models: T.Sequence[ScoredModel],
-                 points: MapPoints, model_a: LoadedModel, model_b: LoadedModel | None):
+                 ranking_metric: str, points: MapPoints, model_a: LoadedModel,
+                 model_b: LoadedModel | None):
         """
         Args:
             sessions: Whose signed-in account reviews labels if it can write.
             view: A resolved view (`resolve_view`).
             models: The scored models of the split on the evaluation set.
+            ranking_metric: The metric that orders the models in the model selects.
             points: The map points of the evaluation set (`compute_map_points`).
             model_a: The model of the confusion matrix.
             model_b: The model that A is compared with, or None.
@@ -449,6 +462,7 @@ class _AnalysisPage:
         #: Without the models, which are `model_a` and `model_b` (`_update_url` adds them).
         self.view = dc.replace(view, model_id=None, compare_id=None)
         self.models = models
+        self.ranking_metric = ranking_metric
         self.model_a, self.model_b = model_a, model_b
         self.evaluation_set = model_a.aligned.evaluation_set
         self.segment_id_to_index = {s: i for i, s in enumerate(self.evaluation_set.segment_ids)}
@@ -459,6 +473,9 @@ class _AnalysisPage:
         self.outcomes: AttributeOutcomes | None = None
         #: The segments of the selected cell (`select_cell_segments`), None without a cell.
         self.cell_segments: np.ndarray | None = None
+        #: The link to the class statistics of the attribute, None while the attribute picker
+        #: has no attributes.
+        self.attribute_statistics_link: ui.link | None = None
         self.label_reviews = label_reviews
         self.sessions = sessions
         self.can_review = can_write(sessions.get_account())
@@ -541,13 +558,11 @@ class _AnalysisPage:
         with self.panels["classes"]:
             ui.label("Model A's scores on each labeled class of the attributes that it predicts."
                      " Click a class to list its missed segments.").classes("muted")
-            # A click on a header sorts the classes, and a click on a row selects its class.
-            with ui.element("div").on("click", lambda e: self._on_class_sort_changed(e.args),
-                                      js_handler=SORT_CLICK_JS_HANDLER):
-                self.class_analysis_html = ui.html("", sanitize=False).classes(
-                    "selectable-rows").on(
-                    "click", lambda e: self._on_class_clicked(int(e.args)),
-                    js_handler=make_data_click_js_handler("data-class-row"))
+            # A click on a header sorts the classes, and a selected row selects its class.
+            self.class_analysis_html = create_selectable_rows(
+                "data-class-row", lambda index: self._on_class_clicked(int(index))).on(
+                "click", lambda e: self._on_class_sort_changed(e.args),
+                js_handler=SORT_CLICK_JS_HANDLER)
             _create_discrimination_note()
         with self.panels["curve"]:
             ui.label("The scores after a proportion of the segments is reviewed, least confident"
@@ -622,19 +637,19 @@ class _AnalysisPage:
     # Controls #####################################################################################
 
     def _show_model_selects(self) -> None:
-        averages = compute_model_aggregates(self.models, _RANKING_METRIC,
+        averages = compute_model_aggregates(self.models, self.ranking_metric,
                                             self.attribute_filter.subset.selected)
-        models = sort_scored_models(self.models, _RANKING_METRIC, averages)
+        models = sort_scored_models(self.models, self.ranking_metric, averages)
         with ui.element("div").classes("wide model-select-row"):
             create_native_grouped_select(
-                "Model A", _group_model_options(models, averages), str(self.model_a.model_id),
-                self._on_model_changed)
+                "Model A", _group_model_options(models, self.ranking_metric, averages),
+                str(self.model_a.model_id), self._on_model_changed)
             _create_model_details_link(self.model_a)
         with ui.element("div").classes("wide model-select-row"):
             create_native_grouped_select(
                 "Model B (to compare)",
                 _group_model_options(list_compared_models(models, self.model_a.scored),
-                                     averages),
+                                     self.ranking_metric, averages),
                 "" if self.model_b is None else str(self.model_b.model_id),
                 self._on_compared_model_changed, ungrouped={"": "–"})
             if self.model_b is not None:
@@ -644,7 +659,15 @@ class _AnalysisPage:
         """List the options of the Attribute select (`select_attribute_options`)."""
         return select_attribute_options(self.attribute_filter.subset, self.model_a.scored)
 
+    def _get_attribute_statistics_path(self) -> str:
+        """Return the path of the class statistics of the attribute in the split, on the
+        Datasets page, on the evaluation set of the page if the statistics have it."""
+        return get_datasets_page_path(self.view.dataset, self.view.split,
+                                      self.evaluation_set.name,
+                                      attribute=self.view.attribute_name)
+
     def _show_attribute_picker(self) -> None:
+        self.attribute_statistics_link = None
         attributes = self._list_attribute_options()
         if not attributes:
             ui.label("Select at least one attribute that model A is scored on.").classes("error")
@@ -654,6 +677,8 @@ class _AnalysisPage:
             "Attribute",
             {a: f"{a} · {_describe_attribute_scores(role_models, a)}" for a in attributes},
             self.view.attribute_name, self._on_attribute_changed)
+        self.attribute_statistics_link = ui.link("Class statistics of the attribute",
+                                                 self._get_attribute_statistics_path())
         unlabeled = [a for a, n in self.evaluation_set.attr_to_num_labeled.items() if n == 0]
         if unlabeled:
             names = html.escape(", ".join(unlabeled))
@@ -677,6 +702,9 @@ class _AnalysisPage:
                 B, which the matrix, the class table and the cell do not depend on.
         """
         attribute = self.view.attribute_name
+        if self.attribute_statistics_link is not None:
+            self.attribute_statistics_link.props["href"] = self._get_attribute_statistics_path()
+            self.attribute_statistics_link.update()
         self.outcomes = compute_attribute_outcomes(
             self.model_a.aligned, attribute,
             None if self.model_b is None else self.model_b.aligned)
@@ -693,9 +721,8 @@ class _AnalysisPage:
             class_reports = self.model_a.class_reports
             self.class_table_html.set_content(
                 _CLASS_SCORES_MISSING_HTML if attribute not in class_reports
-                else make_class_table_html(
-                    class_reports[attribute], self.outcomes.confusion_matrix,
-                    self.model_a.attribute_to_discrimination[attribute]))
+                else make_class_table_html(class_reports[attribute],
+                                           self.outcomes.confusion_matrix))
             self._update_cell()
         self._update_review_curve()
         self._update_label_errors()

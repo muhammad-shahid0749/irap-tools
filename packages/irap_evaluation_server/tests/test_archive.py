@@ -21,6 +21,7 @@ from irap_evaluation_server.archive import (
     SCHEMA_VERSION,
     ModelArchive,
     NewSubmission,
+    apply_planned_model_updates,
     describe_description_change,
     get_description_summary,
     make_label_file_name,
@@ -381,6 +382,25 @@ def test_a_change_after_the_planning_is_refused(archive, dataset_contexts):
         replanned.apply(archive, submitter="Al")
 
 
+def test_updates_applied_together_are_all_stored_or_none(archive, dataset_contexts):
+    first = plan(archive, dataset_contexts, make_model(dataset_contexts, "a"))
+    stale = plan(archive, dataset_contexts, make_model(dataset_contexts, "b", random_seed=1))
+    add_model(archive, dataset_contexts, make_model(dataset_contexts, "b", random_seed=2))
+    with pytest.raises(ValueError, match="model b/seed0 has changed"):
+        apply_planned_model_updates(archive, [first, stale], submitter="Al")
+    assert [m.label for m in archive.list_models()] == ["b/seed0"]
+
+    replanned = plan(archive, dataset_contexts, make_model(dataset_contexts, "a"))
+    with pytest.raises(ValueError, match="distinct models"):
+        apply_planned_model_updates(archive, [replanned, replanned], submitter="Al")
+    updated = plan(archive, dataset_contexts, make_model(dataset_contexts, "b", random_seed=3))
+    stored = apply_planned_model_updates(
+        archive, [plan(archive, dataset_contexts, make_model(dataset_contexts, "a")), updated],
+        submitter="Al")
+    assert [s.label for s in stored] == ["a/seed0", "b/seed0"]
+    assert sorted(s.label for s in archive.list_submissions()) == ["a/seed0", "b/seed0"]
+
+
 def test_delete_a_submission(archive, two_split_contexts):
     predictions = make_model(two_split_contexts)
     first = add_model(archive, two_split_contexts, predictions)
@@ -731,7 +751,7 @@ def _make_archive_of_version_4(archive, dataset_contexts):
         for submission in submissions:
             path = archive.get_predictions_path(submission.id)
             old_path = path.with_name("old.parquet")
-            ie.copy_predictions_with_dataset(path, old_path, "vietnam", expected_dataset=DATASET)
+            ie.copy_predictions_with_fields(path, old_path, {"dataset": "vietnam"})
             os.replace(old_path, path)
             connection.execute("UPDATE submissions SET file_sha256 = ? WHERE id = ?",
                                (archive_module.compute_file_sha256(path), submission.id))
@@ -777,8 +797,8 @@ def test_datasets_are_renamed_in_an_archive_of_version_4(archive, dataset_contex
 def test_a_file_of_another_dataset_stops_the_renaming(archive, dataset_contexts):
     submissions = _make_archive_of_version_4(archive, dataset_contexts)
     last_path = archive.get_predictions_path(submissions[-1].id)
-    ie.copy_predictions_with_dataset(last_path, last_path.with_name("other.parquet"), "other",
-                                     expected_dataset="vietnam")
+    ie.copy_predictions_with_fields(last_path, last_path.with_name("other.parquet"),
+                                    {"dataset": "other"})
     os.replace(last_path.with_name("other.parquet"), last_path)
     old_file_states = _read_file_states(archive, submissions)
     with pytest.raises(ie.PredictionFormatError, match="the dataset is 'other', not 'vietnam'"):

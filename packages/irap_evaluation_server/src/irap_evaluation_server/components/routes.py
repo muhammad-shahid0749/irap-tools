@@ -3,6 +3,8 @@
 import typing as T
 import urllib.parse
 
+import irap_evaluation as ie
+
 from ..vendor_libraries import LibraryFile
 
 SCORES_PAGE_PATH = "/scores"
@@ -21,7 +23,8 @@ METHOD_PAGE_PATH = "/methods"
 #: How the scores are computed and how to read them (`methodology`).
 METHODOLOGY_PAGE_PATH = "/methodology"
 ACTION_LOG_PAGE_PATH = "/actions"
-#: The dataset downloads of the signed-in account.
+#: The statistics of a dataset and its download. Its query parameters are those of
+#: `get_datasets_page_path`.
 DATASETS_PAGE_PATH = "/datasets"
 #: With the query parameters `next` (the path to return to) and `failed` ('1' after a wrong name
 #: or password).
@@ -100,6 +103,20 @@ def get_model_page_path(model_id: int, split: str = "", attributes: T.Sequence[s
     return make_query_path(MODEL_PAGE_PATH.format(model_id=model_id),
                            {"split": split, ATTRIBUTE_PARAMETER: attributes,
                             ATTRIBUTE_SORT_PARAMETER: attribute_sort})
+
+
+def get_datasets_page_path(dataset: str, split: str = "", evaluation_set: str = "",
+                           attribute: str = "", attribute_sort: str = "",
+                           attribute_view: str = "") -> str:
+    """Make the path of the Datasets page, with the split of its Attributes table, the
+    evaluation set of the statistics ('' or a set without statistics, i.e. not shared, for the
+    default), the attribute of its Classes table, the order of the attribute rows and the view
+    of the attributes ('' for the default)."""
+    return make_query_path(DATASETS_PAGE_PATH, {
+        "dataset": dataset, "split": split,
+        "set": evaluation_set if evaluation_set in ie.SHARED_EVALUATION_SET_NAMES else "",
+        "attr": attribute, ATTRIBUTE_SORT_PARAMETER: attribute_sort,
+        "attr_view": attribute_view})
 
 
 def get_method_page_path(dataset: str, method_name: str, split: str = "",

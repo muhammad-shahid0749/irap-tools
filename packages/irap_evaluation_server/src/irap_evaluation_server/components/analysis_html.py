@@ -5,8 +5,9 @@ matrix cell or the missed segments of a class, and the details of a segment (see
 
 The matrix, the tables of the classes of all attributes and of the labeling errors, the segment
 list and the classes of a segment are single HTML elements with `data-cell`, `data-class-row`,
-`data-label-error-row`, `data-segment` and `data-correction-code` attributes for one delegated click
-handler each, since hundreds of NiceGUI elements would be slow.
+`data-label-error-row`, `data-segment` and `data-correction-code` attributes for one delegated
+handler each (`selectable_rows` for the rows of classes and labeling errors), since hundreds of
+NiceGUI elements would be slow.
 """
 
 import dataclasses as dc
@@ -17,7 +18,7 @@ import irap_evaluation as ie
 import numpy as np
 from irap_data.metadata import ClassVocabulary
 
-from ..class_analysis import ClassDiscrimination, ClassScores
+from ..class_analysis import ClassScores
 from ..label_errors import LabelErrorCandidate
 from ..label_reviews import LabelKey, LabelReview
 from ..prediction_analysis import SegmentDetail
@@ -111,7 +112,7 @@ def make_panel_tabs_html(panel_to_title: T.Mapping[str, str], selected_panel: st
     return f'<div class="panel-tabs">{tabs}</div>'
 
 
-#: The headers of the one-vs-rest AUROC and informedness of a class (`ClassDiscrimination`), in
+#: The headers of the one-vs-rest AUROC and informedness of a class (`ClassScores`), in
 #: `make_class_table_html` and `make_class_analysis_html`.
 AUROC_HEADER, INFORMEDNESS_HEADER = "AUROC", "J"
 _SUPPORT_TITLE = "The number of segments labeled with the class."
@@ -129,8 +130,7 @@ def _make_discrimination_cells_html(auroc: float | None, informedness: float | N
                    for v in (auroc, informedness))
 
 
-def make_class_table_html(class_report: T.Mapping[str, T.Any], confusion_matrix: np.ndarray,
-                          discrimination: ClassDiscrimination) -> str:
+def make_class_table_html(class_report: T.Mapping[str, T.Any], confusion_matrix: np.ndarray) -> str:
     """Make a table of the support, precision, recall, F1, one-vs-rest AUROC and informedness
     of each class, and its invalid predictions.
 
@@ -138,22 +138,15 @@ def make_class_table_html(class_report: T.Mapping[str, T.Any], confusion_matrix:
         class_report: The attribute's entry of `classes` in an
             `evaluation_report.to_json_dict` document, whose undefined values are None.
         confusion_matrix: See `make_confusion_matrix_html`.
-        discrimination: `class_analysis.compute_class_discrimination` of the attribute.
     """
-    def make_discrimination_cells_html(k: int) -> str:
-        return _make_discrimination_cells_html(
-            *(None if np.isnan(v) else float(v)
-              for v in (discrimination.auroc[k], discrimination.informedness[k])))
-
     rows = []
     for k, (code, name) in enumerate(zip(class_report["irap_codes"], class_report["values"],
                                          strict=True)):
         cells = "".join(f'<td class="number">'
                         f"{format_optional_metric_value(class_report[key][k], 3)}</td>"
-                        for key in ("precision", "recall", "f1"))
+                        for key in ("precision", "recall", "f1", "auroc", "informedness"))
         rows.append(f"<tr><td>{html.escape(_format_class(code, name))}</td>"
                     f'<td class="number">{class_report["support"][k]}</td>{cells}'
-                    f"{make_discrimination_cells_html(k)}"
                     f'<td class="number">{int(confusion_matrix[k, -1])}</td></tr>')
     metric_names = ("P", "R", "F1")
     header_titles = {"Support": _SUPPORT_TITLE,
@@ -408,8 +401,8 @@ def make_label_error_table_html(candidates: T.Sequence[LabelErrorCandidate],
     class that each model predicts with its probability, and the correction of the label if a
     listed label has one.
 
-    The rows have a `data-label-error-row` attribute with the rank of the candidate, for a click
-    handler.
+    The rows have a `data-label-error-row` attribute with the rank of the candidate, for
+    selecting them (`selectable_rows`).
 
     Args:
         candidates: Of the models of the page (`label_errors.LabelErrorRanking.get_candidates`),

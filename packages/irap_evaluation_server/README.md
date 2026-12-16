@@ -5,15 +5,15 @@ A web app that stores model predictions, scores them, and compares, analyses and
 | Page | Path | Content |
 |---|---|---|
 | Scores | `/scores` (start page) | The methods of a dataset split, ranked by an attribute average or total or by a per-attribute metric, with intervals and differences from a reference method. |
-| Models | `/models` | The models of each dataset by method, with their prediction files, a filter, the upload form and the [ensemble](#ensembles) form. |
+| Models | `/models` | The models of each dataset by method, with their prediction files, a filter, the upload form, the [ensemble](#ensembles) form and the [baselines](#baselines) panel. |
 | Model | `/models/<id>` | A model's prediction files, scores and coding-table export, and its actions for writers. |
 | Method | `/methods?dataset=<dataset>&method=<method>` | A method's models, the scores of their mean and of each model, its display name and description, and the actions of its models. Method names in the tables link to it. |
 | Analysis | `/analysis` | A model's predictions for one attribute, optionally compared with a second model: confusion matrix, class analysis, review curve, map, segment details, and candidate labeling errors with label reviews. |
 | Methodology | `/methodology` | How prediction files are scored and how to read the score tables. The notes below the tables link to its sections. |
-| Datasets | `/datasets` | The [dataset downloads](#dataset-downloads) of the account, its download tokens, and for admins the logs. Signed-in accounts only. |
+| Datasets | `/datasets` | The statistics of a dataset on the full set or the reference set: its splits, the labels of the attributes of a split, and the classes of an attribute in each split. The class statistics of a private split only for accounts with full access to the dataset. Below them, the [dataset download](#dataset-downloads) for signed-in accounts, their download tokens, and for admins the logs. |
 | Action log | `/actions` | All changes, with the name of the user. Writers only. |
 | Accounts | `/accounts` | The accounts, their permissions and their download grants. Admins only, in the Admin menu. |
-| Shown metrics | `/shown-metrics` | The attribute averages and totals that the pages show. Admins only, in the Admin menu. |
+| Shown metrics | `/shown-metrics` | The main metric, and the attribute averages and totals that the pages show. Admins only, in the Admin menu. |
 
 Anyone who can open the app can view it and download prediction files, scores and coding tables. Changes need a signed-in [account](#accounts) with write permission.
 
@@ -61,7 +61,7 @@ The data directory holds:
 - `uploads/`: uploaded files that are not stored yet, removed at start, and at the start of another upload if they are older than 24 h,
 - `vendor/`: the map libraries and MathJax,
 - `accounts.sqlite3`: the [accounts](#accounts), and the grants, tokens and logs of the [dataset downloads](#dataset-downloads),
-- `display_settings.sqlite3`: the [shown metrics](#shown-metrics),
+- `display_settings.sqlite3`: the main metric and the [shown metrics](#shown-metrics),
 - `label_reviews.sqlite3`: the [label reviews](#label-reviews),
 - `nicegui_storage/` and `storage_secret.txt`: NiceGUI's per-browser storage, e.g. of the signed-in account, and the key of its session cookie. Deleting the key signs out all users.
 
@@ -78,8 +78,8 @@ Users register and sign in with the links in the top bar. Each account has one p
 | Permission | Can |
 |---|---|
 | view | View and download, like visitors without an account. |
-| write | Also upload, replace and delete prediction files, delete models and methods, edit descriptions and method display names, create ensembles, review labels, and see the action log. |
-| admin | Also change the permissions of accounts and remove them on the Accounts page, grant [dataset downloads](#dataset-downloads) and download every offered dataset in full, choose the [shown metrics](#shown-metrics), and see the per-class scores of [private splits](#private-splits). |
+| write | Also upload, replace and delete prediction files, delete models and methods, edit descriptions and method display names, create ensembles, add baselines, review labels, and see the action log. |
+| admin | Also change the permissions of accounts and remove them on the Accounts page, grant [dataset downloads](#dataset-downloads) and download every offered dataset in full, choose the main metric and the [shown metrics](#shown-metrics), and see the per-class scores of [private splits](#private-splits). |
 
 The first account to register is an admin, and later accounts get view permission. The app refuses to remove the last admin or to take away its admin permission.
 
@@ -263,9 +263,10 @@ The fields of the upload form:
 
 - **Seed** replaces the seed in the header, e.g. to add another model of a method, or gives a seed to a file without one. The action log records the original seed.
 - **Description**: a blank one keeps the model's description.
-- **Method display name** replaces the method's display name, without changing the files. A blank one takes the display name from the files, which must then agree, or keeps the method's if they have none. After a file is chosen, the placeholder shows the display name that a blank field gives.
+- **Method display name** replaces the method's display name, without changing the files. A blank one takes the display name from the files, which must then agree, or keeps the method's if they have none. After a file is chosen, the placeholder shows the display name that a blank field gives, also after the dataset or method name is edited in the header fields.
+- **Header fields** (collapsed at first) edit the other fields of the JSON header: `dataset`, `context_offsets`, `in_split_offsets`, `model.method_name`, `model.training_splits`, `model.early_stopping_splits`, `model.other_training_datasets` and `model.details`. The inputs are filled from the uploaded file, and unchanged fields keep its values. Lists are comma-separated, `unknown` if unknown, empty for none. An edited file is copied with the changed header, which keeps header fields that the server does not know, and the action log records the original values and the SHA-256 of the uploaded file. The edits apply to all files of a `.zip` archive. If the files differ in a field, its input is empty and keeps each file's value, and `none` empties it in all.
 
-A file of a split that the model already has replaces its file, which is deleted permanently with its scores. Before anything is stored, the user confirms the deletion of replaced files and the replacement of the description or the method display name. If the model changes in the meantime, e.g. by another user, the upload is refused and can be retried.
+A file of a split that the model already has replaces its file, which is deleted permanently with its scores. Before anything is stored, the user confirms the deletion of replaced files, the replacement of the description or the method display name, and the changes of the header fields (including the seed). If the model changes in the meantime, e.g. by another user, the upload is refused and can be retried.
 
 A `.zip` archive uploads the files of one model on several splits at once. Every member must be a `.parquet` prediction file (others are refused, not skipped) of a distinct split. All members must have the same model, output kind, context offsets, in-split offsets, and training data (`archive.MODEL_FILE_FIELDS`), but their header `details` may differ. Either all files are stored, each as its own submission, or none. An archive that replaces all files of a model may change these fields.
 
@@ -281,9 +282,9 @@ To keep a copy, download the prediction files of a model, e.g. an ensemble, as o
 
 ## Scoring
 
-A background thread scores each new prediction file on its evaluation sets, with the defaults of `irap-eval evaluate` and 1000 bootstrap resamples (`scoring.ScoringSettings`). Attributes and segments that a file does not predict count as invalid predictions (`--missing-attribute-policy invalid`, `--missing-segment-policy invalid`), so all models are scored on the same attributes and segments. Besides the default metrics of `irap-eval evaluate`, it scores `amF1_supp1`, `amF1_supp100`, `totnc_{R>0}` (the total over attributes of the number of classes with a recall above 0), `aminR` and, for probabilistic predictions, `aECE` (`scoring.ADDED_AGGREGATE_METRIC_NAMES`), which the pages hide by default ([shown metrics](#shown-metrics)).
+A background thread scores each new prediction file on its evaluation sets, with the defaults of `irap-eval evaluate` and 1000 bootstrap resamples (`scoring.ScoringSettings`). Attributes and segments that a file does not predict count as invalid predictions (`--missing-attribute-policy invalid`, `--missing-segment-policy invalid`), so all models are scored on the same attributes and segments. Besides the default metrics of `irap-eval evaluate`, it scores `amF1_lp`, `amP_lp`, `amR_lp` and `aMRP90_lp` (over the classes that are labeled or predicted, as Kačan et al. and earlier versions of the server, for comparison with earlier results), `amF1_supp100`, `totnc_{R>0}` (the total over attributes of the number of classes with a recall above 0), `aminR` and, for probabilistic predictions, `aECE` (`scoring.ADDED_AGGREGATE_METRIC_NAMES`), which the pages hide by default ([shown metrics](#shown-metrics)). The tables of each attribute's scores show the per-attribute `_lp` metrics whose averages are shown.
 
-`scores.sqlite3` stores the attribute averages and totals and their per-attribute values, and their values in each bootstrap resample of road sequences (`irap_evaluation.resample_model_metrics`), as float32: about 2.6 MB per file and evaluation set on Vietnam (18 aggregates and their values of 35 attributes, 1000 resamples). All files on an evaluation set share the resamples. So the pages compute means over models, intervals and paired comparisons of methods from the stored values, also over any subset of attributes, as `irap-eval evaluate` and `irap-eval compare` compute them (see [confidence intervals](../irap_evaluation/docs/evaluation.md#confidence-intervals)).
+`scores.sqlite3` stores the attribute averages and totals and their per-attribute values, and their values in each bootstrap resample of sequence blocks (`irap_evaluation.resample_model_metrics`), as float32: about 2.6 MB per file and evaluation set on Vietnam (18 aggregates and their values of 35 attributes, 1000 resamples). All files on an evaluation set share the resamples. So the pages compute means over models, intervals and paired comparisons of methods from the stored values, also over any subset of attributes, as `irap-eval evaluate` and `irap-eval compare` compute them (see [confidence intervals](../irap_evaluation/docs/evaluation.md#confidence-intervals)).
 
 Resampling takes about 1.1 s per file and evaluation set on Vietnam val and 1.5 s on train. Most of it is for the [manual review proportion](../irap_evaluation/docs/evaluation.md#manual-review-proportion), whose statistics also take about 80 MB of memory while a train file is scored.
 
@@ -320,14 +321,14 @@ Their per-attribute tables show mF1, mP, mR, MCC, the accuracy A, `MRP90` and th
 
 ### Shown metrics
 
-On the Shown metrics page, admins can show or hide any attribute average or total except the main metric, amF1. The default metrics of `irap-eval evaluate` are shown by default, and those that the server adds (`method_ranking.DEFAULT_HIDDEN_METRIC_NAMES`) are hidden. `display_settings.sqlite3` stores the choices of the admins, which override the defaults, also a choice equal to the default. Hiding an aggregate also hides its per-attribute metric, e.g. aBrier hides Brier. Hidden metrics are left out of the columns and the sort and View options of the Scores page, the tables of the Method and Model pages, and the metric list of the Methodology page. A link with a hidden metric (`sort` or `metric`) is refused. Files are scored as before, and the downloaded scores have all metrics, so a metric that is shown again appears at once. Open pages show a change after a reload.
+On the Shown metrics page, admins choose the main metric, amF1 by default (`method_ranking.DEFAULT_MAIN_METRIC`), from the attribute averages and totals. It is always shown, as the first column and the default sort of the Scores page (a link without `sort`), it orders the models on the Analysis page, and the Methodology page names it as the primary metric, so it should be chosen before methods are compared. Admins can show or hide the other attribute averages and totals. The default metrics of `irap-eval evaluate` are shown by default, and those that the server adds (`method_ranking.DEFAULT_HIDDEN_METRIC_NAMES`) are hidden. `display_settings.sqlite3` stores the choices of the admins, which override the defaults, also a choice equal to the default. Hiding an aggregate also hides its per-attribute metric, e.g. aBrier hides Brier. Hidden metrics are left out of the columns and the sort and View options of the Scores page, the tables of the Method and Model pages, and the metric list of the Methodology page. A link with a hidden metric (`sort` or `metric`) is refused. Files are scored as before, and the downloaded scores have all metrics, so a metric that is shown again appears at once. Open pages show a change after a reload.
 
 ## Analysis
 
 The Analysis page shows the predictions of a model (A) for one attribute on an evaluation set of an analysis split, optionally compared with a second model (B). Tabs switch between the confusion matrix with its class table, the class analysis, the review curve and the labeling errors. The URL keeps the chosen tab.
 
 - **Confusion matrix:** labels (rows) × predictions of A (columns), with a column of invalid predictions. Scores count an invalid prediction as the first class (`null_policy="first_class"`), i.e. they add the invalid column to the first.
-- **Class table:** the support, precision, recall and F1 of each class, and how well A tells the class apart from the other classes of the attribute, one vs. rest (`class_analysis.compute_class_discrimination`): the AUROC of its predicted probability and the informedness J = TPR − FPR of its predicted classes. By chance, these are 0.5 and 0 at any class size. F1 is not: a predictor that ignores the image gets between p and 2p / (1 + p) for a class of proportion p. A high AUROC with J near 0 marks a class that A ranks well but rarely predicts.
+- **Class table:** the support, precision, recall and F1 of each class, and how well A tells the class apart from the other classes of the attribute, one vs. rest, as stored with the scores (the `auroc` and `informedness` of the class reports of irap_evaluation): the AUROC of its predicted probability (one-hot for hard predictions) and the informedness J = TPR − FPR of its predicted classes. By chance, these are 0.5 and 0 at any class size. F1 is not: a predictor that ignores the image gets between p and 2p / (1 + p) for a class of proportion p. A high AUROC with J near 0 marks a class that A ranks well but rarely predicts.
 - **Class analysis:** the classes with labeled segments of all selected attributes that A predicts (`class_analysis`), to find the classes that are hard for A. It shows their support, F1, AUROC and J, the number of their segments that are predicted as another class (Missed), and the class that most of these are predicted as. The classes with the lowest AUROC are first by default, and a click on a column header sorts by that column. A click on a class shows its attribute and selects its missed segments, like a click on its row label in the confusion matrix.
 - **Review curve:** mF1 and accuracy of A, and of B, against the proportion of reviewed segments, least confident first, where a reviewed prediction is replaced by its label. It marks where mF1 reaches 0.9 (the manual review proportion `MRP90`). A tooltip shows the scores at each 5 % of the segments. Models of hard predictions have no curve.
 - **Labeling errors:** the labels of all selected attributes that the shown models disagree with (`label_errors`). A model disagrees if its prediction is valid and is another class. With B, only the labels that both models disagree with are listed by default. The least probable labels come first: those with the lowest mean probability over the models with a valid prediction, the self-confidence of confident learning. For hard predictions, this is the proportion of the models that predict the label. Probabilities are not fully comparable between attributes with different numbers of classes. All labels are listed, in pages of 100, and the page follows the selected label. A click on a row shows its attribute and segment. The URL keeps both choices of the list.
@@ -359,6 +360,15 @@ The "Create an ensemble" form of the Models page creates the weighted mean of th
 - Members that predict different segments or attributes are refused by default. The form can instead combine the segments and attributes that every member predicts, or all that any member predicts, where one that a member does not predict counts as invalid (`irap_evaluation.MemberCombination`). Members with different context offsets or in-split offsets predict different segments. With all attributes, an attribute that only one member predicts is that member's prediction.
 - Its files are checked, confirmed and scored like uploads. The action log records the members, weights and combinations of segments and attributes. If a member's file changes before the ensemble is stored, the ensemble is refused and can be created again.
 
+## Baselines
+
+The "Add baselines" panel of the Models page adds the uninformed baselines of a dataset (`baseline_models`), which `irap-eval baselines` writes as files ([`irap_evaluation` docs](../irap_evaluation/docs/evaluation.md#baselines)). They are made from the class frequencies of the `train` split, with the class pseudo count 1:
+
+- `Prior/seed0` predicts the frequencies as the distribution of every segment. Its predictions do not depend on the seed.
+- `PriorRandom/seed0` to `seed9` each predict a class drawn from the frequencies for every segment.
+
+Each model has a file for the full set of every labeled split but `train`. They are stored together, with the action "add baseline", and scored like uploads. Adding them again, e.g. after the labels have changed, replaces all their files after a confirmation. The score tables mark the methods `Prior` and `PriorRandom` as baselines, also those of uploaded files.
+
 ## Coding tables
 
 The Model page downloads the prediction files of the chosen splits as one iRAP coding table (`.xlsx` or `.csv`), as `irap-eval export-coding-table` does, with a coder name (default: the shown method name) and a coding date. An `.xlsx` table of probabilistic predictions has the probability of each exported code on a second sheet.
@@ -379,8 +389,9 @@ irap_evaluation_server/
 ├─ download_builds.py       The builds of the dataset downloads: tar files, checksums and manifest
 ├─ download_catalog.py      DownloadCatalog: the served builds, and the checks of a download request
 ├─ build_download.py        The irap-eval-server-build-download command
-├─ display_settings.py      The shown metrics, which admins choose
+├─ display_settings.py      The main metric and the shown metrics, which admins choose
 ├─ uploads.py               The checks of uploaded files and .zip archives, and their planned updates
+├─ header_fields.py         The editable header fields of an upload: their inputs, edits and changes
 ├─ model_listing.py         The models of the Models and Method pages, grouped by method
 ├─ scoring.py               Scoring settings and the score cache
 ├─ method_scores.py         Means over the models of a method and their resampled values
@@ -395,6 +406,7 @@ irap_evaluation_server/
 ├─ label_reviews.py         LabelReviewStore: corrections of labels, and their export as a prediction file
 ├─ vendor_libraries.py      The download of the libraries of the map and of MathJax
 ├─ ensembles.py             Ensembles of stored models
+├─ baseline_models.py       The uninformed baselines of a dataset, stored as models
 ├─ coding_table_export.py   The coding table of the prediction files of a model
 ├─ components/              Parts of the pages, e.g. the page frame, form controls, tables and the map
 ├─ pages/                   One module per page

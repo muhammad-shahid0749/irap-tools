@@ -9,7 +9,7 @@ import pytest
 from irap_data.metadata import IGNORE_LABEL_INDEX
 from irap_evaluation.prediction_io import (
     HEADER_METADATA_KEY,
-    copy_predictions_with_dataset,
+    copy_predictions_with_fields,
     from_arrow_table,
     read_prediction_header,
     read_predictions,
@@ -125,6 +125,13 @@ def test_header_needs_in_split_offsets_among_the_context_offsets():
         with pytest.raises(PredictionFormatError, match="not among the context offsets"):
             dc.replace(HEADER, context_offsets=context_offsets,
                        in_split_offsets=in_split_offsets)
+
+
+def test_header_rejects_unknown_in_split_offsets_and_early_stopping_splits():
+    with pytest.raises(PredictionFormatError, match="in-split offsets cannot be unknown"):
+        dc.replace(HEADER, in_split_offsets=None)
+    with pytest.raises(PredictionFormatError, match="early stopping splits cannot be unknown"):
+        dc.replace(HEADER.model, early_stopping_splits=None)
 
 
 def test_in_split_offsets_round_trip_and_default_to_none(tmp_path):
@@ -261,37 +268,39 @@ def test_read_prediction_header(tmp_path):
 
 
 @pytest.mark.parametrize("make_predictions", [_predictions, _hard_predictions])
-def test_copy_with_dataset_changes_only_the_dataset(tmp_path, make_predictions):
-    predictions = make_predictions()
-    table = to_arrow_table(predictions)
+def test_copy_with_fields_changes_only_those_fields(tmp_path, make_predictions):
+    table = to_arrow_table(make_predictions())
     header = json.loads(table.schema.metadata[HEADER_METADATA_KEY])
-    header["future_field"] = {"x": [1, 2]}  # A field that this version does not know.
+    # Fields that this version does not know.
+    header["future_field"] = {"x": [1, 2]}
+    header["model"]["future_model_field"] = 2
     source, target = tmp_path / "old.parquet", tmp_path / "new" / "old.parquet"
     pq.write_table(table.replace_schema_metadata({HEADER_METADATA_KEY: json.dumps(header).encode(),
                                                   b"other": b"kept"}), source)
 
-    copy_predictions_with_dataset(source, target, "iRAP-Vietnam-2026-10-09",
-                                  expected_dataset="vietnam")
+    copy_predictions_with_fields(
+        source, target, {"dataset": "iRAP-BH", "context_offsets": (0,), "seed": 2,
+                         "training_splits": None, "details": {"lr": 0.2}},
+        expected={"dataset": "vietnam"})
 
-    copied = read_predictions(target)
-    _assert_equal(copied, dc.replace(predictions, header=dc.replace(
-        predictions.header, dataset="iRAP-Vietnam-2026-10-09")))
     metadata = pq.read_metadata(target).metadata
-    assert json.loads(metadata[HEADER_METADATA_KEY]) == {**header,
-                                                         "dataset": "iRAP-Vietnam-2026-10-09"}
+    assert json.loads(metadata[HEADER_METADATA_KEY]) == {
+        **header, "dataset": "iRAP-BH", "context_offsets": [0],
+        "model": {**header["model"], "seed": 2, "training_splits": None, "details": {"lr": 0.2}}}
     assert metadata[b"other"] == b"kept"
     assert pq.read_table(target).equals(pq.read_table(source))
 
 
-def test_copy_with_dataset_refuses_another_dataset_and_an_existing_target(tmp_path):
+def test_copy_with_fields_refuses_another_file_and_an_existing_target(tmp_path):
     source, target = tmp_path / "m.parquet", tmp_path / "copy.parquet"
     write_predictions(source, _predictions())
     with pytest.raises(PredictionFormatError, match="the dataset is 'vietnam', not 'iRAP-BH'"):
-        copy_predictions_with_dataset(source, target, "x", expected_dataset="iRAP-BH")
+        copy_predictions_with_fields(source, target, {"dataset": "x"},
+                                     expected={"dataset": "iRAP-BH"})
     assert not target.exists()
     target.write_bytes(b"")
     with pytest.raises(FileExistsError):
-        copy_predictions_with_dataset(source, target, "x", expected_dataset="vietnam")
+        copy_predictions_with_fields(source, target, {"dataset": "x"})
     assert target.read_bytes() == b""
 
 
@@ -419,6 +428,8 @@ def test_reading_rejects_invalid_columns(make_table, message):
     (lambda h: h.update(model={"method_name": "m", "training_splits": [],
                                "early_stopping_splits": [], "method_display_name": " "}),
      "must not be blank"),
+    (lambda h: h.update(model={"method_name": " ", "training_splits": [],
+                               "early_stopping_splits": []}), "method name must not be blank"),
     (lambda h: h.update(model={"method_name": "m", "training_splits": ["a", "a"],
                                "early_stopping_splits": []}), "duplicates"),
     (lambda h: h.update(model={"method_name": "m", "training_splits": ["a"],

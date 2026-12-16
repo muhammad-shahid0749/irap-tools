@@ -7,6 +7,7 @@ from datetime import datetime
 import irap_evaluation as ie
 
 from ..archive import ActionLogEntry, Model, Submission
+from ..header_fields import CHANGE_FIELDS
 from .routes import get_method_page_path, get_model_page_path
 
 #: The display name of each evaluation set (`datasets.EVALUATION_SET_NAMES`).
@@ -14,14 +15,16 @@ EVALUATION_SET_LABELS = {ie.REFERENCE_SET_NAME: "Reference set", ie.FULL_SET_NAM
                          ie.MODEL_COMPATIBLE_SET_NAME: "Model-compatible set"}
 
 _ACTION_DETAIL_LABELS = {"file_name": "File", "archive_member": "File in the archive",
-                         "notes": "Notes", "original_seed": "Seed in the file",
-                         "uploaded_file_sha256": "SHA-256 of the uploaded file",
+                         "notes": "Notes", "uploaded_file_sha256": "SHA-256 of the uploaded file",
                          "replaced_submission_id": "Replaced file",
                          "members": "Members", "segment_combination": "Combined segments",
                          "attribute_combination": "Combined attributes",
+                         "class_pseudo_count": "Class pseudo count",
                          "old_description": "Old description", "description": "Description",
                          "old_display_name": "Old display name", "display_name": "Display name",
                          "split": "Split", "by": "Part of",
+                         **{f"original_{f.name}": f"{f.label} in the file"
+                            for f in CHANGE_FIELDS.values()},
                          **{f"old_{f}": f"Old {ie.get_model_field_name(f)}"
                             for f in ie.TRAINING_DATA_FIELDS},
                          **{f: ie.get_model_field_name(f).capitalize()
@@ -79,6 +82,42 @@ def format_evaluation_set_title(name: str, context_window_text: str) -> str:
     if name in ie.SHARED_EVALUATION_SET_NAMES:
         return EVALUATION_SET_LABELS[name]
     return f"{EVALUATION_SET_LABELS[name]}, context offsets {context_window_text}"
+
+
+#: The mark of a class set (`irap_evaluation.ClassSet`) after the base of a metric name, e.g.
+#: amF1' for `amF1_lp`, as in the iRAP-Vietnam paper.
+_CLASS_SET_MARKS: dict[ie.ClassSet, str] = {"labeled": "", "labeled_or_predicted": "'",
+                                            "all": "*"}
+_OPERATOR_SYMBOLS = {"<=": "≤", ">=": "≥"}
+
+
+def _split_metric_name(metric_name: str) -> tuple[str, list[str]]:
+    """Split a metric name into its head, the prefix and the base with the mark of its class set
+    (`_CLASS_SET_MARKS`), and the restrictions of its classes, e.g. ("amF1'", ["supp≥5"]) for
+    `amF1_lp_supp5`. `_suppN` is written like the class condition `_{supp>=N}` that it equals."""
+    parsed = ie.parse_metric_name(metric_name)
+    head = (f"{parsed.attribute_aggregation or ''}{parsed.base}"
+            f"{_CLASS_SET_MARKS[parsed.class_set]}")
+    restrictions = [] if parsed.min_support is None else [f"supp≥{parsed.min_support}"]
+    if (condition := parsed.class_condition) is not None:
+        operator = _OPERATOR_SYMBOLS.get(condition.operator, condition.operator)
+        restrictions.append(f"{condition.per_class_metric}{operator}{condition.threshold:g}")
+    return head, restrictions
+
+
+def format_metric_name(metric_name: str) -> str:
+    """Format a metric name for plain text, e.g. a select option: "amF1' (supp≥5)" for
+    `amF1_lp_supp5` (`_split_metric_name`)."""
+    head, restrictions = _split_metric_name(metric_name)
+    return f"{head} ({', '.join(restrictions)})" if restrictions else head
+
+
+def make_metric_name_html(metric_name: str) -> str:
+    """Make the HTML of a metric name with its class restrictions as a subscript, e.g.
+    "amF1'<sub>supp≥5</sub>" for `amF1_lp_supp5` (`_split_metric_name`)."""
+    head, restrictions = _split_metric_name(metric_name)
+    subscript = f"<sub>{html.escape(', '.join(restrictions))}</sub>" if restrictions else ""
+    return f"{html.escape(head)}{subscript}"
 
 
 def make_link_html(path: str, text: str) -> str:
@@ -167,20 +206,33 @@ def make_title_attribute(title: str) -> str:
     return f' title="{html.escape(title)}"' if title else ""
 
 
-def make_header_cell_html(text: str, is_number: bool = False, title: str = "") -> str:
+def make_header_cell_html(text: str, is_number: bool = False, title: str = "", *,
+                          num_columns: int = 1, num_rows: int = 1) -> str:
     """Make a `<th>` of an escaped text, right-aligned like the cells if it is the header of
     `number` cells.
 
     Args:
         title: The tooltip, e.g. a description of a metric, or '' for none.
+        num_columns: The number of columns that it spans, e.g. those of a column group in a
+            header of several rows (`make_table_html_from_header_rows`).
+        num_rows: The number of header rows that it spans.
     """
-    class_attribute = ' class="number"' if is_number else ""
-    return f"<th{class_attribute}{make_title_attribute(title)}>{html.escape(text)}</th>"
+    attributes = ((' class="number"' if is_number else "")
+                  + (f' colspan="{num_columns}"' if num_columns > 1 else "")
+                  + (f' rowspan="{num_rows}"' if num_rows > 1 else ""))
+    return f"<th{attributes}{make_title_attribute(title)}>{html.escape(text)}</th>"
 
 
 def make_table_html_from_header(header_html: str, rows: T.Sequence[str]) -> str:
     """Make a `data-table` (`styles.css`) of `<th>` header cells and `<tr>` rows."""
-    return (f'<table class="data-table"><thead><tr>{header_html}</tr></thead>'
+    return make_table_html_from_header_rows([header_html], rows)
+
+
+def make_table_html_from_header_rows(header_rows_html: T.Sequence[str],
+                                     rows: T.Sequence[str]) -> str:
+    """Make a `data-table` (`styles.css`) of header rows of `<th>` cells and `<tr>` rows."""
+    header_html = "".join(f"<tr>{h}</tr>" for h in header_rows_html)
+    return (f'<table class="data-table"><thead>{header_html}</thead>'
             f'<tbody>{"".join(rows)}</tbody></table>')
 
 
@@ -199,8 +251,8 @@ def _make_action_details_html(details: T.Mapping[str, T.Any]) -> str:
             return f"#{value}"
         if key == "by":
             return _ACTION_TEXTS[value]
-        if key.removeprefix("old_") in ie.TRAINING_DATA_FIELDS:
-            return html.escape(format_splits(value))
+        if field := CHANGE_FIELDS.get(key.removeprefix("old_").removeprefix("original_")):
+            return html.escape(field.describe(value))
         if isinstance(value, list):
             return "<br>".join(html.escape(str(v)) for v in value) or "–"
         return html.escape("–" if value in (None, "") else str(value))
@@ -211,7 +263,8 @@ def _make_action_details_html(details: T.Mapping[str, T.Any]) -> str:
 
 #: The text of each `archive.ActionKind` and of the action that did another, its detail "by"
 #: (e.g. `ModelArchive.delete_method`), in the action log.
-_ACTION_TEXTS = {"upload": "upload", "ensemble": "ensemble", "delete": "delete file",
+_ACTION_TEXTS = {"upload": "upload", "ensemble": "ensemble", "baseline": "add baseline",
+                 "delete": "delete file",
                  "delete_model": "delete model", "edit_description": "edit description",
                  "edit_method_display_name": "edit method display name",
                  "edit_training_data": "edit training data", "delete_method": "delete method"}

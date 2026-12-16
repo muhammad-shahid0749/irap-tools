@@ -14,8 +14,17 @@ import numpy as np
 
 from . import document as rd
 from . import segment_map
-from ..metadata import (IRAPMetadata, get_dataset_preset, get_preset_vocabulary,
-                        is_unlabeled_split)
+from ..metadata import (MAX_GAP_WITHIN_SEQUENCE_PIECE_M, IRAPMetadata, get_dataset_preset,
+                        get_preset_vocabulary, is_unlabeled_split)
+from .formatting import (
+    format_class_count,
+    format_count,
+    format_effective_num_classes,
+    format_ratio,
+    format_road_length_km,
+    format_sequence_length_range,
+    format_share,
+)
 from .statistics import (
     SELECTION_DESCRIPTIONS,
     AttributeDistribution,
@@ -72,35 +81,6 @@ def _get_report_stem(dataset: str, selection: SelectionKind,
     if selection == "with_context":
         return stem
     return f"{stem}_{_format_context_offsets(context_offsets)}"
-
-
-def _format_count(n: int) -> str:
-    return f"{n:,}"
-
-
-def _format_share(x: float) -> str:
-    """Format a share with one decimal, with a bound for a share that would round to 0% or 100%
-    without being either, e.g. 2 missing labels of 10,000."""
-    if np.isnan(x):
-        return ""
-    if 0 < x < 0.0005:
-        return "<0.1%"
-    if 0.9995 <= x < 1:
-        return ">99.9%"
-    return f"{x:.1%}"
-
-
-def _format_ratio(x: float) -> str:
-    if np.isnan(x):
-        return ""
-    return f"{x:,.0f}" if x >= 10 else f"{x:.1f}"
-
-
-def _format_class_count(n: int, share: float | None = None) -> str:
-    """Format a class count, with its share if given and the count is not zero."""
-    if n == 0 or share is None:
-        return _format_count(n)
-    return f"{_format_count(n)} ({_format_share(share)})"
 
 
 def _to_json_float(x: float) -> float | None:
@@ -176,14 +156,14 @@ def _compose_overview(statistics: DatasetStatistics, selection: SelectionKind,
     def format_row(name: str, splits: T.Sequence[SplitStatistics]) -> list[str]:
         """Format the cells of a split, or the totals of several splits."""
         def format_total(counts: T.Sequence[int]) -> str:
-            return _format_count(sum(counts)) if counts else ""
+            return format_count(sum(counts)) if counts else ""
 
         selected = [s.selections[selection] for s in splits if s.selections]
         lengths = np.concatenate([s.sequence_lengths for s in selected] or [[]]).astype(np.int64)
         sequence_cells = [
             format_total([s.num_sequences for s in selected]),
-            f"{lengths.min()} / {np.median(lengths):g} / {lengths.max()}" if lengths.size else "",
-            f"{sum(s.road_length_m for s in selected) / 1000:,.1f}"] if selected else [""] * 3
+            format_sequence_length_range(lengths),
+            format_road_length_km(sum(s.road_length_m for s in selected))] if selected else [""] * 3
         return [name, format_total([s.num_listed for s in splits]),
                 format_total([s.num_with_image for s in splits]),
                 *(format_total([s.num_selected[k] for s in splits if k in s.num_selected])
@@ -213,9 +193,12 @@ def _compose_overview(statistics: DatasetStatistics, selection: SelectionKind,
             " three columns describe the"
             f" {description}: their"
             " road sequences in `road_id_to_segment_id_sequence.json`, where a segment in none"
-            " is a sequence of its own, and the summed length of those with road data."
-            " The totals add up the splits, so a road sequence with segments in two splits is"
-            " counted once in each."),
+            " is a sequence of its own, and the length of road that the segments span by the"
+            f" chainage, without gaps of over {MAX_GAP_WITHIN_SEQUENCE_PIECE_M:g} m and without"
+            " the coded segments outside the selection, e.g. of other splits"
+            " (`irap_data.metadata.compute_road_span_m`)."
+            " The totals add up the splits, so a road"
+            " sequence with segments in two splits is counted once in each."),
         table]
 
 
@@ -236,9 +219,9 @@ def _compose_label_coverage(
 ) -> list[rd.Block]:
     def format_cell(d: AttributeDistribution) -> str:
         if not d.num_missing:
-            return _format_count(d.num_labeled)
-        return (f"{_format_count(d.num_labeled)}"
-                f" ({_format_share(d.num_missing / d.num_total)} missing)")
+            return format_count(d.num_labeled)
+        return (f"{format_count(d.num_labeled)}"
+                f" ({format_share(d.missing_share)} missing)")
 
     distributions_seq = list(split_distributions.values())
     table = rd.make_table(
@@ -270,9 +253,9 @@ def _compose_class_balance(
                         compute_majority_accuracy(d, split_distributions[s][i]))
                        for s in other_splits]
         return [d.attribute, str(d.num_classes), str(d.num_absent_classes),
-                _format_share(d.majority_share), _format_ratio(d.imbalance_ratio),
-                "" if np.isnan(d.effective_num_classes) else f"{d.effective_num_classes:.1f}",
-                *(_format_share(x) for comparison in comparisons for x in comparison)]
+                format_share(d.majority_share), format_ratio(d.imbalance_ratio),
+                format_effective_num_classes(d.effective_num_classes),
+                *(format_share(x) for comparison in comparisons for x in comparison)]
 
     table = rd.make_table(
         ["attribute", "classes", "absent", "majority share", "max:min", "effective classes",
@@ -309,8 +292,8 @@ def _compose_rare_classes(
         ["attribute", "class", "iRAP code", *(f"{s} segments" for s in split_distributions),
          f"{base_split} share", f"{base_split} sequences"],
         [[base[i].attribute, base[i].values[c], str(base[i].irap_codes[c]),
-          *(_format_class_count(ds[i].num_segments[c]) for ds in distributions_seq),
-          _format_share(base[i].labeled_shares[c]), _format_count(base[i].num_sequences[c])]
+          *(format_class_count(ds[i].num_segments[c]) for ds in distributions_seq),
+          format_share(base[i].labeled_shares[c]), format_count(base[i].num_sequences[c])]
          for i, c in rare],
         "llr" + "r" * len(split_distributions) + "rr")
     return [
@@ -329,7 +312,7 @@ def _compose_missing_classes(
     base_split = next(iter(split_distributions))
     distributions_seq = list(split_distributions.values())
     rows = [[d.attribute, d.values[c], str(d.irap_codes[c]),
-             *(_format_class_count(ds[i].num_segments[c]) for ds in distributions_seq)]
+             *(format_class_count(ds[i].num_segments[c]) for ds in distributions_seq)]
             for i in attribute_indices for d in [distributions_seq[0][i]]
             for c in range(d.num_classes)
             if any(ds[i].num_segments[c] == 0 for ds in distributions_seq)]
@@ -363,8 +346,8 @@ def _compose_class_frequencies(
              *(name for s in split_distributions for name in (s, f"{s} sequences"))],
             [[first.values[c], str(first.irap_codes[c]),
               *(cell for ds in distributions_seq
-                for cell in (_format_class_count(ds[i].num_segments[c], ds[i].labeled_shares[c]),
-                             _format_count(ds[i].num_sequences[c])))]
+                for cell in (format_class_count(ds[i].num_segments[c], ds[i].labeled_shares[c]),
+                             format_count(ds[i].num_sequences[c])))]
              for c in range(first.num_classes)],
             "lr" + "rr" * len(split_distributions))
         blocks += [rd.Heading(first.attribute, 3), table]

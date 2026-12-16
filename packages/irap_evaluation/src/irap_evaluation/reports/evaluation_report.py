@@ -18,7 +18,7 @@ from ..evaluation import (
 )
 from ..file_names import to_valid_file_name
 from ..methods import compute_method_metrics, group_models_by_method
-from ..metric_names import AttributeAggregation, parse_metric_name
+from ..metric_names import CLASS_AUROC_METRIC, AttributeAggregation, parse_metric_name
 from ..metrics import MetricValues, map_metric_values
 from ..prediction_io import make_model_file_name
 from ..predictions import ModelInfo
@@ -38,12 +38,19 @@ LONG_TABLE_COLUMNS = ("model", "method", "seed", "dataset", "split", "split_use"
 _INTERVAL_SUFFIX_TO_COLUMN = {" low": "ci_low", " high": "ci_high"}
 
 
-def _to_rows(result: EvaluationResult) -> T.Iterator[dict[str, T.Any]]:
+def _get_identifying_columns(result: EvaluationResult) -> dict[str, T.Any]:
+    """Return the columns of the model and the evaluation set of a result, which the long table
+    and the review-curve table share."""
     evaluation_set, model = result.evaluation_set, result.model
-    common = dict(model=model.label, method=model.method_name, seed=model.seed,
-                  dataset=evaluation_set.dataset, split=evaluation_set.split,
-                  split_use=model.get_split_use(evaluation_set.split),
-                  evaluation_set=evaluation_set.name,
+    return dict(model=model.label, method=model.method_name, seed=model.seed,
+                dataset=evaluation_set.dataset, split=evaluation_set.split,
+                evaluation_set=evaluation_set.name)
+
+
+def _to_rows(result: EvaluationResult) -> T.Iterator[dict[str, T.Any]]:
+    evaluation_set = result.evaluation_set
+    common = dict(_get_identifying_columns(result),
+                  split_use=result.model.get_split_use(evaluation_set.split),
                   context_offsets=",".join(map(str, evaluation_set.context_offsets)),
                   in_split_offsets=",".join(map(str, evaluation_set.in_split_offsets)),
                   null_policy=result.null_policy)
@@ -137,6 +144,28 @@ def to_average_table(long_table: pd.DataFrame, with_intervals: bool = False) -> 
                          **{f"{metric}{suffix}": pivots[suffix][metric]
                             for metric in metrics for suffix in suffix_to_column}}
                         ).rename_axis("model")
+
+
+REVIEW_CURVE_TABLE_COLUMNS = ("model", "method", "seed", "dataset", "split", "evaluation_set",
+                              "attribute", "point", "review_proportion", "macro_f1", "accuracy")
+
+
+def to_review_curve_table(results: T.Iterable[EvaluationResult]) -> pd.DataFrame:
+    """Make a table with one row per point of the review curve (`metrics.ReviewCurve`) of each
+    attribute of each result of `probs` predictions, with mF1 over the labeled classes
+    (`compute_review_curves`). `point` is the index of the point, from 0, before the review, to
+    `metrics.NUM_CONFIDENCE_BINS`, after the review of every segment. Results of hard
+    predictions have no rows."""
+    def to_rows(result: EvaluationResult) -> T.Iterator[dict[str, T.Any]]:
+        common = _get_identifying_columns(result)
+        for attr, curve in compute_review_curves(result).items():
+            for point, (proportion, macro_f1, accuracy) in enumerate(zip(
+                    curve.review_proportions, curve.macro_f1, curve.accuracy)):
+                yield dict(common, attribute=attr, point=point, review_proportion=proportion,
+                           macro_f1=macro_f1, accuracy=accuracy)
+
+    return pd.DataFrame([row for r in results if r.output_kind == "probs" for row in to_rows(r)],
+                        columns=list(REVIEW_CURVE_TABLE_COLUMNS))
 
 
 def to_class_table(class_metrics: ClassMetrics) -> pd.DataFrame:
@@ -249,8 +278,10 @@ def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
 
     Undefined values (NaN, e.g. the MCC of an attribute with one class) are None."""
     evaluation_set = result.evaluation_set
-    attr_to_class_metrics = compute_class_metrics(result, ["supp", "P", "R", "F1"])
-    attr_to_review_curve = (compute_review_curves(result) if result.output_kind == "probs"
+    is_probabilistic = result.output_kind == "probs"
+    attr_to_class_metrics = compute_class_metrics(
+        result, ["supp", "P", "R", "F1", "J", CLASS_AUROC_METRIC])
+    attr_to_review_curve = (compute_review_curves(result) if is_probabilistic
                             else dict.fromkeys(result.attributes))
 
     def get_class_report(attr: str) -> dict[str, T.Any]:
@@ -262,6 +293,8 @@ def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
                 "precision": class_metrics.metrics["P"].tolist(),
                 "recall": class_metrics.metrics["R"].tolist(),
                 "f1": class_metrics.metrics["F1"].tolist(),
+                "informedness": class_metrics.metrics["J"].tolist(),
+                "auroc": class_metrics.metrics[CLASS_AUROC_METRIC].tolist(),
                 "confusion_matrix": class_metrics.confusion_matrix.tolist(),
                 "review_curve": None if review_curve is None else {
                     name: values.tolist() for name, values in dc.asdict(review_curve).items()}}
@@ -277,7 +310,9 @@ def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
         "in_split_offsets": list(evaluation_set.in_split_offsets),
         "null_policy": result.null_policy,
         "num_segments": evaluation_set.num_segments,
-        "num_sequences": len(evaluation_set.sequence_ids),
+        "num_sequences": evaluation_set.segment_placement.num_sequences,
+        "max_block_length_m": result.max_block_length_m,
+        "num_blocks": result.num_blocks,
         "attributes": list(result.attributes),
         "missing_attributes": list(result.missing_attributes),
         "missing_segment_ids": list(result.missing_segment_ids),
@@ -359,6 +394,7 @@ def write_evaluation_reports(
     *,
     table_metrics: T.Sequence[str],
     method_average_tables: T.Mapping[tuple[str, str, str], pd.DataFrame] | None = None,
+    write_review_curves: bool = False,
 ) -> list[Path]:
     """Write the files of `irap-eval evaluate` (see the package README) to `out_dir`.
 
@@ -369,14 +405,18 @@ def write_evaluation_reports(
         table_metrics: The metrics of the per-attribute tables, e.g. 'mF1'.
         method_average_tables: (dataset, split, evaluation set name) -> a
             `to_method_average_table`, written as `method_averages_<key>.csv`.
+        write_review_curves: Whether to write the review curves of the results of `probs`
+            predictions (`to_review_curve_table`) as `review_curves_<key>.csv`, one file per
+            evaluation set with such results.
 
     Returns:
         The written files.
 
     Raises:
         ValueError: If several models map to one directory (see `check_model_dir_names`), two files
-            map to one path, e.g. for evaluation sets named 'a b' and 'a_b', or a table cannot be
-            made (see `to_per_attribute_table` and `to_average_table`).
+            map to one path, e.g. for evaluation sets named 'a b' and 'a_b', a table cannot be
+            made (see `to_per_attribute_table` and `to_average_table`), or
+            `write_review_curves` is True but no result is of `probs` predictions.
     """
     check_model_dir_names(r.model for r in results)
     out_dir = Path(out_dir)
@@ -389,6 +429,15 @@ def write_evaluation_reports(
                         for table_name, table in name_to_table.items()]
     table_files += [(out_dir / to_valid_file_name(f"method_averages_{'_'.join(key)}.csv"), table)
                     for key, table in (method_average_tables or {}).items()]
+    if write_review_curves:
+        curve_table = to_review_curve_table(results)
+        if curve_table.empty:
+            raise ValueError("No result is of probs predictions, so there are no review curves"
+                             " to write.")
+        table_files += [
+            (out_dir / to_valid_file_name(f"review_curves_{'_'.join(key)}.csv"),
+             table.set_index("model"))
+            for key, table in curve_table.groupby(list(EVALUATION_SET_COLUMNS), sort=False)]
     json_files = [
         (out_dir / get_model_dir_name(r.model) / to_valid_file_name(
             f"metrics_{r.evaluation_set.dataset}_{r.evaluation_set.split}"

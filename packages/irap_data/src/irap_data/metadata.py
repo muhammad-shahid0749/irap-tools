@@ -81,7 +81,8 @@ class DatasetPreset:
 BH_DATASET_NAME = "iRAP-BH"
 #: The names of the iRAP-Vietnam datasets, one per build, after the date of its metadata. Separate
 #: names keep the predictions and scores of different builds apart.
-VIETNAM_DATASET_NAMES: tuple[str, ...] = ("iRAP-Vietnam-2026-10-09", "iRAP-Vietnam-2026-11-26")
+VIETNAM_DATASET_NAMES: tuple[str, ...] = (
+    "iRAP-Vietnam-2026-10-09", "iRAP-Vietnam-2026-11-26", "iRAP-Vietnam-2026-12-13")
 
 # The segments that the sequential enhancement of Kačan et al. can predict. It reads the base model
 # outputs at offsets -10 to 10, which must be in the split, as the outputs on training segments are
@@ -366,8 +367,8 @@ class IRAPMetadata:
 
     Files that only some uses need (`unlabeled_segment_id_to_location`, `ncontext_segment_ids`)
     are read, and derived values (`segment_ids_with_image`, `sequence_index`,
-    `segment_coordinates`) computed, on first access. They are cached, so that the splits and
-    evaluation sets built from one metadata object share them.
+    `road_id_to_sequence_geometry`, `segment_coordinates`) computed, on first access. They are
+    cached, so that the splits and evaluation sets built from one metadata object share them.
     """
 
     metadata_dir: Path
@@ -401,6 +402,17 @@ class IRAPMetadata:
         """Segment ID -> `lat` and `lon` in degrees, for the unlabeled segments with a known
         location. Empty if the file is absent."""
         return _load_optional_json(self.metadata_dir / MetaFiles.UNLABELED_SEGMENT_ID_TO_LOCATION)
+
+    @functools.cached_property
+    def road_id_to_sequence_geometry(self) -> dict[str, "RoadSequenceGeometry"]:
+        """Road ID -> where the segments of its road sequence lie along it
+        (`compute_road_sequence_geometry`).
+
+        Raises:
+            ValueError: See `compute_road_sequence_geometry`.
+        """
+        return {road_id: compute_road_sequence_geometry(sequence, self.segment_id_to_road_data)
+                for road_id, sequence in self.road_id_to_segment_id_sequence.items()}
 
     @functools.cached_property
     def segment_coordinates(self) -> dict[str, tuple[float, float]]:
@@ -446,7 +458,9 @@ class SegmentLocation:
     """Where a segment lies on its road section."""
 
     section: str
-    distance_m: float  # from the start of the section
+    #: The chainage of the start of the segment along its section. In iRAP-BH, it continues
+    #: across the sections of a road sequence.
+    distance_m: float
     length_m: float
     latitude_deg: float
     longitude_deg: float
@@ -476,6 +490,156 @@ def get_segment_location(road_data: T.Mapping[str, T.Any]) -> SegmentLocation:
             length_m=1000 * float(fields["Length"]),
             latitude_deg=float(fields["Latitude"]), longitude_deg=float(fields["Longitude"]))
     raise ValueError(f"Road data without a known location layout. Keys: {sorted(road_data)}.")
+
+
+#: A gap without coded segments that is longer than this, in metres, splits a road sequence into
+#: sequence pieces (`RoadSequenceGeometry`). A shorter gap counts as road.
+MAX_GAP_WITHIN_SEQUENCE_PIECE_M = 100.0
+
+
+@dc.dataclass(frozen=True, eq=False)
+class RoadSequenceGeometry:
+    """Where the segments of a road sequence lie along it (`compute_road_sequence_geometry`).
+
+    The sequence pieces, the parts of the sequence, are separated by the gaps between
+    consecutive segments with road data that are longer than `MAX_GAP_WITHIN_SEQUENCE_PIECE_M`.
+    A sequence piece runs from the start of its first segment to the end of its last.
+
+    Attributes:
+        starts_m: (L,) float64 start of each segment along the sequence, in its order.
+        ends_m: (L,) float64 end of each segment. A segment without road data is a point, whose
+            start and end are its position.
+        sequence_piece_indices: (L,) int64 non-decreasing index of the sequence piece of each
+            segment.
+        has_road_data: (L,) bool, True for the segments with road data.
+    """
+
+    starts_m: np.ndarray
+    ends_m: np.ndarray
+    sequence_piece_indices: np.ndarray
+    has_road_data: np.ndarray
+
+    @property
+    def positions_m(self) -> np.ndarray:
+        """(L,) float64 position of the center of each segment."""
+        return (self.starts_m + self.ends_m) / 2
+
+    @property
+    def num_sequence_pieces(self) -> int:
+        return (int(self.sequence_piece_indices[-1]) + 1 if len(self.sequence_piece_indices)
+                else 0)
+
+    def get_sequence_piece_extents_m(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the (P,) float64 start and end of each sequence piece."""
+        return _compute_group_extents_m(self.sequence_piece_indices, self.starts_m, self.ends_m)
+
+    def get_sequence_piece_positions_m(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the (L,) float64 position of the center of each segment from the start of its
+        sequence piece, and the (L,) float64 length of its sequence piece."""
+        starts, ends = self.get_sequence_piece_extents_m()
+        return (self.positions_m - starts[self.sequence_piece_indices],
+                (ends - starts)[self.sequence_piece_indices])
+
+    def compute_span_m(self, segment_indices: T.Iterable[int]) -> float:
+        """Return the length of road that segments of the sequence span: the sum over their runs
+        of the distance from the start of the first segment of a run to the end of its last.
+        A run ends at the end of a sequence piece and before a segment with road data that is not
+        among the given ones, e.g. a segment of another split. So the frames without road data
+        and the short gaps between the segments of a run count, and the rest of the sequence does
+        not.
+
+        Args:
+            segment_indices: Indices into the sequence. A repeated index counts once.
+        """
+        is_given = np.zeros(len(self.starts_m), dtype=bool)
+        is_given[np.fromiter(segment_indices, dtype=np.int64)] = True
+        is_run_break = ((self.has_road_data & ~is_given)
+                        | (np.diff(self.sequence_piece_indices, prepend=-1) != 0))
+        run_starts, run_ends = _compute_group_extents_m(
+            np.cumsum(is_run_break)[is_given], self.starts_m[is_given], self.ends_m[is_given])
+        return float((run_ends - run_starts).sum())
+
+
+def _compute_group_extents_m(group_keys: np.ndarray, starts_m: np.ndarray,
+                             ends_m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the (K,) smallest start and largest end of the segments of each group, in the
+    order of the K distinct `group_keys`, one per segment."""
+    _, groups = np.unique(group_keys, return_inverse=True)
+    num_groups = int(groups.max()) + 1 if groups.size else 0
+    starts, ends = np.full(num_groups, np.inf), np.full(num_groups, -np.inf)
+    np.minimum.at(starts, groups, starts_m)
+    np.maximum.at(ends, groups, ends_m)
+    return starts, ends
+
+
+def compute_road_sequence_geometry(
+        segment_ids: T.Sequence[str],
+        segment_id_to_road_data: T.Mapping[str, T.Mapping[str, T.Any]]) -> RoadSequenceGeometry:
+    """Place the segments of a road sequence along it by the chainage of their road data
+    (`get_segment_location`).
+
+    A segment with road data starts at its `distance_m` minus that of the first segment, and is
+    `length_m` long. A segment without road data, e.g. an unlabeled frame of iRAP-Vietnam, is a
+    point that is interpolated by sequence index between the centers of the segments with road
+    data around it, and is in the sequence piece of the one before it, also inside a gap that
+    separates sequence pieces. A sequence without road data, e.g. an `unlabeled:*` road of
+    iRAP-Vietnam, has all its segments at 0, in one sequence piece of length 0.
+
+    Args:
+        segment_ids: The road sequence, in its order.
+
+    Raises:
+        ValueError: If the chainage decreases along the sequence, if a sequence with road data
+            starts or ends with a segment without, or if the road data of a segment has no
+            location.
+    """
+    num_segments = len(segment_ids)
+    located = [i for i, s in enumerate(segment_ids) if s in segment_id_to_road_data]
+    if not located:
+        zeros = np.zeros(num_segments)
+        return RoadSequenceGeometry(zeros, zeros, np.zeros(num_segments, dtype=np.int64),
+                                    np.zeros(num_segments, dtype=bool))
+    if located[0] != 0 or located[-1] != num_segments - 1:
+        raise ValueError(f"The road sequence from {segment_ids[0]!r} to {segment_ids[-1]!r} starts"
+                         f" or ends with segments without road data.")
+    locations = [get_segment_location(segment_id_to_road_data[segment_ids[i]]) for i in located]
+    distances = np.array([location.distance_m for location in locations])
+    if (decreasing := np.flatnonzero(np.diff(distances) < 0)).size:
+        i = located[decreasing[0]]
+        raise ValueError(f"The chainage decreases along the road sequence from"
+                         f" {segment_ids[i]!r} to the next segment with road data.")
+    located_starts = distances - distances[0]
+    located_ends = located_starts + np.array([location.length_m for location in locations])
+    starts = np.interp(np.arange(num_segments), located, (located_starts + located_ends) / 2)
+    ends = starts.copy()
+    starts[located], ends[located] = located_starts, located_ends
+    # The tolerance keeps a gap of e.g. 100 m from exceeding the maximum by rounding.
+    is_piece_start = (located_starts[1:] - located_ends[:-1]
+                      > MAX_GAP_WITHIN_SEQUENCE_PIECE_M * (1 + 1e-9))
+    located_pieces = np.concatenate([[0], np.cumsum(is_piece_start)])
+    preceding_located = np.searchsorted(located, np.arange(num_segments), side="right") - 1
+    has_road_data = np.zeros(num_segments, dtype=bool)
+    has_road_data[located] = True
+    return RoadSequenceGeometry(starts, ends, located_pieces[preceding_located].astype(np.int64),
+                                has_road_data)
+
+
+def compute_road_span_m(
+        road_segments: T.Iterable[tuple[str, int]],
+        road_id_to_geometry: T.Mapping[str, RoadSequenceGeometry]) -> float:
+    """Return the length of road that segments span (`RoadSequenceGeometry.compute_span_m`),
+    summed over their road sequences, so that each sequence counts once.
+
+    Args:
+        road_segments: The road ID and the index in its road sequence of each segment, e.g. from
+            `IRAPMetadata.sequence_index`. A repeated segment counts once.
+        road_id_to_geometry: E.g. `IRAPMetadata.road_id_to_sequence_geometry`.
+    """
+    road_id_to_indices: dict[str, list[int]] = {}
+    for road_id, index in road_segments:
+        road_id_to_indices.setdefault(road_id, []).append(index)
+    return sum((road_id_to_geometry[road_id].compute_span_m(indices)
+                for road_id, indices in road_id_to_indices.items()), 0.0)
 
 
 # Labels ###########################################################################################
@@ -761,6 +925,8 @@ def load_ncontext_segment_ids(
     return filtered_segment_ids
 
 
+#: The split whose labels models are trained on.
+TRAINING_SPLIT = "train"
 _UNLABELED_SPLIT_PREFIX = "unlabeled_"
 
 
@@ -845,15 +1011,125 @@ def compute_split_labels(
                                  allow_missing_attributes)
 
 
-def _compute_split_labels(metadata: IRAPMetadata, vocabulary: ClassVocabulary, split: str,
-                          allow_missing_attributes: bool) -> dict[str, list[int]]:
+def _get_split_segment_ids(metadata: IRAPMetadata, split: str) -> T.Sequence[str]:
+    """Return the segments of `split` in `splits.json`.
+
+    Raises:
+        ValueError: If `split` is not in `splits.json`.
+    """
     if split not in metadata.splits:
         raise ValueError(f"Invalid split {split!r}. Available in splits.json:"
                          f" {', '.join(sorted(metadata.splits))}.")
+    return metadata.splits[split]
+
+
+def _compute_split_labels(metadata: IRAPMetadata, vocabulary: ClassVocabulary, split: str,
+                          allow_missing_attributes: bool) -> dict[str, list[int]]:
     return compute_segment_labels(
         vocabulary, metadata.segment_id_to_road_data,
-        [sid for sid in metadata.splits[split] if sid in metadata.segment_ids_with_image],
+        [sid for sid in _get_split_segment_ids(metadata, split)
+         if sid in metadata.segment_ids_with_image],
         allow_missing_attributes or is_unlabeled_split(split))
+
+
+#: The units of a random subset of the segments of a split (`select_segment_subset`):
+#: - 'segment': single segments, so that a subset spans all roads, and its size is separate from
+#:   the diversity of the roads.
+#: - 'road': whole road sequences.
+SubsetUnit = T.Literal["segment", "road"]
+SUBSET_UNITS: tuple[str, ...] = T.get_args(SubsetUnit)
+
+
+def _group_into_subset_units(segment_ids: T.Sequence[str], segment_road_ids: T.Sequence[str],
+                             unit: SubsetUnit) -> list[tuple[str, ...]]:
+    """Return the units of `select_segment_subset`, sorted, so that their order does not depend on
+    the order of the segments."""
+    if unit == "segment":
+        return [(sid,) for sid in sorted(segment_ids)]
+    road_to_segment_ids: dict[str, list[str]] = {}
+    for sid, road_id in zip(segment_ids, segment_road_ids, strict=True):
+        road_to_segment_ids.setdefault(road_id, []).append(sid)
+    return [tuple(sorted(road_to_segment_ids[r])) for r in sorted(road_to_segment_ids)]
+
+
+def _take_shortest_prefix(ordered_units: T.Iterable[T.Sequence[str]],
+                          num_segments: int) -> frozenset[str]:
+    """Return the segments of the shortest prefix of `ordered_units` with at least `num_segments`
+    segments."""
+    selected: list[str] = []
+    for unit_segment_ids in ordered_units:
+        if len(selected) >= num_segments:
+            break
+        selected.extend(unit_segment_ids)
+    return frozenset(selected)
+
+
+def select_segment_subset(segment_ids: T.Sequence[str], segment_road_ids: T.Sequence[str],
+                          unit: SubsetUnit, num_segments: int, seed: int) -> frozenset[str]:
+    """Select a random subset of segments in units of single segments or of whole roads.
+
+    The units are permuted by `seed`, and the shortest prefix of the permutation with at least
+    `num_segments` segments is selected: the first `num_segments` segments, or the first roads
+    until they hold `num_segments` segments, which they exceed by less than the segments of the
+    last selected road. Since the subsets of one seed and unit are prefixes of one order, they are
+    nested: a larger `num_segments` selects a superset. The permutation does not depend on the
+    order of the segments.
+
+    Args:
+        segment_ids: The segments to select from, e.g. of `select_split_subset`.
+        segment_road_ids: The road of each segment.
+        unit: See `SubsetUnit`.
+        num_segments: The number of segments to reach, from 1 to `len(segment_ids)`.
+        seed: The seed of the permutation of the units.
+
+    Raises:
+        ValueError: For an unknown unit, segments of other numbers than roads, duplicate
+            segments, or a `num_segments` outside [1, `len(segment_ids)`].
+    """
+    if unit not in SUBSET_UNITS:
+        raise ValueError(f"The unit of a subset must be one of {SUBSET_UNITS}, got {unit!r}.")
+    if len(segment_ids) != len(segment_road_ids):
+        raise ValueError(f"{len(segment_ids)} segments, but {len(segment_road_ids)} roads.")
+    if len(set(segment_ids)) != len(segment_ids):
+        raise ValueError("The segments of a subset selection have duplicates.")
+    if not 1 <= num_segments <= len(segment_ids):
+        raise ValueError(f"The number of segments of a subset must be from 1 to"
+                         f" {len(segment_ids)}, got {num_segments}.")
+    units = _group_into_subset_units(segment_ids, segment_road_ids, unit)
+    order = np.random.default_rng(seed).permutation(len(units))
+    return _take_shortest_prefix((units[i] for i in order), num_segments)
+
+
+def select_split_subset(metadata: IRAPMetadata, split: str, unit: SubsetUnit, seed: int,
+                        fraction: float) -> frozenset[str]:
+    """Select a random subset of the labeled segments of a split with `select_segment_subset`,
+    e.g. a training split restricted to a fraction of its data.
+
+    The labeled segments are those of the split with road data, an image and a road sequence
+    (`IRAPMetadata.sequence_index`), whose road is that of their context windows. So the subset
+    depends neither on the attributes nor on the context window of a dataset.
+
+    Args:
+        fraction: The fraction of the labeled segments to reach, in (0, 1].
+
+    Returns:
+        The IDs of the selected segments, e.g. for `select_split_segments`.
+
+    Raises:
+        ValueError: If `split` is not in `splits.json`, `fraction` is not in (0, 1], or see
+            `select_segment_subset`.
+    """
+    split_segment_ids = _get_split_segment_ids(metadata, split)
+    if not 0 < fraction <= 1:
+        raise ValueError(f"The fraction of a subset must be in (0, 1], got {fraction}.")
+    segment_ids = [sid for sid in split_segment_ids
+                   if sid in metadata.segment_id_to_road_data
+                   and sid in metadata.segment_ids_with_image and sid in metadata.sequence_index]
+    # The tolerance keeps e.g. 0.3 * 10 = 3.0000000000000004 from requiring a 4th segment.
+    num_segments = max(int(np.ceil(fraction * len(segment_ids) - 1e-9)), 1)
+    return select_segment_subset(segment_ids,
+                                 [metadata.sequence_index[sid][0] for sid in segment_ids],
+                                 unit, num_segments, seed)
 
 
 def select_split_segments(
@@ -864,6 +1140,7 @@ def select_split_segments(
     allow_missing_attributes: bool,
     attributes: T.Sequence[str] | None = None,
     ncontext_segment_id_subset: T.Container[str] | None = None,
+    segment_id_subset: T.Container[str] | None = None,
 ) -> SplitSelection:
     """Select the segments of `split` that have an image, labels and a complete context window.
 
@@ -874,7 +1151,9 @@ def select_split_segments(
        (`compute_segment_context_ids`).
     3. The segments at the positions of `context_window.in_split_range` are in the split group
        (`get_split_group`).
-    4. The segment is in `ncontext_segment_id_subset`, if given.
+    4. The segment is in `ncontext_segment_id_subset` and in `segment_id_subset`, if given, e.g.
+       a subset of `select_split_subset`. Unlike the labeled segments, the context frames are not
+       restricted, so the context windows of the kept segments are those of the whole split.
 
     Raises:
         ValueError: If `split` is not in `splits.json`.
@@ -899,9 +1178,10 @@ def select_split_segments(
             if all(i in split_group_segment_ids for i in get_segment_ids_around(
                 metadata.road_id_to_segment_id_sequence, metadata.sequence_index, sid,
                 context_window.in_split_range))}
-    if ncontext_segment_id_subset is not None:
-        segment_id_to_context_ids = {sid: ids for sid, ids in segment_id_to_context_ids.items()
-                                     if sid in ncontext_segment_id_subset}
+    for subset in (ncontext_segment_id_subset, segment_id_subset):
+        if subset is not None:
+            segment_id_to_context_ids = {sid: ids for sid, ids in segment_id_to_context_ids.items()
+                                         if sid in subset}
     segment_ids = tuple(segment_id_to_context_ids)
     return SplitSelection(
         vocabulary=vocabulary,

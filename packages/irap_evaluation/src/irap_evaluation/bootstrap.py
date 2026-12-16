@@ -1,8 +1,10 @@
 """Confidence intervals of methods and of their differences.
 
-Each resample draws road sequences with replacement and recomputes the metrics of each model from
-the per-sequence statistics (`resample_model_metrics`). The resampled values of a method add the
-uncertainty of the mean over its models with a Student-t draw (`combine_model_resamples`).
+Each resample draws sequence blocks (`sequence_blocks.SegmentPlacement.get_sequence_blocks`) with
+replacement and recomputes the metrics of each model from the per-block statistics
+(`resample_model_metrics`).
+The resampled values of a method add the uncertainty of the mean over its models with a Student-t
+draw (`combine_model_resamples`).
 Intervals are percentiles of the resampled values (`compute_percentile_interval`), and comparisons
 are those of the differences of two methods on the same resamples
 (`compute_resampled_differences`). `docs/evaluation.md#confidence-intervals` defines them.
@@ -22,6 +24,7 @@ from .methods import (
     check_results_are_comparable,
     compute_method_metrics,
 )
+from .metric_names import parse_metric_name
 from .metrics import MetricValues, compute_grouped_metrics, map_metric_values
 
 
@@ -68,7 +71,7 @@ def draw_group_weights(num_groups: int, num_resamples: int,
         ValueError: If there are no groups, e.g. for an empty evaluation set, or no resamples.
     """
     if num_groups < 1:
-        raise ValueError("The evaluation set has no road sequences to resample.")
+        raise ValueError("The evaluation set has no sequence blocks to resample.")
     if num_resamples < 1:
         raise ValueError(f"At least one resample is required, got {num_resamples}.")
     return rng.multinomial(num_groups, np.full(num_groups, 1 / num_groups), size=num_resamples)
@@ -79,7 +82,7 @@ def _draw_model_t_values(num_models: int, num_resamples: int, method_name: str,
     """Draw (num_resamples,) Student-t(num_models - 1) values, or return None for a single model.
 
     They are drawn from a stream of `seed` and `method_name`, which is independent of the road
-    sequences (`draw_group_weights`) and of the draws of other methods.
+    blocks (`draw_group_weights`) and of the draws of other methods.
     """
     if num_models == 1:
         return None
@@ -133,23 +136,41 @@ def _check_confidence(confidence: float) -> None:
 def resample_model_metrics(result: EvaluationResult,
                            metric_names: T.Sequence[str] | None = None, *,
                            num_resamples: int = 1000, seed: int = 0) -> MetricValues[np.ndarray]:
-    """Compute the metrics of a model in each resample of the road sequences of its evaluation
-    set: (num_resamples,) float arrays.
+    """Compute the metrics of a model in each resample of the sequence blocks of its evaluation set:
+    (num_resamples,) float arrays.
 
-    The resamples depend only on `seed`, `num_resamples` and the number of road sequences, so
-    they are the same for all models on an evaluation set, which pairs comparisons of methods.
+    The resamples depend only on `seed`, `num_resamples` and the number of sequence blocks, so they
+    are the same for all models on an evaluation set, which pairs comparisons of methods.
 
     Args:
         metric_names: None means the metrics of `result`.
 
     Raises:
-        ValueError: If the evaluation set is empty, or `num_resamples` < 1.
+        ValueError: If the evaluation set is empty, `num_resamples` < 1, or for a metric of the
+            predictions of the whole set (`metric_names.ParsedMetricName.is_of_whole_set`), e.g.
+            'amAUROC', which the statistics of the blocks do not determine.
     """
-    weights = draw_group_weights(len(result.evaluation_set.sequence_ids), num_resamples,
+    metric_names = result.metrics.names if metric_names is None else metric_names
+    check_metrics_can_be_resampled(metric_names)
+    weights = draw_group_weights(result.num_blocks, num_resamples,
                                  np.random.default_rng(seed))
-    return compute_grouped_metrics(
-        result.statistics, result.metrics.names if metric_names is None else metric_names,
-        weights)
+    return compute_grouped_metrics(result.statistics, metric_names, weights)
+
+
+def check_metrics_can_be_resampled(metric_names: T.Iterable[str]) -> None:
+    """Check that the bootstrap can recompute the metrics from the statistics of resampled
+    sequence blocks.
+
+    Raises:
+        ValueError: For a metric of the predictions of the whole set
+            (`metric_names.ParsedMetricName.is_of_whole_set`), e.g. 'amAUROC', which has no
+            intervals or paired comparisons.
+    """
+    if whole_set := [n for n in metric_names if parse_metric_name(n).is_of_whole_set]:
+        raise ValueError(f"Metrics {whole_set} are computed exactly from the predictions of the"
+                         f" whole evaluation set, which the statistics of the sequence blocks do"
+                         f" not determine, so they have no bootstrap intervals or paired"
+                         f" comparisons. Leave them out of the metrics of a bootstrap.")
 
 
 def _get_num_resamples(values: MetricValues[np.ndarray]) -> int:
@@ -212,12 +233,13 @@ def compute_bootstrap_intervals(
 
     Args:
         models: The results of the models of the method. With a single model, the intervals
-            cover only the sampling of road sequences, and can be attached to it with
+            cover only the sampling of sequence blocks, and can be attached to it with
             `dataclasses.replace(result, intervals=...)`.
 
     Raises:
         ValueError: If the evaluation set is empty, `num_resamples` < 1, `confidence` is not in
-            [0, 1], or `models` are not valid for `methods.check_method_results`.
+            [0, 1], `models` are not valid for `methods.check_method_results`, or they have a
+            metric of the whole set (`check_metrics_can_be_resampled`).
     """
     _check_confidence(confidence)
     check_method_results(models)
@@ -234,19 +256,21 @@ def compare_methods(
     confidence: float = 0.95,
     seed: int = 0,
 ) -> MetricValues[MetricDifference]:
-    """Compare two methods on the same resampled road sequences.
+    """Compare two methods on the same resampled sequence blocks.
 
     Args:
         models_a: The results of the models of method a.
         models_b: The results of the models of method b.
         metric_names: Metrics of both methods, attribute aggregates or per-attribute metrics.
-            None means the attribute aggregates that both have.
+            None means the attribute aggregates that both have, except those of the whole set
+            (see `check_metrics_can_be_resampled`).
 
     Raises:
         ValueError: If the models of a method are not valid for `methods.check_method_results`,
             the models of a are not comparable with those of b
-            (`methods.check_results_are_comparable`), a method lacks a metric, `num_resamples` < 1
-            or `confidence` is not in [0, 1].
+            (`methods.check_results_are_comparable`), a method lacks a metric, a metric is of the
+            whole set (`check_metrics_can_be_resampled`), `num_resamples` < 1 or `confidence` is
+            not in [0, 1].
     """
     _check_confidence(confidence)
     check_method_results(models_a)
@@ -254,7 +278,8 @@ def compare_methods(
     check_results_are_comparable(models_a[0], models_b[0])
     metrics_a, metrics_b = models_a[0].metrics, models_b[0].metrics
     if metric_names is None:
-        metric_names = [n for n in metrics_a.aggregates if n in metrics_b.aggregates]
+        metric_names = [n for n in metrics_a.aggregates if n in metrics_b.aggregates
+                        and not parse_metric_name(n).is_of_whole_set]
     common_names = set(metrics_a.names) & set(metrics_b.names)
     if missing := [n for n in metric_names if n not in common_names]:
         raise ValueError(f"Metrics not in both methods: {missing}. Method a has"

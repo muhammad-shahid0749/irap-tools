@@ -9,7 +9,13 @@ import typing as T
 from nicegui import Client, run, ui
 
 from ..accounts import is_admin
-from ..archive import ModelArchive, PlannedModelUpdate, Submission
+from ..archive import (
+    ModelArchive,
+    ModelUpdate,
+    PlannedModelUpdate,
+    Submission,
+    apply_planned_model_updates,
+)
 from ..database import NotFoundError
 from ..scoring_worker import ScoringWorker
 from .account_sessions import AccountSessions
@@ -119,43 +125,67 @@ async def run_admin_change(change: T.Callable[[str], T.Any], sessions: AccountSe
     refresh()
 
 
-def _apply_and_enqueue(archive: ModelArchive, worker: ScoringWorker, planned: PlannedModelUpdate,
+def _apply_and_enqueue(archive: ModelArchive, worker: ScoringWorker,
+                       planned: T.Sequence[PlannedModelUpdate],
                        submitter: str) -> list[Submission]:
-    submissions = planned.apply(archive, submitter=submitter)
+    submissions = apply_planned_model_updates(archive, planned, submitter=submitter)
     worker.enqueue_submissions(s.id for s in submissions)
     return submissions
 
 
-async def store_model_update(plan: T.Callable[[], PlannedModelUpdate], title: str, *,
-                             archive: ModelArchive, worker: ScoringWorker, submitter: str,
-                             status_label: ui.label) -> list[Submission] | None:
-    """Plan a model update, ask the user to confirm its changes, if any
-    (`ModelUpdate.confirmations`), then apply it (`PlannedModelUpdate.apply`) and queue the
-    scoring of its new submissions. Plan and apply with `run_in_thread_showing_errors`, and
-    discard the update in any case (`PlannedModelUpdate.discard`).
+async def store_model_updates(plan: T.Callable[[], T.Sequence[PlannedModelUpdate]],
+                              make_title: T.Callable[[T.Sequence[ModelUpdate]], str], *,
+                              archive: ModelArchive, worker: ScoringWorker, submitter: str,
+                              status_label: ui.label) -> list[Submission] | None:
+    """Plan model updates, ask the user to confirm their changes, if any
+    (`ModelUpdate.confirmations`), then apply them together
+    (`archive.apply_planned_model_updates`) and queue the scoring of their new submissions. Plan
+    and apply with `run_in_thread_showing_errors`, and discard the updates in any case
+    (`PlannedModelUpdate.discard`).
 
     Args:
-        plan: E.g. `uploads.plan_upload`. Raises `ValueError` if the update is refused.
-        title: The start of the title of the confirmation dialog, e.g. 'Upload of'.
+        plan: E.g. `baseline_models.prepare_baselines`. Raises `ValueError` if the updates are
+            refused.
+        make_title: Makes the title of the confirmation dialog from the updates.
         submitter: The name of the signed-in account.
 
     Returns:
-        The new submissions, [] if the user cancelled or closed the page, or None if the update
-        was refused or the server is stopping.
+        The new submissions, [] if the user cancelled or closed the page, or None if the updates
+        were refused or the server is stopping.
     """
     planned = await run_in_thread_showing_errors(plan, status_label)
     if planned is None:
         return None
     try:
-        update = planned.update
-        if status_label.client.is_deleted or (update.confirmations and not await confirm_changes(
-                f"{title} {update.label} on {update.dataset}", update.confirmations, "Store")):
+        updates = [p.update for p in planned]
+        confirmations = [c for u in updates for c in u.confirmations]
+        if status_label.client.is_deleted or (confirmations and not await confirm_changes(
+                make_title(updates), confirmations, "Store")):
             return []
         return await run_in_thread_showing_errors(
             functools.partial(_apply_and_enqueue, archive, worker, planned, submitter),
             status_label)
     finally:
-        planned.discard()
+        for p in planned:
+            p.discard()
+
+
+async def store_model_update(plan: T.Callable[[], PlannedModelUpdate], title: str, *,
+                             archive: ModelArchive, worker: ScoringWorker, submitter: str,
+                             status_label: ui.label) -> list[Submission] | None:
+    """Store one model update with `store_model_updates`.
+
+    Args:
+        plan: E.g. `uploads.plan_upload`. Raises `ValueError` if the update is refused.
+        title: The start of the title of the confirmation dialog, e.g. 'Upload of', which the
+            label and dataset of the model follow.
+    """
+    def make_title(updates: T.Sequence[ModelUpdate]) -> str:
+        return f"{title} {updates[0].label} on {updates[0].dataset}"
+
+    return await store_model_updates(lambda: [plan()], make_title, archive=archive,
+                                     worker=worker, submitter=submitter,
+                                     status_label=status_label)
 
 
 async def load_after_change(load: T.Callable[[], R], missing_path: str,

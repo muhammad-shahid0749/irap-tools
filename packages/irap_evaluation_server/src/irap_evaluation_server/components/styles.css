@@ -78,6 +78,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; }
 .data-table td.number { text-align: right; font-variant-numeric: tabular-nums; }
 .data-table th.number { text-align: right; }
 .data-table .mark { text-align: center; }
+/* A header of several rows: a column group is centered over its columns, whose headers are in
+   the next row, and a header that spans the rows is at the bottom, next to those. */
+.data-table th[colspan] { text-align: center; }
+.data-table th[rowspan] { vertical-align: bottom; }
 
 /* `minmax(0, 1fr)`, so that a long value is wrapped instead of widening the grid. */
 .key-values { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 16px; }
@@ -116,6 +120,9 @@ td > .truncated-line { inline-size: 0; min-inline-size: 100%; }
 .data-table td.number {
   background: color-mix(in srgb, var(--accent) calc(var(--strength, 0) * 30%), transparent); }
 .interval { font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* The row of a baseline in the method table (score_tables.py), whose name is set apart from the
+   methods. */
+.data-table tr.baseline > td:first-child { font-style: italic; }
 .score-tables { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .attribute-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
                      gap: 2px 12px; margin-top: 6px; }
@@ -156,16 +163,41 @@ td > .truncated-line { inline-size: 0; min-inline-size: 100%; }
 .panel-tabs button.selected { color: var(--text); border-bottom-color: var(--text); }
 /* A panel lays out its parts like the side panel. */
 .analysis-panel { display: flex; flex-direction: column; gap: 10px; }
-/* A table whose rows are clicked, of the classes of all attributes
+/* A table whose rows are selected (`selectable_rows`), e.g. of the classes of all attributes
    (`analysis_html.make_class_analysis_html`) or of the labeling errors
    (`make_label_error_table_html`), scrolls in its own box, so that what is below it, e.g. the
-   segments of a clicked class, stays in view. The header stays at the top of the box. */
+   segments of a clicked class, stays in view. The header stays at the top of the box. The
+   selected row has the accent color while the arrow keys select the rows, i.e. while the box
+   has focus. */
 .selectable-rows { max-height: 45vh; overflow-y: auto; font-size: 11px; }
 .selectable-rows .data-table { width: 100%; }
 .selectable-rows thead th { position: sticky; top: 0; background: var(--background); }
-.selectable-rows tbody tr { cursor: pointer; }
-.selectable-rows tbody tr:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.selectable-rows tbody tr.selected { outline: 2px solid var(--text); outline-offset: -2px; }
+.selectable-rows :is(tbody tr, .attribute-classes) { cursor: pointer; }
+.selectable-rows :is(tbody tr, .attribute-classes):hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.selectable-rows :is(tbody tr, .attribute-classes).selected {
+  outline: 2px solid var(--text); outline-offset: -2px; }
+.selectable-rows:focus :is(tbody tr, .attribute-classes).selected { outline-color: var(--accent); }
+/* The overview of the classes of all attributes
+   (`dataset_statistics_html.make_attribute_overview_html`) is shown whole: its blocks, one per
+   attribute, flow into as many columns as fit. A block has a row of each class: its name, cut off
+   if long, a bar, and its count, whose column is as wide as the widest count of the block. */
+.selectable-rows:has(.class-overview) { max-height: none; }
+.class-overview { column-width: 37em; column-gap: 24px; }
+.class-overview .attribute-classes { break-inside: avoid; padding: 3px 4px; margin-bottom: 4px; }
+.class-overview .attribute-name { font-weight: bold; }
+.class-overview .class-rows { display: grid; grid-template-columns: minmax(0, 16.5em) 1fr auto;
+                              align-items: center; gap: 0 6px; }
+/* A class name is next to its bar. A name that does not fit starts at the left and is cut off at
+   the right, as alignment does not move text that is wider than its box. */
+.class-overview .truncated-name { text-align: right; }
+.class-overview .bar-track { height: 9px; }
+.class-overview .bar { display: block; height: 100%; min-width: 1px;
+                       background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.class-overview .number { text-align: right; font-variant-numeric: tabular-nums;
+                          white-space: nowrap; }
+.class-overview .absent { color: var(--error); font-weight: bold; }
+.class-overview .class-rows > .muted { grid-column: 1 / -1; }
 /* The class table is to the right of the confusion matrix if both fit there at their full widths,
    and below it otherwise. Both have the font size of the matrix's counts at their full size. */
 .matrix-and-class-table { display: flex; flex-wrap: wrap; align-items: flex-start;

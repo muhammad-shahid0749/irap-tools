@@ -22,6 +22,7 @@ from irap_data.metadata import (
 )
 
 from .predictions import format_examples
+from .sequence_blocks import SegmentPlacement, compute_segment_placement
 
 REFERENCE_SET_NAME = "reference"
 FULL_SET_NAME = "full"
@@ -58,8 +59,9 @@ class EvaluationSet:
         segment_ids: (N,) the evaluated segments.
         class_indices: Attribute -> (N,) int64 class indices in `vocabulary` order,
             `IGNORE_LABEL_INDEX` where the segment has no label.
-        segment_sequence_ids: (N,) the road sequence of each segment. Segments of one sequence
-            are correlated, so the bootstrap resamples whole sequences.
+        segment_placement: Where the segments lie along their road sequences, from which the
+            bootstrap splits them into sequence blocks
+            (`sequence_blocks.SegmentPlacement.get_sequence_blocks`).
     """
 
     dataset: str
@@ -70,22 +72,16 @@ class EvaluationSet:
     vocabulary: ClassVocabulary
     segment_ids: tuple[str, ...]
     class_indices: T.Mapping[str, np.ndarray]
-    segment_sequence_ids: tuple[str, ...]
+    segment_placement: SegmentPlacement
+
+    def __post_init__(self):
+        if self.segment_placement.num_segments != self.num_segments:
+            raise ValueError(f"The evaluation set has {self.num_segments} segments, but its"
+                             f" placement {self.segment_placement.num_segments}.")
 
     @property
     def num_segments(self) -> int:
         return len(self.segment_ids)
-
-    @functools.cached_property
-    def sequence_ids(self) -> tuple[str, ...]:
-        """(G,) the sorted distinct road sequences of the segments."""
-        return tuple(sorted(set(self.segment_sequence_ids)))
-
-    @functools.cached_property
-    def segment_sequence_indices(self) -> np.ndarray:
-        """(N,) int64 index into `sequence_ids` of the road sequence of each segment."""
-        index_of = {sequence_id: i for i, sequence_id in enumerate(self.sequence_ids)}
-        return np.array([index_of[s] for s in self.segment_sequence_ids], dtype=np.int64)
 
     @property
     def context_window_description(self) -> str:
@@ -101,17 +97,24 @@ class EvaluationSet:
 
     @functools.cached_property
     def fingerprint(self) -> str:
-        """A SHA-256 of everything that scores on the set depend on: its segments, their labels
-        and road sequences, and the classes. It changes e.g. with a new build of the metadata,
-        so it tells whether stored scores are of this set."""
+        """A SHA-256 of everything that scores on the set depend on: its segments, their labels,
+        placement, and the classes. It changes e.g. with a new build of the metadata, so it
+        tells whether stored scores are of this set."""
+        placement = self.segment_placement
         digest = hashlib.sha256()
+        # Renaming a key or reordering the hashed values changes every fingerprint, which makes
+        # stored scores stale.
         description = {
             "dataset": self.dataset, "split": self.split, "name": self.name,
             "context_offsets": self.context_offsets, "in_split_offsets": self.in_split_offsets,
-            "segment_ids": self.segment_ids, "segment_sequence_ids": self.segment_sequence_ids,
+            "segment_ids": self.segment_ids, "segment_sequence_ids": placement.sequence_ids,
             "attribute_to_irap_codes": self.vocabulary.attribute_to_irap_codes,
             "attributes": list(self.class_indices)}
-        digest.update(json.dumps(description).encode())
+        digest.update(json.dumps(description, sort_keys=True).encode())
+        for values, dtype in ((placement.sequence_piece_indices, "<i8"),
+                              (placement.sequence_piece_positions_m, "<f8"),
+                              (placement.sequence_piece_lengths_m, "<f8")):
+            digest.update(np.asarray(values, dtype=dtype).tobytes())
         for class_indices in self.class_indices.values():
             digest.update(class_indices.astype("<i8").tobytes())
         return digest.hexdigest()
@@ -133,8 +136,9 @@ def get_evaluation_set(metadata: IRAPMetadata, dataset: str, split: str,
         name: See `EvaluationSet.name`.
 
     Raises:
-        ValueError: If `context_window` has optional offsets. They select no segments, but would
-            be among `EvaluationSet.context_offsets`.
+        ValueError: If `context_window` has optional offsets, which select no segments but
+            would be among `EvaluationSet.context_offsets`, or as
+            `irap_data.IRAPMetadata.road_id_to_sequence_geometry` does.
     """
     if context_window.has_optional_offsets:
         raise ValueError(f"{context_window} has optional offsets, but the window of an"
@@ -150,8 +154,9 @@ def get_evaluation_set(metadata: IRAPMetadata, dataset: str, split: str,
         vocabulary=vocabulary,
         segment_ids=selection.segment_ids,
         class_indices={a: labels[:, i] for i, a in enumerate(vocabulary.attribute_names)},
-        segment_sequence_ids=tuple(metadata.sequence_index[sid][0]
-                                   for sid in selection.segment_ids))
+        segment_placement=compute_segment_placement(
+            [metadata.sequence_index[s] for s in selection.segment_ids],
+            metadata.road_id_to_sequence_geometry))
 
 
 def get_reference_set(metadata: IRAPMetadata, dataset: str, split: str) -> EvaluationSet:
@@ -198,7 +203,7 @@ def get_model_compatible_set(metadata: IRAPMetadata, dataset: str, split: str,
 
     Raises:
         ValueError: If the context offsets have duplicates or an in-split offset is not a
-            context offset.
+            context offset, or see `get_evaluation_set`.
     """
     return get_evaluation_set(
         metadata, dataset, split,
@@ -210,8 +215,7 @@ def select_evaluation_subset(evaluation_set: EvaluationSet, is_selected: np.ndar
                              name: str) -> EvaluationSet:
     """Select a subset of an evaluation set, e.g. the segments of one region.
 
-    The segments keep their road sequences, so that the bootstrap resamples them as in the
-    whole set.
+    The segments keep their placement, so that the bootstrap resamples them as in the whole set.
 
     Args:
         is_selected: (N,) bool, True for the segments of the subset.
@@ -230,7 +234,7 @@ def select_evaluation_subset(evaluation_set: EvaluationSet, is_selected: np.ndar
         evaluation_set, name=name,
         segment_ids=tuple(evaluation_set.segment_ids[i] for i in rows),
         class_indices={a: v[rows] for a, v in evaluation_set.class_indices.items()},
-        segment_sequence_ids=tuple(evaluation_set.segment_sequence_ids[i] for i in rows))
+        segment_placement=evaluation_set.segment_placement.select_segments(rows))
 
 
 @dc.dataclass(frozen=True)

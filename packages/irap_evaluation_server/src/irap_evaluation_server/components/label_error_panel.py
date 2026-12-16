@@ -9,12 +9,12 @@ from nicegui import ui
 from ..label_errors import LabelErrorRanking, find_listed_position
 from ..label_reviews import LabelKey, LabelReview
 from .analysis_html import make_label_error_table_html
-from .formatting import make_data_click_js_handler
 from .native_controls import (
     create_native_checkbox,
     create_native_step_buttons,
     set_native_button_enabled,
 )
+from .selectable_rows import create_selectable_rows
 
 #: The number of candidates of a page of the list.
 LABEL_ERROR_PAGE_SIZE = 100
@@ -59,9 +59,8 @@ class LabelErrorPanel:
             self._page_buttons = create_native_step_buttons(
                 self._change_page, ("Previous page", "Next page"))
             self._status = ui.label().classes("muted")
-        self._table_html = ui.html("", sanitize=False).classes("selectable-rows").on(
-            "click", lambda e: on_candidate_clicked(int(e.args)),
-            js_handler=make_data_click_js_handler("data-label-error-row"))
+        self._table_html = create_selectable_rows(
+            "data-label-error-row", lambda rank: on_candidate_clicked(int(rank)))
 
     def show(self, ranking: LabelErrorRanking, listed_ranks: np.ndarray,
              selected_rank: int | None, reviews: T.Mapping[LabelKey, LabelReview]) -> None:

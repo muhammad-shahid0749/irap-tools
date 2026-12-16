@@ -23,7 +23,7 @@ from ..components.formatting import (
     make_truncated_name_html,
     make_unscored_files_html,
 )
-from ..components.models_table import make_models_table_html
+from ..components.models_table import MODELS_TABLE_LEGEND, make_models_table_html
 from ..components.native_controls import (
     create_native_button,
     create_native_input,
@@ -36,8 +36,6 @@ from ..components.page_frame import (
     create_key_values,
     create_page_frame,
 )
-from ..components.split_scores_panel import ShownSplitScores, create_split_scores_panel
-from ..components.view_queries import parse_dataset
 from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
@@ -52,29 +50,20 @@ from ..components.score_tables import (
     make_method_scores_html,
     make_method_scores_note_html,
 )
+from ..components.split_scores_panel import ShownSplitScores, create_split_scores_panel
+from ..components.view_queries import parse_dataset
 from ..database import NotFoundError
 from ..datasets import DatasetContext, format_context_window
 from ..display_settings import DisplaySettingsStore
+from ..header_fields import HEADER_FIELDS
 from ..method_ranking import ShownMetrics
 from ..method_scores import MethodScores, ScoredModel, compute_method_scores
-from ..model_listing import MethodGroup, group_submissions_by_split, summarize_models_by_method
+from ..model_listing import (
+    MethodGroup,
+    group_submissions_by_split,
+    summarize_models_by_method,
+)
 from ..scoring_worker import ScoringWorker
-
-#: The input text of unknown training data (`irap_evaluation.ModelInfo`).
-_UNKNOWN_TEXT = "unknown"
-
-
-def _format_names_input(names: T.Sequence[str] | None) -> str:
-    """Format training data, e.g. the training splits, as the text of its input:
-    `_UNKNOWN_TEXT` for None, '' for none."""
-    return _UNKNOWN_TEXT if names is None else ", ".join(names)
-
-
-def _parse_names_input(text: str) -> tuple[str, ...] | None:
-    """Parse the text of an input of `_format_names_input`."""
-    if text.strip().lower() == _UNKNOWN_TEXT:
-        return None
-    return tuple(name.strip() for name in text.split(",") if name.strip())
 
 
 @dc.dataclass(frozen=True)
@@ -202,7 +191,7 @@ class _MethodPage:
         async def on_description_saved(description: str) -> None:
             description = description.strip()
             changes = [c for m in self.snapshot.group.models
-                       if (c := describe_description_change(m.model.seed_label,
+                       if (c := describe_description_change(m.model.label,
                                                             m.model.description,
                                                             description)) is not None]
             if changes and not await confirm_changes("Save description", changes, "Save"):
@@ -212,11 +201,13 @@ class _MethodPage:
 
         async def on_delete_method_clicked() -> None:
             group = self.snapshot.group
-            seeds = ", ".join(m.model.seed_label for m in group.models)
+            seeds = ", ".join(str(m.model.seed) for m in group.models)
+            models_text = (f"its model with the seed {seeds}" if len(group.models) == 1
+                           else f"its {len(group.models)} models with the seeds {seeds}")
             display_name_text = ("" if group.method_display_name is None
                                  else ", and its display name")
             changes = [f"Permanently deletes the method {group.method_name} on {self.dataset}:"
-                       f" its {len(group.models)} models ({seeds}) with all their prediction files"
+                       f" {models_text}, with all their prediction files"
                        f" and their scores{display_name_text}. To keep a copy, first download the"
                        f" prediction files (.zip) of each model on its Model page, which can be"
                        f" uploaded again."]
@@ -235,7 +226,7 @@ class _MethodPage:
                                         placeholder="none", size=40)
                 create_native_text_form(
                     create_native_textarea,
-                    "Description (Markdown, for all models; the tables show its first line)",
+                    "Description (Markdown, the tables show the first line)",
                     self.snapshot.group.description, "Save description",
                     on_description_saved, placeholder="none")
                 self._create_training_data_form(lambda: status_label)
@@ -250,13 +241,12 @@ class _MethodPage:
             get_status_label: Returns the label that shows the result of the save.
         """
         info = self.snapshot.group.model_info
-        texts = {key: "" if info is None else _format_names_input(getattr(info, key))
-                 for key in ie.TRAINING_DATA_FIELDS}
+        fields = [HEADER_FIELDS[key] for key in ie.TRAINING_DATA_FIELDS]
+        texts = {f.name: "" if info is None else f.format(getattr(info, f.name))
+                 for f in fields}
 
         def set_training_data(actor: str) -> T.Any:
-            data = {key: _parse_names_input(texts[key]) for key in ie.TRAINING_DATA_FIELDS}
-            if data["early_stopping_splits"] is None:
-                raise ValueError("The early stopping splits cannot be unknown.")
+            data = {f.name: f.parse(texts[f.name]) for f in fields}
             ie.check_split_names(ie.ModelInfo(self.method_name, **data), self.context.split_names)
             return self.archive.set_method_training_data(self.dataset, self.method_name, **data,
                                                          actor=actor)
@@ -274,9 +264,9 @@ class _MethodPage:
         ui.label("Training data, for all models: comma-separated names, 'unknown' if unknown,"
                  " empty for none.").classes("muted")
         with ui.element("div").classes("form-row items-end"):
-            for key in ie.TRAINING_DATA_FIELDS:
-                create_native_input(ie.get_model_field_name(key).capitalize(), texts[key],
-                                    lambda text, key=key: texts.update({key: text}),
+            for field in fields:
+                create_native_input(field.label, texts[field.name],
+                                    lambda text, name=field.name: texts.update({name: text}),
                                     placeholder="none", size=30)
             create_native_button("Save training data", on_training_data_saved)
 
@@ -289,8 +279,7 @@ class _MethodPage:
 
         with ui.element("section").classes("panel"):
             ui.label("Models").classes("section-title")
-            ui.label("A ✓ opens the Model page with the scores of the split's prediction"
-                     " file.").classes("muted")
+            ui.label(MODELS_TABLE_LEGEND).classes("muted")
             show_models()
         self.refreshes.append(show_models.refresh)
 
@@ -343,7 +332,7 @@ class _MethodPage:
                     sanitize=False)
         if unscored := scorings.list_unscored():
             ui.label("Unscored files").classes("subsection-title")
-            ui.html(make_unscored_files_html(unscored, lambda s: s.model.seed_label),
+            ui.html(make_unscored_files_html(unscored, lambda s: s.shown_label),
                     sanitize=False)
 
     # Actions ######################################################################################

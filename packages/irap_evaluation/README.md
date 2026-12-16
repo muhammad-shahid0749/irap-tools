@@ -3,9 +3,11 @@
 Evaluation of saved iRAP model predictions, as a library with a thin command-line tool, `irap-eval`:
 
 - a [prediction file format](docs/prediction_format.md) for class distributions or hard predictions, with classes identified by iRAP code,
-- the [iRAP metrics](docs/evaluation.md), equal to those of the training-time evaluation in `vidlu_irap_gaim`,
-- the [manual review proportion](docs/evaluation.md#manual-review-proportion): the proportion of an attribute's labeled segments that have to be reviewed, least confident first, for its macro F1 to reach 0.9,
-- bootstrap confidence intervals and method comparisons that resample road sequences and include the spread of a method's models (e.g. training seeds),
+- the [iRAP metrics](docs/evaluation.md), whose macro-averages are over the labeled classes, and their `_lp` variants over the labeled or predicted classes, which equal those of the training-time evaluation in `vidlu_irap_gaim`,
+- the [manual review proportion](docs/evaluation.md#manual-review-proportion): the proportion of an attribute's labeled segments that have to be reviewed, least confident first, for its macro F1 to reach a target, by default 0.9,
+- the per-class [AUROC and informedness](docs/evaluation.md#auroc-and-informedness),
+- the uninformed [baselines](docs/evaluation.md#baselines) as prediction files,
+- bootstrap confidence intervals and method comparisons that resample stretches of roads of at most 1 km and include the spread of a method's models (e.g. training seeds),
 - ensembling, CSV and markdown tables, and export as iRAP coding tables.
 
 It needs numpy, pandas, pyarrow and the torch-free core of [`irap_data`](../irap_data/), not torch.
@@ -48,7 +50,7 @@ irap-eval evaluate $DATA resnet.val.predictions.parquet vit.val.predictions.parq
 # Score other metrics than the default ones, e.g. the total over attributes of the number of
 # classes with a recall above 0 (see docs/evaluation.md#metrics).
 irap-eval evaluate $DATA resnet.val.predictions.parquet --out results/ \
-    --metric-names amF1 amR amP amF1_supp1 'totnc_{R>0}' aminR aECE aNLL --table-metrics 'nc_{R>0}'
+    --metric-names amF1 amR amP amF1_lp 'totnc_{R>0}' aminR aECE aNLL --table-metrics 'nc_{R>0}'
 
 # Compare two methods on the full set (the default), or with --set reference on the reference
 # set, e.g. if a model requires context frames and so lacks the first segments of each road. Each
@@ -64,6 +66,19 @@ irap-eval export-coding-table $DATA resnet+vit.val.predictions.parquet \
 
 # Copy files of the old dataset name 'vietnam' with the name of the build they were predicted on.
 irap-eval set-dataset *.predictions.parquet --from vietnam --to iRAP-Vietnam-2026-10-09 -o renamed/
+
+# Copy the files of a method with another method name, named <method>_seed<seed>.<split>.predictions.parquet.
+irap-eval set-method seq_enh_seed*.test.predictions.parquet --method-name ResNet-SE \
+    --method-display-name "ResNet + SE" -o renamed/
+
+# Write the baselines of a split from the class frequencies of the training split: the prior
+# (Prior_seed0.test.predictions.parquet) and 100 prior-random models (PriorRandom_seed<seed>.…).
+irap-eval baselines $DATA --dataset iRAP-Vietnam-2026-11-26 --split test -o baselines/
+
+# Score the manual review proportion for mF1 0.8 and the macro AUROC and informedness, and write
+# the review curves.
+irap-eval evaluate $DATA resnet.val.predictions.parquet --out results/ --write-review-curves \
+    --metric-names amF1 aMRP80 amAUROC amJ
 ```
 
 Run `irap-eval <command> --help` for all options.
@@ -80,7 +95,8 @@ Models are labeled `<method>` or `<method>/seed<seed>`. Every output records `sp
 | `averages_<dataset>_<split>_<set>.csv` | Model rows × `split_use` and a column per attribute average or total, e.g. `amF1` and `totnc_{R>0}`. |
 | `method_averages_<dataset>_<split>_<set>.csv` | Only with `--null-policy first_class` and methods with several models: method rows × the number of models, the null policy, `split_use` and the means of the attribute averages and totals over models. The confidence bounds include the spread of the models. |
 | `per_attribute_<metric>_<dataset>_<split>_<set>.csv` | Attribute rows × model columns, with the attribute average and total last, if they are computed. |
-| `<model>/metrics_<dataset>_<split>_<set>.json` | All metrics and intervals, and for each attribute the iRAP codes of its classes, the per-class precision, recall, F1 and support, the confusion matrix (rows = ground truth), and for `probs` files the [review curve](docs/evaluation.md#manual-review-proportion). Undefined values are `null`. The directory name is the model's name in file names (`make_model_file_name`): `<method>` or `<method>_seed<seed>`, with characters other than letters, digits, `.` and `-` replaced by `_`, and a method name that would make the name longer than 255 bytes cut and followed by a hash of it, as in prediction file names. |
+| `review_curves_<dataset>_<split>_<set>.csv` | Only with `--write-review-curves`: one row per point of the [review curve](docs/evaluation.md#manual-review-proportion) of each attribute of each `probs` file, with the model, method, seed, `point` (0 before the review to 50 after the review of all segments), `review_proportion`, `macro_f1` (over the labeled classes) and `accuracy`. |
+| `<model>/metrics_<dataset>_<split>_<set>.json` | All metrics and intervals, and for each attribute the iRAP codes of its classes, the per-class precision, recall, F1, informedness, AUROC and support, the confusion matrix (rows = ground truth), and for `probs` files the [review curve](docs/evaluation.md#manual-review-proportion). Undefined values are `null`. The directory name is the model's name in file names (`make_model_file_name`): `<method>` or `<method>_seed<seed>`, with characters other than letters, digits, `.` and `-` replaced by `_`, and a method name that would make the name longer than 255 bytes cut and followed by a hash of it, as in prediction file names. |
 
 ## Python use
 
@@ -145,7 +161,7 @@ irap_evaluation/
 ├─ metric_names, metrics                             Metric names, statistics and computation
 ├─ evaluation_sets, evaluation                       Scoring a model on an evaluation set
 ├─ methods, bootstrap                                Means over models, intervals and comparisons
-├─ ensembling                                        Combining predictions
+├─ ensembling, baselines                             Combining predictions, uninformed baselines
 ├─ reports/                                          Tables and JSON documents of results
 │                                                    (evaluation_report), coding tables
 └─ tools/                                            The irap-eval command (cli)

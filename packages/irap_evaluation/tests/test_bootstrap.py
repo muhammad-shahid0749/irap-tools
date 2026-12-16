@@ -60,7 +60,7 @@ def test_bootstrap_argument_errors(metadata, reference_set, predictions):
     empty_set = get_evaluation_set(metadata, DATASET, SPLIT,
                                    ContextWindow.required((0, -100)), "empty")
     empty_result = evaluate_predictions(predictions, empty_set, attributes=["Lane width"])
-    with pytest.raises(ValueError, match="no road sequences"):
+    with pytest.raises(ValueError, match="no sequence blocks"):
         compute_bootstrap_intervals([empty_result], num_resamples=10)
 
 
@@ -112,13 +112,23 @@ def test_identical_models_add_no_uncertainty(metadata, reference_set):
         _to_bounds(compute_bootstrap_intervals([model], num_resamples=50, seed=4)), rtol=1e-12)
 
 
-def test_models_share_the_resamples_of_road_sequences(metadata, reference_set):
-    models = evaluate_models(metadata, reference_set, "m", [0, 1])
-    weights = draw_group_weights(len(reference_set.sequence_ids), 20, np.random.default_rng(3))
+def test_models_share_the_resamples_of_sequence_blocks(metadata, reference_set):
+    segments = list(metadata.splits[SPLIT])
+    # 3 blocks of 100 m per road of 300 m.
+    models = [evaluate_predictions(make_predictions(metadata.vocabulary, segments, name="m",
+                                                    seed=s, model_seed=s),
+                                   reference_set, max_block_length_m=100)
+              for s in (0, 1)]
+    weights = draw_group_weights(3 * reference_set.segment_placement.num_sequences, 20,
+                                 np.random.default_rng(3))
     for model in models:
         np.testing.assert_array_equal(
             resample_model_metrics(model, ["amF1"], num_resamples=20, seed=3).aggregates["amF1"],
             compute_grouped_metrics(model.statistics, ["amF1"], weights).aggregates["amF1"])
+    # Results with other blocks are on other resampling units.
+    [road_model] = evaluate_models(metadata, reference_set, "other", [0])
+    with pytest.raises(ValueError, match="sequence blocks of different maximum lengths"):
+        compare_methods(models[:1], [road_model], ["amF1"], num_resamples=5)
 
 
 def test_resampled_averages_over_a_subset_equal_resampling_the_subset(reference_set,

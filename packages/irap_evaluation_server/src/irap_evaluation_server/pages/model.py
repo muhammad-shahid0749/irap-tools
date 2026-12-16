@@ -126,7 +126,7 @@ class _ModelSnapshot:
         return cls(archive.get_model(model_id), archive.list_model_submissions(model_id),
                    archive.list_actions(model_ids=[model_id]))
 
-    @property
+    @functools.cached_property
     def summary(self) -> ModelSummary:
         return ModelSummary.from_submissions(self.model, self.submissions)
 
@@ -234,6 +234,14 @@ class _ModelPage:
             self.snapshot = snapshot
             await run_refreshes(self.refreshes)
 
+    def _list_splits(self) -> list[str]:
+        """List the splits that the model has files of, in the order of its dataset, or by name
+        if the dataset is not configured."""
+        summary = self.snapshot.summary
+        context = self.dataset_contexts.get(self.snapshot.model.dataset)
+        return (summary.list_splits(context.split_names) if context is not None
+                else sorted(summary.split_to_submission))
+
     # Details ######################################################################################
 
     def create_details(self) -> None:
@@ -279,7 +287,7 @@ class _ModelPage:
             # Not refreshed with the details, so that a refresh does not undo an edit.
             if self.can_write:
                 create_native_text_form(
-                    create_native_textarea, "Description (Markdown; the tables show its first line)",
+                    create_native_textarea, "Description (Markdown, the tables show the first line)",
                     self.snapshot.model.description, "Save description", on_description_saved)
             status_label = ui.label().classes("muted")
         self.refreshes.append(show_details.refresh)
@@ -311,21 +319,21 @@ class _ModelPage:
 
         @ui.refreshable
         def show_files() -> None:
-            submissions, actions = self.snapshot.submissions, self.snapshot.actions
+            split_to_submission = self.snapshot.summary.split_to_submission
+            actions = self.snapshot.actions
             # The last file is deleted with the model (`ModelArchive.delete_submission`).
-            can_delete = self.can_write and len(submissions) > 1
+            can_delete = self.can_write and len(split_to_submission) > 1
             ui.label("Prediction files").classes("section-title")
-            ui.label("A model has one prediction file per split. A new file of a split replaces"
-                     " the old one. Replaced and deleted files are removed permanently. The last"
+            ui.label("One file per split. An uploaded file of a split replaces the model's file of"
+                     " that split. Replaced and deleted files are removed permanently. The last"
                      " file can only be deleted with the model.").classes("muted")
-            ui.html(f'<a href="{get_model_predictions_download_path(self.model_id)}">Download the'
-                    f" prediction files (.zip)</a>, which can be uploaded again as the files of"
-                    f" this model.",
+            ui.html(f'<a href="{get_model_predictions_download_path(self.model_id)}">Download all'
+                    f" files (.zip)</a>, e.g. to upload them again later.",
                     sanitize=False)
             ui.html(make_table_html(
                 ["Split", "#", "Segments", "Attributes", "Submitter", "Upload time", "", "Notes"],
-                [make_row(s, actions, can_delete)
-                 for s in sorted(submissions, key=lambda s: s.split)],
+                [make_row(split_to_submission[s], actions, can_delete)
+                 for s in self._list_splits()],
                 number_headers=["Segments", "Attributes"]),
                 sanitize=False).classes("w-full overflow-x-auto").on(
                 "click", lambda e: on_delete_clicked(int(e.args)),
@@ -409,8 +417,8 @@ class _ModelPage:
             if name != ie.MODEL_COMPATIBLE_SET_NAME and name == model_compatible_set:
                 window = format_context_window(submission.context_offsets,
                                                submission.in_split_offsets)
-                ui.label(f"Also the model-compatible set: the context offsets {window} select"
-                         f" its segments.").classes("muted")
+                ui.label(f"These are also the scores on the model-compatible set, since the"
+                         f" context offsets {window} select the same segments.").classes("muted")
             if missing := model.scores.missing_segment_ids:
                 ui.html(_make_missing_segments_html(missing), sanitize=False)
             ui.label(f"{aggregate_kinds.capitalize()} over {shown.subset.label}").classes("muted")
@@ -420,7 +428,7 @@ class _ModelPage:
                         get_scores_download_path(submission.id, name))
                 if not shows_class_scores:
                     ui.label(f"Without per-class scores, since the labels of the"
-                             f" {submission.split} split are protected.").classes("muted")
+                             f" {submission.split} split are private.").classes("muted")
                 if is_analysed:
                     ui.link("Open in Analysis", AnalysisView(
                         submission.dataset, submission.split, evaluation_set=name,
@@ -436,18 +444,16 @@ class _ModelPage:
 
         @ui.refreshable
         def show_form() -> None:
-            model, summary = self.snapshot.model, self.snapshot.summary
-            context = self.dataset_contexts.get(model.dataset)
-            splits = (summary.list_splits(context.split_names) if context is not None
-                      else sorted(summary.split_to_submission))
+            model = self.snapshot.model
+            splits = self._list_splits()
             ui.label("Coding table").classes("section-title")
             ui.html(make_code_spans_html(
-                "The predicted iRAP code of each attribute and segment of the chosen splits, in"
-                " the iRAP coding-table layout, ordered by road and position. Invalid"
-                " predictions and columns without a predicted attribute are blank. A `.xlsx`"
-                " file of probabilistic predictions has the probability of each predicted code"
-                " on a second sheet. Preparing a `.xlsx` file can take tens of seconds; a"
-                " `.csv` file is much faster."), sanitize=False).classes("muted")
+                "The predicted iRAP codes of the chosen splits, in the iRAP coding-table layout,"
+                " ordered by road and position. Invalid predictions and the columns of attributes"
+                " without predictions are blank. For probabilistic predictions, a `.xlsx` file has"
+                " the probability of each code on a second sheet. A `.xlsx` file takes tens of"
+                " seconds to prepare, and a `.csv` file much less."), sanitize=False).classes(
+                "muted")
             if not splits:
                 ui.label("The model has no files.").classes("muted")
                 return

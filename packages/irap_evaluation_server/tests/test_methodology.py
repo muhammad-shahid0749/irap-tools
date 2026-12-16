@@ -46,16 +46,22 @@ def _get_metrics_markdown(shown_metrics):
 
 def test_metrics_text_describes_the_shown_metrics():
     default = _get_metrics_markdown(ShownMetrics.from_choices({}))
-    assert "attribute total" not in default and "`_{…}`" not in default
-    assert ("NLL, Brier, mNLL, mNLL_supp5, mNLL_supp10 and MRP90 need probabilistic predictions."
-            in default)
+    assert "attribute total" not in default and "Other subscripts" not in default
+    assert "NLL, Brier and MRP90 need probabilistic predictions." in default
     shown = _get_metrics_markdown(ShownMetrics.from_choices({"totnc_{R>0}": True, "aECE": True,
                                                              "aMRP90": False}))
-    assert "An **attribute total**, with the prefix `tot`" in shown and "`_{…}`" in shown
-    assert "mNLL_supp10 and ECE need probabilistic predictions." in shown
-    assert "nc_{R>0}: the number of classes" in shown
+    assert "An **attribute total**, with the prefix `tot`" in shown and "Other subscripts" in shown
+    assert "NLL, Brier and ECE need probabilistic predictions." in shown
+    assert "nc_{R>0}: the number of labeled classes" in shown
 
 
 def test_settings_that_the_text_does_not_describe_are_refused():
     with pytest.raises(ValueError, match="null, missing attribute and missing segment policies"):
         check_described_settings(dc.replace(SCORING_SETTINGS, null_policy="exclude"))
+
+
+def test_texts_name_the_chosen_main_metric():
+    sections = {s.id: " ".join(s.markdown.split()) for s in make_methodology_sections(
+        SCORING_SETTINGS, [DATASET], ShownMetrics.from_choices({}, "amF1_lp"))}
+    assert "The main metric is `amF1_lp`." in sections[METRICS_SECTION]
+    assert "`amF1_lp` as the primary metric" in sections[COMPARISONS_SECTION]

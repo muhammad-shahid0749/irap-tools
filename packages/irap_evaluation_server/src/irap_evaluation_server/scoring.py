@@ -46,8 +46,10 @@ _logger = logging.getLogger(__name__)
 ScoringStatus = T.Literal["scored", "failed", "error"]
 
 #: The attribute aggregates that are scored in addition to the defaults of irap_evaluation
-#: (`irap_evaluation.get_default_metric_names`), e.g. for result tables.
-ADDED_AGGREGATE_METRIC_NAMES = ("amF1_supp1", "amF1_supp100", "totnc_{R>0}", "aminR", "aECE")
+#: (`irap_evaluation.get_default_metric_names`), e.g. for result tables. The `_lp` versions are
+#: over the classes that are labeled or predicted, for comparison with earlier results.
+ADDED_AGGREGATE_METRIC_NAMES = ("amF1_lp", "amP_lp", "amR_lp", "aMRP90_lp", "amF1_supp100",
+                                "totnc_{R>0}", "aminR", "aECE")
 
 
 def get_scored_metric_names(output_kind: ie.OutputKind) -> tuple[str, ...]:
@@ -72,8 +74,9 @@ RESAMPLED_METRIC_NAMES = ie.add_per_attribute_metric_names(AGGREGATE_METRIC_NAME
 DATABASE_FILE_NAME = "scores.sqlite3"
 #: The version of the tables of the score cache (`_SCHEMA`, `PRAGMA user_version`). A cache of
 #: another version, e.g. of an older server, is created again, and the files are scored again,
-#: since the cache is computed from the files (`ScoreStore`).
-SCORE_CACHE_VERSION = 4
+#: since the cache is computed from the files (`ScoreStore`). Version 5: the class reports have
+#: `auroc` and `informedness`, which the Analysis page shows.
+SCORE_CACHE_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE submission_scorings (
@@ -120,7 +123,12 @@ class ScoringSettings:
     `irap-eval evaluate`, but with more metrics (`get_scored_metric_names`), with 1000 bootstrap
     resamples, and with the attribute predictions of missing attributes and missing segments
     counted as invalid, so that all models are scored on the same attributes and segments, also
-    files of an older metadata build."""
+    files of an older metadata build.
+
+    Attributes:
+        max_block_length_m: The maximum length of the sequence blocks that the bootstrap resamples
+            (`irap_evaluation.evaluate_predictions`).
+    """
 
     null_policy: ie.NullPolicy = "first_class"
     missing_attribute_policy: ie.MissingAttributePolicy = "invalid"
@@ -128,6 +136,7 @@ class ScoringSettings:
     num_resamples: int = 1000
     confidence: float = 0.95
     bootstrap_seed: int = 0
+    max_block_length_m: float = ie.DEFAULT_MAX_BLOCK_LENGTH_M
 
     @functools.cached_property
     def fingerprint(self) -> str:
@@ -153,7 +162,8 @@ def score_predictions(predictions: ie.Predictions, evaluation_set: ie.Evaluation
         predictions, evaluation_set, null_policy=settings.null_policy,
         missing_attribute_policy=settings.missing_attribute_policy,
         missing_segment_policy=settings.missing_segment_policy,
-        metric_names=get_scored_metric_names(predictions.output_kind))
+        metric_names=get_scored_metric_names(predictions.output_kind),
+        max_block_length_m=settings.max_block_length_m)
 
 
 def resample_result(result: ie.EvaluationResult,
@@ -174,7 +184,8 @@ def metric_values_to_float32(values: ie.MetricValues[np.ndarray]) -> ie.MetricVa
 def _make_code_probe_predictions(
         evaluation_set: ie.EvaluationSet) -> tuple[ie.Predictions, ie.Predictions]:
     """Make random probabilistic and hard predictions of a method for the segments of
-    `evaluation_set` (`compute_scoring_code_fingerprint`)."""
+    `evaluation_set` (`compute_scoring_code_fingerprint`). Those of the last attribute are always
+    its first class, for which some metrics are special cases, e.g. MCC."""
     rng = np.random.default_rng(0)
     header = ie.PredictionHeader(
         dataset=evaluation_set.dataset, split=evaluation_set.split,
@@ -183,10 +194,12 @@ def _make_code_probe_predictions(
         context_offsets=evaluation_set.context_offsets,
         in_split_offsets=evaluation_set.in_split_offsets)
     attribute_to_irap_codes = evaluation_set.vocabulary.attribute_to_irap_codes
+    attribute_to_logits = {a: 3 * rng.normal(size=(evaluation_set.num_segments, len(codes)))
+                           for a, codes in attribute_to_irap_codes.items()}
+    *_, last_logits = attribute_to_logits.values()
+    last_logits[:, 0] = last_logits.max(1) + 1
     probabilistic = ie.Predictions.from_logits(
-        header, attribute_to_irap_codes, evaluation_set.segment_ids,
-        {a: 3 * rng.normal(size=(evaluation_set.num_segments, len(codes)))
-         for a, codes in attribute_to_irap_codes.items()})
+        header, attribute_to_irap_codes, evaluation_set.segment_ids, attribute_to_logits)
     hard = ie.Predictions.from_class_indices(header, attribute_to_irap_codes,
                                              evaluation_set.segment_ids,
                                              ie.to_class_indices(probabilistic))
@@ -205,7 +218,7 @@ def compute_scoring_code_fingerprint(settings: ScoringSettings) -> str:
     again.
     """
     rng = np.random.default_rng(0)
-    attributes = get_attrs_to_include()[:2]
+    attributes = get_attrs_to_include()[:3]
     num_sequences, sequence_length = 6, 4
     segment_ids = tuple(f"{i:03d}" for i in range(num_sequences * sequence_length))
     vocabulary = ClassVocabulary({a: {f"{a} {code}": code for code in (1, 2, 3)}
@@ -216,8 +229,14 @@ def compute_scoring_code_fingerprint(settings: ScoringSettings) -> str:
         dataset="probe", split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=segment_ids,
         class_indices=class_indices,
-        segment_sequence_ids=tuple(f"sequence{i // sequence_length}"
-                                   for i in range(len(segment_ids))))
+        # Segments of 500 m, e.g. two blocks per sequence of 2 km for blocks of at most 1 km.
+        segment_placement=ie.SegmentPlacement(
+            sequence_ids=tuple(f"sequence{i // sequence_length}"
+                               for i in range(len(segment_ids))),
+            sequence_piece_indices=np.zeros(len(segment_ids), dtype=np.int64),
+            sequence_piece_positions_m=np.tile(500.0 * np.arange(sequence_length) + 250.0,
+                                               num_sequences),
+            sequence_piece_lengths_m=np.full(len(segment_ids), 500.0 * sequence_length)))
     probe_settings = dc.replace(settings, num_resamples=20)
     outputs = []
     for predictions in _make_code_probe_predictions(evaluation_set):

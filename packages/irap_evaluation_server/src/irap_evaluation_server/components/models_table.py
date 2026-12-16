@@ -32,6 +32,11 @@ _SUMMARY_NUMBER_COLUMNS = ("Segments", "Attributes")
 #: (`method_ranking.describe_split_use` for marks without it).
 _SPLIT_USE_MARKS: dict[ie.SplitUse, str] = {"training": "training", "early_stopping": "early stop",
                                             "unknown": "unknown", "held_out": ""}
+#: The legend of the cells of the split columns, shown with the table.
+MODELS_TABLE_LEGEND = ("✓: the model has a prediction file of the split. Hover over it for the"
+                       " file's details, or click it for the file's scores. A mark under a ✓,"
+                       " e.g. 'training', says that the model used the split or may have used"
+                       " it.")
 
 
 def _make_submission_cell_html(summary: ModelSummary, split: str) -> str:
@@ -125,7 +130,7 @@ def make_models_table_html(groups: T.Sequence[MethodGroup], split_names: T.Seque
                              f' {NATIVE_CHOICE_ATTRIBUTES} data-model-id="{model.id}"'
                              f'{" checked" if model.id in selected_model_ids else ""}></td>')
             label_html = (f"<span{make_title_attribute(model.shown_label)}>"
-                          f"{make_model_link_html(model.id, model.seed_label)}</span>")
+                          f"{make_model_link_html(model.id, str(model.seed))}</span>")
             rows.append(
                 f"<tr>{checkbox_html}<td>{label_html}</td>"
                 f"{''.join(_make_submission_cell_html(summary, s) for s in split_names)}"

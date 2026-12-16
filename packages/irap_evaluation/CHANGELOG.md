@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.10.0 (2026-12-16)
+
+Requires irap_data 0.12.0.
+
+### Breaking changes
+- **`MCC` is 0 instead of NaN if all predictions are one class and the labels are not**, so `aMCC` no longer leaves out such attributes.
+- `ModelInfo` refuses a blank method name.
+- `copy_predictions_with_fields(source, target, {"dataset": new}, expected={"dataset": old})` replaces `copy_predictions_with_dataset`.
+- None early stopping splits or in-split offsets raise `PredictionFormatError` instead of `TypeError`.
+- `compute_class_metrics(result)` also computes `J` and `cAUROC` by default.
+- `MANUAL_REVIEW_METRICS` holds `GENERIC_MANUAL_REVIEW_PROPORTION` (`MRP<NN>`), with which `ParsedMetricName.generic_base` is compared.
+
+### New
+- `MRP<NN>`: the manual review proportion for any target from 1 to 100 %, e.g. `aMRP80` (`parse_review_target`).
+- `irap-eval evaluate --write-review-curves` writes the review curves as `review_curves_<dataset>_<split>_<set>.csv`.
+- `J` and the exact `cAUROC` per class, with aggregations such as `amJ` and `amAUROC`, AUROC also of `hard` files and without bootstrap intervals.
+- `irap-eval baselines` writes the prior and prior-random baselines from the training class frequencies (module `baselines`).
+- `irap-eval set-method` copies prediction files with another method name.
+- `replace_header_fields`, `get_header_field` and `copy_predictions_with_fields` replace or get fields of a header or its model by name.
+
+## 0.9.0 (2026-12-14)
+
+Requires irap_data 0.11.0.
+
+### Breaking changes
+- **The bootstrap resamples sequence blocks of at most 1 km**, in sequence pieces split at gaps over 100 m, instead of whole road sequences. The intervals and the fingerprints of all evaluation sets change.
+- `EvaluationSet.segment_placement` (`SegmentPlacement`) replaces `sequence_ids`, `segment_sequence_ids` and `segment_sequence_indices`, and `EvaluationResult` has the field `max_block_length_m`.
+- **Means over classes are over the labeled classes.** The suffix `_lp` gives the earlier labeled or predicted classes, which equal vidlu's, e.g. `amF1_lp`.
+- `class_set` replaces `ignore_missing_classes` of `compute_review_curve`, which `compute_classification_metrics` and `describe_metric` no longer have. `IRAP_IGNORE_MISSING_CLASSES` and `ParsedMetricName.min_class_support` are removed.
+
+### New
+- `max_block_length_m` of `evaluate_predictions` (`--max-block-length-m`), the module `sequence_blocks` (`SegmentPlacement`, `compute_segment_placement`, `assign_sequence_blocks`) and `EvaluationResult.num_blocks`.
+- The class-set suffixes `_lp` and `_all` (`ClassSet`, `CLASS_SET_SUFFIXES`, `CLASS_SET_METRICS`, `ParsedMetricName.class_set`, `get_class_set_metric_name`).
+
 ## 0.8.0 (2026-12-04)
 
 Requires irap_data 0.10.0.

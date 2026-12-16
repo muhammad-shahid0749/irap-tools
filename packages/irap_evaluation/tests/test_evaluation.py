@@ -14,6 +14,7 @@ from irap_evaluation.evaluation import (
     select_result_attributes,
 )
 from irap_evaluation.metrics import (
+    compute_class_aurocs,
     compute_classification_metrics,
     compute_classification_statistics,
     compute_multi_attribute_metrics,
@@ -118,6 +119,10 @@ def test_first_class_scores_invalid_attribute_predictions_as_uniform_distributio
     labels = reference_set.class_indices["Lane width"]
     assert metrics["A"]["Lane width"] == pytest.approx(
         np.mean(labels[labels != IGNORE_LABEL_INDEX] == 0))
+    # The uniform distributions tie all segments, so every labeled class has AUROC 0.5.
+    result = evaluate_predictions(invalid, reference_set, metric_names=["mAUROC", "maxAUROC"])
+    assert result.metrics.per_attribute["mAUROC"]["Lane width"] == pytest.approx(0.5)
+    assert result.metrics.per_attribute["maxAUROC"]["Lane width"] == pytest.approx(0.5)
 
 
 def test_only_distributions_get_the_manual_review_proportion(reference_set, predictions):
@@ -145,13 +150,15 @@ def test_class_metrics(metadata, reference_set, predictions):
     result = evaluate_predictions(predictions, reference_set)
     lane_width = compute_class_metrics(result)["Lane width"]
     assert lane_width.irap_codes == metadata.vocabulary.get_irap_codes("Lane width")
-    assert list(lane_width.metrics) == ["supp", "P", "R", "F1", "IoU", "cNLL", "cBrier"]
+    names =["supp", "P", "R", "F1", "IoU", "J", "cNLL", "cBrier", "cAUROC"]
+    assert list(lane_width.metrics) == names
     statistics = sum_statistics(result.statistics["Lane width"])
     np.testing.assert_array_equal(lane_width.metrics["supp"], statistics.support)
     np.testing.assert_allclose(lane_width.metrics["F1"],
                                compute_classification_metrics(statistics, ["F1"])["F1"])
+    np.testing.assert_array_equal(lane_width.metrics["cAUROC"], result.class_aurocs["Lane width"])
     table = to_class_table(lane_width)
-    assert list(table.columns) == ["value", "supp", "P", "R", "F1", "IoU", "cNLL", "cBrier"]
+    assert list(table.columns) == ["value", *names]
     assert list(table.index) == list(lane_width.irap_codes)
     with pytest.raises(ValueError, match="Not per-class"):
         compute_class_metrics(result, ["mF1"])
@@ -241,3 +248,49 @@ def test_select_result_attributes_equals_scoring_the_subset(reference_set, predi
         select_result_attributes(result, ["Lane width", "Speed limit"])
     with pytest.raises(ValueError, match="At least one"):
         select_result_attributes(result, [])
+
+
+# AUROC ############################################################################################
+
+def test_results_have_the_exact_aurocs_of_the_whole_set(reference_set, predictions):
+    result = evaluate_predictions(predictions, reference_set,
+                                  metric_names=["amAUROC", "mAUROC", "amJ", "mJ"])
+    aligned = align_to_evaluation_set(predictions, reference_set, result.attributes)
+    for attr in result.attributes:
+        aurocs = compute_class_aurocs(reference_set.class_indices[attr], aligned.probs[attr])
+        np.testing.assert_array_equal(result.class_aurocs[attr], aurocs)
+        labeled = reference_set.class_indices[attr] >= 0
+        is_labeled_class = np.bincount(reference_set.class_indices[attr][labeled],
+                                       minlength=len(aurocs)) > 0
+        assert result.metrics.per_attribute["mAUROC"][attr] == pytest.approx(
+            aurocs[is_labeled_class].mean())
+    report = to_json_dict(result)["classes"]["Lane width"]
+    assert report["auroc"] == pytest.approx(result.class_aurocs["Lane width"].tolist())
+    assert len(report["informedness"]) == len(report["auroc"])
+    # A subset of the attributes keeps their AUROCs.
+    selected = select_result_attributes(result, ["Lane width", "Curvature"])
+    assert list(selected.class_aurocs) == ["Lane width", "Curvature"]
+    assert selected.metrics.per_attribute["mAUROC"]["Curvature"] == (
+        result.metrics.per_attribute["mAUROC"]["Curvature"])
+
+
+def test_aurocs_have_no_bootstrap_intervals(reference_set, predictions):
+    result = evaluate_predictions(predictions, reference_set, metric_names=["amAUROC", "amJ"])
+    with pytest.raises(ValueError, match="no bootstrap intervals"):
+        compute_bootstrap_intervals([result], num_resamples=20)
+    # Informedness is computed from the confusion matrix, so it has intervals.
+    result = evaluate_predictions(predictions, reference_set, metric_names=["amJ"])
+    assert not np.isnan(compute_bootstrap_intervals([result], num_resamples=20)
+                        .aggregates["amJ"].low)
+
+
+def test_auroc_of_hard_predictions_follows_from_informedness(reference_set, predictions):
+    # The predictions are valid, so the AUROC of their one-hot distributions is (1 + J) / 2.
+    hard = to_hard_predictions(predictions)
+    result = evaluate_predictions(hard, reference_set, metric_names=["amAUROC", "amJ"])
+    class_metrics = compute_class_metrics(result)["Lane width"].metrics
+    np.testing.assert_allclose(class_metrics["cAUROC"], (1 + class_metrics["J"]) / 2)
+    assert to_json_dict(result)["classes"]["Lane width"]["auroc"] == pytest.approx(
+        class_metrics["cAUROC"].tolist(), nan_ok=True)
+    assert result.metrics.aggregates["amAUROC"] == pytest.approx(
+        (1 + result.metrics.aggregates["amJ"]) / 2)

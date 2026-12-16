@@ -72,6 +72,14 @@ class DownloadLogSummary:
     last_time: datetime
 
 
+def can_see_class_statistics(level: DownloadLevel | None, is_split_private: bool) -> bool:
+    """Return whether an account with a download level of a dataset
+    (`DownloadAccessStore.get_level`), or None, can see the class statistics of a split of it on
+    the Datasets page: those of a public split, and of a private split with the full level, which
+    includes its labels."""
+    return not is_split_private or includes_level(level, "full")
+
+
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
